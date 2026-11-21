@@ -118,6 +118,7 @@ function AnalysisContent() {
     const [nowMs, setNowMs] = useState(() => Date.now());
     const [syncTick, setSyncTick] = useState(0);
     const loadedSymbolRef = useRef<string | null>(null);
+    const usersLoadedRef = useRef(false);
     const suppressSelfSyncRef = useRef(false);
 
     // Underlying holdings filters
@@ -155,14 +156,18 @@ function AnalysisContent() {
     };
 
     useEffect(() => {
+        if (usersLoadedRef.current) {
+            return;
+        }
         if (typeof navigator !== 'undefined' && navigator.onLine === false) {
             return;
         }
         const controller = new AbortController();
         fetch('/api/users', { signal: controller.signal })
-            .then(res => (res.ok ? res.json() : []))
+            .then(res => (res.ok ? res.json() : null))
             .then(resData => {
                 if (!controller.signal.aborted && Array.isArray(resData)) {
+                    usersLoadedRef.current = true;
                     setUsers(resData);
                 }
             })
@@ -171,7 +176,7 @@ function AnalysisContent() {
                 console.error('Failed to fetch users', err);
             });
         return () => controller.abort();
-    }, []);
+    }, [syncTick]);
 
     useEffect(() => {
         if (offlineCachedAt === null) return;
@@ -202,23 +207,24 @@ function AnalysisContent() {
                     : null;
             const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
 
-            if (validCached && !validCached.isStale) {
-                if (loadedSymbolRef.current !== symbolStr) {
-                    loadedSymbolRef.current = null;
-                }
+            if (loadedSymbolRef.current !== symbolStr && validCached && !validCached.isStale) {
+                loadedSymbolRef.current = null;
                 setDataState({ symbol: symbolStr, data: validCached.data });
                 setOfflineCachedAt(isOffline ? validCached.timestamp : null);
                 setNowMs(Date.now());
             }
 
             if (isOffline) {
+                if (loadedSymbolRef.current === symbolStr) {
+                    return;
+                }
                 if (validCached) {
                     loadedSymbolRef.current = null;
                     setDataState({ symbol: symbolStr, data: validCached.data });
                     setOfflineCachedAt(validCached.timestamp);
                     setRefreshError(null);
                     setNowMs(Date.now());
-                } else if (loadedSymbolRef.current !== symbolStr) {
+                } else {
                     loadedSymbolRef.current = null;
                     setOfflineCachedAt(null);
                     setDataState({

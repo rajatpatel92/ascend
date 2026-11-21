@@ -1199,3 +1199,15 @@
         flex: 1 1 140px;
     }
 }
+
+@media (pointer: coarse) {
+    .backLink,
+    .holdingsToggleBtn,
+    .clearBtn,
+    .tabBtn,
+    .refreshButton {
+        min-height: 44px;
+        display: inline-flex;
+        align-items: center;
+    }
+}

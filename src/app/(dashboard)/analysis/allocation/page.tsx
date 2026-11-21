@@ -214,7 +214,7 @@ export default function AnalysisPage() {
                     : null;
             const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
 
-            if (validCached && !validCached.isStale) {
+            if (!hasLiveForCurrency && validCached && !validCached.isStale) {
                 setSummaryState({ currency, data: validCached.data });
                 setFetchError(null);
                 setOfflineCachedAt(isOffline ? validCached.timestamp : null);
@@ -222,6 +222,9 @@ export default function AnalysisPage() {
             }
 
             if (isOffline) {
+                if (hasLiveForCurrency) {
+                    return;
+                }
                 if (validCached) {
                     setSummaryState({ currency, data: validCached.data });
                     setFetchError(null);
@@ -229,10 +232,8 @@ export default function AnalysisPage() {
                     setNowMs(Date.now());
                     return;
                 }
-                if (!hasLiveForCurrency) {
-                    setOfflineCachedAt(null);
-                    setFetchError('Offline and no cached portfolio allocation data is available.');
-                }
+                setOfflineCachedAt(null);
+                setFetchError('Offline and no cached portfolio allocation data is available.');
                 return;
             }
 
