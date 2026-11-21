@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useSyncExternalStore } from 'react';
+import { useState, useEffect, useCallback, useRef, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useSession, signOut } from 'next-auth/react';
@@ -77,14 +77,36 @@ function getInitials(displayName: string): string {
     return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
 
-export default function Sidebar() {
+export interface SidebarProps {
+    mobileOpen?: boolean;
+    onMobileOpenChange?: (open: boolean) => void;
+    hideMobileToggle?: boolean;
+}
+
+export default function Sidebar({
+    mobileOpen,
+    onMobileOpenChange,
+    hideMobileToggle = false,
+}: SidebarProps = {}) {
     const pathname = usePathname();
     const { currency, setCurrency } = useCurrency();
     const { theme, toggleTheme } = useTheme();
-    const [isOpen, setIsOpen] = useState(false);
+    const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
     const [isCollapsed, setIsCollapsed] = useState(false);
     const [browsingAppNav, setBrowsingAppNav] = useState(false);
+    const asideRef = useRef<HTMLElement>(null);
     const mounted = useSyncExternalStore(emptySubscribe, () => true, () => false);
+
+    const resolvedOpen = mobileOpen !== undefined ? mobileOpen : uncontrolledOpen;
+    const setDrawerOpen = useCallback(
+        (next: boolean) => {
+            onMobileOpenChange?.(next);
+            if (mobileOpen === undefined) {
+                setUncontrolledOpen(next);
+            }
+        },
+        [mobileOpen, onMobileOpenChange]
+    );
 
     useEffect(() => {
         try {
@@ -148,58 +170,79 @@ export default function Sidebar() {
         });
     }
 
-    // Mark <main> inert and allow Escape dismissal while the mobile drawer is open
+    // Mark background regions inert and allow Escape dismissal while the mobile drawer is open
     useEffect(() => {
         const mainEl = document.querySelector('main');
         if (!mainEl) return;
 
+        const asideEl = asideRef.current;
+        const mobileNavEl = document.querySelector<HTMLElement>('nav[aria-label="Mobile navigation"]');
+
         const syncModality = () => {
-            mainEl.inert = isOpen && window.innerWidth <= 768;
+            const isMobile = window.innerWidth <= 768;
+            mainEl.inert = resolvedOpen && isMobile;
+            if (asideEl) {
+                asideEl.inert = isMobile && !resolvedOpen;
+            }
+            if (mobileNavEl) {
+                mobileNavEl.inert = isMobile && resolvedOpen;
+            }
         };
 
         syncModality();
         window.addEventListener('resize', syncModality);
 
         const handleKeyDown = (e: KeyboardEvent) => {
-            if (isOpen && e.key === 'Escape') {
-                setIsOpen(false);
+            if (resolvedOpen && e.key === 'Escape') {
+                setDrawerOpen(false);
             }
         };
         document.addEventListener('keydown', handleKeyDown);
 
         return () => {
             mainEl.inert = false;
+            if (asideEl) {
+                asideEl.inert = false;
+            }
+            if (mobileNavEl) {
+                mobileNavEl.inert = false;
+            }
             window.removeEventListener('resize', syncModality);
             document.removeEventListener('keydown', handleKeyDown);
         };
-    }, [isOpen]);
+    }, [resolvedOpen, setDrawerOpen]);
 
     const collapsedDesktop = mounted && isCollapsed;
 
     return (
         <>
             {/* Mobile Toggle Button */}
-            <button
-                type="button"
-                className={styles.mobileToggle}
-                onClick={() => setIsOpen(true)}
-                aria-label="Open Menu"
-                aria-expanded={isOpen}
-            >
-                <MdMenu size={22} />
-            </button>
+            {!hideMobileToggle && (
+                <button
+                    type="button"
+                    className={styles.mobileToggle}
+                    onClick={() => setDrawerOpen(true)}
+                    aria-label="Open Menu"
+                    aria-expanded={resolvedOpen}
+                    aria-controls="ascend-mobile-sidebar"
+                >
+                    <MdMenu size={22} />
+                </button>
+            )}
 
             {/* Overlay */}
-            {isOpen && (
+            {resolvedOpen && (
                 <div
                     className={styles.overlay}
-                    onClick={() => setIsOpen(false)}
+                    onClick={() => setDrawerOpen(false)}
                     aria-hidden="true"
                 />
             )}
 
             <aside
-                className={`${styles.sidebar} ${isOpen ? styles.open : ''} ${collapsedDesktop ? styles.collapsed : ''}`}
+                ref={asideRef}
+                id="ascend-mobile-sidebar"
+                className={`${styles.sidebar} ${resolvedOpen ? styles.open : ''} ${collapsedDesktop ? styles.collapsed : ''}`}
             >
                 <div className={styles.brandHeader}>
                     <Link
@@ -207,7 +250,7 @@ export default function Sidebar() {
                         className={styles.brandLink}
                         onClick={() => {
                             setBrowsingAppNav(false);
-                            setIsOpen(false);
+                            setDrawerOpen(false);
                         }}
                         aria-label="Ascend Dashboard"
                         title="Ascend Portfolio Manager"
@@ -228,7 +271,7 @@ export default function Sidebar() {
                     <button
                         type="button"
                         className={styles.closeButton}
-                        onClick={() => setIsOpen(false)}
+                        onClick={() => setDrawerOpen(false)}
                         aria-label="Close Menu"
                     >
                         <MdClose size={22} />
@@ -266,7 +309,7 @@ export default function Sidebar() {
                                         className={`${styles.link} ${isActive ? styles.active : ''}`}
                                         onClick={() => {
                                             setBrowsingAppNav(false);
-                                            setIsOpen(false);
+                                            setDrawerOpen(false);
                                         }}
                                         title={collapsedDesktop ? item.name : undefined}
                                         aria-current={isActive ? 'page' : undefined}
@@ -301,7 +344,7 @@ export default function Sidebar() {
                                                     return;
                                                 }
                                                 setBrowsingAppNav(false);
-                                                setIsOpen(false);
+                                                setDrawerOpen(false);
                                             }}
                                             title={collapsedDesktop ? item.name : undefined}
                                             aria-current={isActive ? 'page' : undefined}

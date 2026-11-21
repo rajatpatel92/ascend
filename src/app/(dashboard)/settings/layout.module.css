@@ -156,6 +156,11 @@
 }
 
 .sheetCloseBtn {
+    min-height: 44px;
+    min-width: 44px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     border: none;
     background: transparent;
     color: var(--text-secondary);
@@ -273,7 +278,7 @@
 
 @media (max-width: 768px) {
     .container {
-        padding: 4.5rem 1rem 2rem;
+        padding: calc(1rem + env(safe-area-inset-top, 0px)) 1rem 2rem;
     }
 
     .header {
@@ -291,5 +296,6 @@
 
     .mobileSectionsBtn {
         display: inline-flex;
+        min-height: 44px;
     }
 }

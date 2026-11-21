@@ -155,6 +155,12 @@ a {
 }
 
 @media (max-width: 768px) {
+  .main-content {
+    padding-bottom: calc(5.5rem + env(safe-area-inset-bottom, 0px));
+    scroll-padding-bottom: calc(5.5rem + env(safe-area-inset-bottom, 0px));
+    scroll-padding-top: env(safe-area-inset-top, 0px);
+  }
+
   ::-webkit-scrollbar {
     display: none;
   }
