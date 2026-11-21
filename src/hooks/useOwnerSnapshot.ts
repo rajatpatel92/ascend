@@ -163,6 +163,7 @@ export function useOwnerSnapshot(): UseOwnerSnapshotResult {
         viewKey: string;
         payload: OwnerSnapshotResponse;
     } | null>(null);
+    const [settledViewKey, setSettledViewKey] = useState<string | null>(null);
     const [loading, setLoading] = useState(true);
     const [syncTick, setSyncTick] = useState(0);
     const loadedViewKeyRef = useRef<string | null>(null);
@@ -203,6 +204,7 @@ export function useOwnerSnapshot(): UseOwnerSnapshotResult {
 
             if (validCached && !validCached.isStale) {
                 setSnapshotState({ viewKey, payload: validCached.data });
+                setSettledViewKey(viewKey);
                 setLoading(false);
             } else if (!isBackground && !isOffline) {
                 setLoading(true);
@@ -212,6 +214,7 @@ export function useOwnerSnapshot(): UseOwnerSnapshotResult {
                 if (validCached) {
                     setSnapshotState({ viewKey, payload: validCached.data });
                 }
+                setSettledViewKey(viewKey);
                 setLoading(false);
                 return;
             }
@@ -221,6 +224,7 @@ export function useOwnerSnapshot(): UseOwnerSnapshotResult {
                     if (!active) return;
                     loadedViewKeyRef.current = viewKey;
                     setSnapshotState({ viewKey, payload });
+                    setSettledViewKey(viewKey);
                     setLoading(false);
                 })
                 .catch(() => {
@@ -228,6 +232,7 @@ export function useOwnerSnapshot(): UseOwnerSnapshotResult {
                     if (validCached && loadedViewKeyRef.current !== viewKey) {
                         setSnapshotState({ viewKey, payload: validCached.data });
                     }
+                    setSettledViewKey(viewKey);
                     setLoading(false);
                 });
         });
@@ -262,6 +267,8 @@ export function useOwnerSnapshot(): UseOwnerSnapshotResult {
         emitPrefs({ ownersCollapsed: next });
     }, []);
 
+    const effectiveLoading = !prefsLoaded || loading || settledViewKey !== activeViewKey;
+
     return {
         range,
         setRange,
@@ -269,6 +276,6 @@ export function useOwnerSnapshot(): UseOwnerSnapshotResult {
         ownersCollapsed,
         toggleOwnersCollapse,
         data: snapshotState && snapshotState.viewKey === activeViewKey ? snapshotState.payload : null,
-        loading,
+        loading: effectiveLoading,
     };
 }

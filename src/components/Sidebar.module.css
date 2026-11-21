@@ -624,3 +624,19 @@
         transition: none;
     }
 }
+
+@media (max-width: 768px) and (pointer: coarse) {
+    .link {
+        min-height: 44px;
+    }
+
+    .currencySelect {
+        min-height: 44px;
+    }
+
+    .themeToggle,
+    .logoutButton {
+        min-width: 44px;
+        min-height: 44px;
+    }
+}
