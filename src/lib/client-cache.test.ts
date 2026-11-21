@@ -52,7 +52,11 @@ class MockDOMException extends Error {
 g.DOMException = MockDOMException;
 
 // Now import ClientCache
-import { ClientCache, DEFAULT_CLIENT_CACHE_TTL_MS } from './client-cache.ts';
+import {
+    ClientCache,
+    DEFAULT_CLIENT_CACHE_TTL_MS,
+    DEFAULT_MAX_STALE_MS,
+} from './client-cache.ts';
 
 const CACHE_PREFIX = 'portfolio_cache_';
 
@@ -171,6 +175,7 @@ test('ClientCache', async (t) => {
         try {
             const retrieved = ClientCache.get(key);
             assert.strictEqual(retrieved, null);
+            assert.strictEqual(storage[CACHE_PREFIX + key], undefined);
             assert.ok(loggedError);
             assert.strictEqual(loggedError[0], 'Cache Read Error');
         } finally {
@@ -429,5 +434,110 @@ test('ClientCache', async (t) => {
         assert.strictEqual(storage[CACHE_PREFIX + '2'], undefined);
         assert.strictEqual(nonEnumerableBacking[CACHE_PREFIX + '3'], undefined);
         assert.strictEqual(storage['other_app'], 'val4');
+    });
+
+    await t.test('getWithMeta - returns fresh hit with isStale false and preserved timestamp', () => {
+        const key = 'metaFresh';
+        const ts = Date.now() - 60 * 1000;
+        const data = { totalValue: 125000 };
+        localStorageMock.setItem(
+            CACHE_PREFIX + key,
+            JSON.stringify({ timestamp: ts, version: 2, data })
+        );
+
+        const result = ClientCache.getWithMeta<typeof data>(key);
+        assert.deepStrictEqual(result, {
+            data,
+            timestamp: ts,
+            isStale: false,
+        });
+    });
+
+    await t.test('getWithMeta - returns stale data when allowStale is true and preserves entry in localStorage', () => {
+        const key = 'metaStaleAllowed';
+        const ts = Date.now() - (DEFAULT_CLIENT_CACHE_TTL_MS + 60 * 1000);
+        const data = { positions: ['AAPL', 'MSFT'] };
+        const serialized = JSON.stringify({ timestamp: ts, version: 2, data });
+        localStorageMock.setItem(CACHE_PREFIX + key, serialized);
+
+        const result = ClientCache.getWithMeta<typeof data>(key, { allowStale: true });
+        assert.deepStrictEqual(result, {
+            data,
+            timestamp: ts,
+            isStale: true,
+        });
+        assert.strictEqual(storage[CACHE_PREFIX + key], serialized);
+    });
+
+    await t.test('getWithMeta - evicts entries older than maxStaleMs', () => {
+        const key = 'metaPastMaxStale';
+        const customMaxStale = 60 * 60 * 1000; // 1 hour
+        const ts = Date.now() - (customMaxStale + 5000);
+        localStorageMock.setItem(
+            CACHE_PREFIX + key,
+            JSON.stringify({ timestamp: ts, version: 2, data: 'too old' })
+        );
+
+        const result = ClientCache.getWithMeta<string>(key, {
+            allowStale: true,
+            maxStaleMs: customMaxStale,
+        });
+        assert.strictEqual(result, null);
+        assert.strictEqual(storage[CACHE_PREFIX + key], undefined);
+    });
+
+    await t.test('getWithMeta - evicts on version mismatch and invalid timestamps even when allowStale is true', () => {
+        const versionKey = 'metaBadVersion';
+        localStorageMock.setItem(
+            CACHE_PREFIX + versionKey,
+            JSON.stringify({ timestamp: Date.now(), version: 1, data: 'legacy' })
+        );
+        assert.strictEqual(ClientCache.getWithMeta(versionKey, { allowStale: true }), null);
+        assert.strictEqual(storage[CACHE_PREFIX + versionKey], undefined);
+
+        const negativeTsKey = 'metaNegativeTs';
+        localStorageMock.setItem(
+            CACHE_PREFIX + negativeTsKey,
+            JSON.stringify({ timestamp: -10, version: 2, data: 'bad ts' })
+        );
+        assert.strictEqual(ClientCache.getWithMeta(negativeTsKey, { allowStale: true }), null);
+        assert.strictEqual(storage[CACHE_PREFIX + negativeTsKey], undefined);
+
+        const nanTsKey = 'metaNonNumberTs';
+        localStorageMock.setItem(
+            CACHE_PREFIX + nanTsKey,
+            JSON.stringify({ timestamp: 'not-a-number', version: 2, data: 'bad ts' })
+        );
+        assert.strictEqual(ClientCache.getWithMeta(nanTsKey, { allowStale: true }), null);
+        assert.strictEqual(storage[CACHE_PREFIX + nanTsKey], undefined);
+    });
+
+    await t.test('getStale - returns stale entries within 7 days and null past 7 days', () => {
+        assert.strictEqual(DEFAULT_MAX_STALE_MS, 7 * 24 * 60 * 60 * 1000);
+
+        const withinSevenDaysKey = 'stale6d';
+        const ts6d = Date.now() - (6 * 24 * 60 * 60 * 1000);
+        localStorageMock.setItem(
+            CACHE_PREFIX + withinSevenDaysKey,
+            JSON.stringify({ timestamp: ts6d, version: 2, data: { cached: true } })
+        );
+
+        const staleHit = ClientCache.getStale<{ cached: boolean }>(withinSevenDaysKey);
+        assert.deepStrictEqual(staleHit, {
+            data: { cached: true },
+            timestamp: ts6d,
+            isStale: true,
+        });
+        assert.ok(storage[CACHE_PREFIX + withinSevenDaysKey]);
+
+        const pastSevenDaysKey = 'stale8d';
+        const ts8d = Date.now() - (8 * 24 * 60 * 60 * 1000);
+        localStorageMock.setItem(
+            CACHE_PREFIX + pastSevenDaysKey,
+            JSON.stringify({ timestamp: ts8d, version: 2, data: { expired: true } })
+        );
+
+        assert.strictEqual(ClientCache.getStale(pastSevenDaysKey), null);
+        assert.strictEqual(storage[CACHE_PREFIX + pastSevenDaysKey], undefined);
     });
 });

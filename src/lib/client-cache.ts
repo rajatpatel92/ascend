@@ -1,5 +1,6 @@
 const CACHE_PREFIX = 'portfolio_cache_';
 export const DEFAULT_CLIENT_CACHE_TTL_MS = 15 * 60 * 1000; // 15 minutes
+export const DEFAULT_MAX_STALE_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 
 interface CacheEntry<T> {
     timestamp: number;
@@ -9,6 +10,18 @@ interface CacheEntry<T> {
 
 export interface ClientCacheGetOptions {
     ttlMs?: number;
+}
+
+export interface ClientCacheResult<T> {
+    data: T;
+    timestamp: number;
+    isStale: boolean;
+}
+
+export interface ClientCacheMetaOptions {
+    ttlMs?: number;
+    allowStale?: boolean;
+    maxStaleMs?: number;
 }
 
 const CURRENT_VERSION = 2;
@@ -44,46 +57,89 @@ function getStorageKeys(): string[] {
 }
 
 export const ClientCache = {
-    get: <T>(key: string, ttlOrOptions?: number | ClientCacheGetOptions): T | null => {
+    getWithMeta: <T>(key: string, options?: ClientCacheMetaOptions): ClientCacheResult<T> | null => {
         if (typeof window === 'undefined') return null;
         try {
-            const item = localStorage.getItem(CACHE_PREFIX + key);
+            const storageKey = CACHE_PREFIX + key;
+            const item = localStorage.getItem(storageKey);
             if (!item) return null;
 
-            const entry: CacheEntry<T> = JSON.parse(item);
-
-            // Version Check
-            if (entry.version !== CURRENT_VERSION) {
-                localStorage.removeItem(CACHE_PREFIX + key);
+            let entry: CacheEntry<T>;
+            try {
+                entry = JSON.parse(item) as CacheEntry<T>;
+            } catch (parseError) {
+                try {
+                    localStorage.removeItem(storageKey);
+                } catch {
+                    // Ignore storage removal errors
+                }
+                console.error('Cache Read Error', parseError);
                 return null;
             }
 
-            const requestedTtl =
-                typeof ttlOrOptions === 'number'
-                    ? ttlOrOptions
-                    : ttlOrOptions && typeof ttlOrOptions === 'object'
-                        ? ttlOrOptions.ttlMs
-                        : undefined;
-            const ttlMs = requestedTtl !== undefined ? requestedTtl : DEFAULT_CLIENT_CACHE_TTL_MS;
-
-            // TTL Check
+            // Version and timestamp integrity check
             if (
+                !entry ||
+                typeof entry !== 'object' ||
+                entry.version !== CURRENT_VERSION ||
                 typeof entry.timestamp !== 'number' ||
                 !Number.isFinite(entry.timestamp) ||
-                typeof ttlMs !== 'number' ||
-                !Number.isFinite(ttlMs) ||
-                ttlMs <= 0 ||
-                Date.now() - entry.timestamp > ttlMs
+                entry.timestamp < 0
             ) {
-                localStorage.removeItem(CACHE_PREFIX + key);
+                localStorage.removeItem(storageKey);
                 return null;
             }
 
-            return entry.data;
+            const ttlMs = options?.ttlMs !== undefined ? options.ttlMs : DEFAULT_CLIENT_CACHE_TTL_MS;
+            const ageMs = Date.now() - entry.timestamp;
+            const validTtl = typeof ttlMs === 'number' && Number.isFinite(ttlMs) && ttlMs > 0;
+            const isStale = !validTtl || ageMs > ttlMs;
+
+            if (!isStale) {
+                return {
+                    data: entry.data,
+                    timestamp: entry.timestamp,
+                    isStale: false,
+                };
+            }
+
+            if (options?.allowStale) {
+                const maxStaleMs = options.maxStaleMs !== undefined ? options.maxStaleMs : DEFAULT_MAX_STALE_MS;
+                if (
+                    typeof maxStaleMs === 'number' &&
+                    Number.isFinite(maxStaleMs) &&
+                    maxStaleMs > 0 &&
+                    ageMs <= maxStaleMs
+                ) {
+                    return {
+                        data: entry.data,
+                        timestamp: entry.timestamp,
+                        isStale: true,
+                    };
+                }
+            }
+
+            localStorage.removeItem(storageKey);
+            return null;
         } catch (e) {
             console.error('Cache Read Error', e);
             return null;
         }
+    },
+
+    get: <T>(key: string, ttlOrOptions?: number | ClientCacheGetOptions): T | null => {
+        const requestedTtl =
+            typeof ttlOrOptions === 'number'
+                ? ttlOrOptions
+                : ttlOrOptions && typeof ttlOrOptions === 'object'
+                    ? ttlOrOptions.ttlMs
+                    : undefined;
+        const result = ClientCache.getWithMeta<T>(key, { ttlMs: requestedTtl, allowStale: false });
+        return result ? result.data : null;
+    },
+
+    getStale: <T>(key: string, maxStaleMs?: number): ClientCacheResult<T> | null => {
+        return ClientCache.getWithMeta<T>(key, { allowStale: true, maxStaleMs });
     },
 
     set: <T>(key: string, data: T): void => {

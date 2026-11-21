@@ -1,0 +1,50 @@
+.banner {
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    width: 100%;
+    padding: calc(0.45rem + env(safe-area-inset-top, 0px)) calc(1rem + env(safe-area-inset-right, 0px)) 0.45rem calc(1rem + env(safe-area-inset-left, 0px));
+    background-color: #fef3c7;
+    color: #78350f;
+    border-bottom: 1px solid #d97706;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    line-height: 1.35;
+    text-align: center;
+}
+
+.icon {
+    flex-shrink: 0;
+    font-size: 1rem;
+    color: #92400e;
+}
+
+.message {
+    min-width: 0;
+}
+
+:global([data-theme='dark']) .banner {
+    background-color: #231a0b;
+    color: #fde68a;
+    border-bottom-color: #78350f;
+}
+
+:global([data-theme='dark']) .icon {
+    color: #fbbf24;
+}
+
+@media (forced-colors: active) {
+    .banner {
+        background-color: Canvas;
+        color: CanvasText;
+        border-bottom: 1px solid CanvasText;
+    }
+
+    .icon {
+        color: CanvasText;
+    }
+}

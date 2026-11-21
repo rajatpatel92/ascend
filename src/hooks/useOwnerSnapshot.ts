@@ -190,13 +190,30 @@ export function useOwnerSnapshot(): UseOwnerSnapshotResult {
         Promise.resolve().then(() => {
             if (!active) return;
 
-            const cached = ClientCache.get<OwnerSnapshotResponse>(cacheKey);
-            if (cached) {
-                loadedViewKeyRef.current = viewKey;
-                setSnapshotState({ viewKey, payload: cached });
+            const rawCached = ClientCache.getWithMeta<OwnerSnapshotResponse>(cacheKey, { allowStale: true });
+            const validCached =
+                rawCached &&
+                rawCached.data &&
+                typeof rawCached.data === 'object' &&
+                !('error' in rawCached.data) &&
+                Array.isArray(rawCached.data.owners)
+                    ? rawCached
+                    : null;
+            const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+
+            if (validCached && !validCached.isStale) {
+                setSnapshotState({ viewKey, payload: validCached.data });
                 setLoading(false);
-            } else if (!isBackground) {
+            } else if (!isBackground && !isOffline) {
                 setLoading(true);
+            }
+
+            if (isOffline) {
+                if (validCached) {
+                    setSnapshotState({ viewKey, payload: validCached.data });
+                }
+                setLoading(false);
+                return;
             }
 
             fetchSharedOwnerSnapshot(range, currency)
@@ -208,6 +225,9 @@ export function useOwnerSnapshot(): UseOwnerSnapshotResult {
                 })
                 .catch(() => {
                     if (!active) return;
+                    if (validCached && loadedViewKeyRef.current !== viewKey) {
+                        setSnapshotState({ viewKey, payload: validCached.data });
+                    }
                     setLoading(false);
                 });
         });

@@ -88,21 +88,53 @@ export default function PerformanceChart({
 
     useEffect(() => {
         if (range === 'CUSTOM' && (!customStart || !customEnd)) {
-            loadedViewKeyRef.current = null;
-            setData([]);
-            setLoading(false);
-            return;
+            let cancelled = false;
+            void Promise.resolve().then(() => {
+                if (cancelled) return;
+                loadedViewKeyRef.current = null;
+                setData([]);
+                setLoading(false);
+            });
+            return () => {
+                cancelled = true;
+            };
         }
 
         const controller = new AbortController();
 
         const fetchData = async () => {
+            await Promise.resolve();
+            if (controller.signal.aborted) return;
+
             const filterKey = `${(filterInvestmentTypes || []).slice().sort().join('-')}_${(filterAccountTypes || []).slice().sort().join('-')}`;
             const cacheKey = `portfolio-history-${range}-${currency}-${customStart}-${customEnd}-${filterKey}-v7`;
 
-            const cached = ClientCache.get<HistoryPoint[]>(cacheKey);
-            if (cached && Array.isArray(cached) && cached.length > 0) {
-                setData(cached);
+            const rawCached = ClientCache.getWithMeta<HistoryPoint[]>(cacheKey, { allowStale: true });
+            const validCached =
+                rawCached && Array.isArray(rawCached.data) && rawCached.data.length > 0
+                    ? rawCached
+                    : null;
+            const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+
+            if (validCached && !validCached.isStale) {
+                if (loadedViewKeyRef.current !== cacheKey) {
+                    loadedViewKeyRef.current = null;
+                }
+                setData(validCached.data);
+            }
+
+            if (isOffline) {
+                if (validCached) {
+                    if (loadedViewKeyRef.current !== cacheKey) {
+                        loadedViewKeyRef.current = null;
+                    }
+                    setData(validCached.data);
+                } else if (loadedViewKeyRef.current !== cacheKey) {
+                    loadedViewKeyRef.current = null;
+                    setData([]);
+                }
+                setLoading(false);
+                return;
             }
 
             const isBackground = loadedViewKeyRef.current === cacheKey;
@@ -122,7 +154,24 @@ export default function PerformanceChart({
                 }
 
                 const res = await fetch(url, { signal: controller.signal, cache: 'no-store' });
-                if (!res.ok) return;
+                if (!res.ok) {
+                    if (
+                        typeof navigator !== 'undefined' &&
+                        navigator.onLine === false &&
+                        validCached &&
+                        loadedViewKeyRef.current !== cacheKey
+                    ) {
+                        loadedViewKeyRef.current = null;
+                        setData(validCached.data);
+                    } else if (
+                        !(validCached && !validCached.isStale) &&
+                        loadedViewKeyRef.current !== cacheKey
+                    ) {
+                        loadedViewKeyRef.current = null;
+                        setData([]);
+                    }
+                    return;
+                }
                 const json = await res.json();
                 if (!controller.signal.aborted && Array.isArray(json)) {
                     loadedViewKeyRef.current = cacheKey;
@@ -132,6 +181,16 @@ export default function PerformanceChart({
             } catch (error) {
                 if (error instanceof DOMException && error.name === 'AbortError') return;
                 console.error('Failed to fetch history', error);
+                if (validCached && loadedViewKeyRef.current !== cacheKey) {
+                    loadedViewKeyRef.current = null;
+                    setData(validCached.data);
+                } else if (
+                    !(validCached && !validCached.isStale) &&
+                    loadedViewKeyRef.current !== cacheKey
+                ) {
+                    loadedViewKeyRef.current = null;
+                    setData([]);
+                }
             } finally {
                 if (!controller.signal.aborted) {
                     setLoading(false);

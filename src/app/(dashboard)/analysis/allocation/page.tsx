@@ -152,10 +152,21 @@ const FILTER_BADGE_LABELS: ReadonlyArray<{ key: keyof InteractiveFilters; label:
     { key: 'accountName', label: 'Account' }
 ];
 
+function formatRelativeAge(timestampMs: number, nowMs: number): string {
+    if (!Number.isFinite(timestampMs)) return 'recently';
+    const diffSec = Math.max(0, Math.floor((nowMs - timestampMs) / 1000));
+    if (diffSec < 45) return 'just now';
+    if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
+    if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
+    return new Date(timestampMs).toLocaleDateString([], { month: 'short', day: 'numeric' });
+}
+
 export default function AnalysisPage() {
     const { currency, format } = useCurrency();
     const [summaryState, setSummaryState] = useState<{ currency: string; data: PortfolioSummary } | null>(null);
     const [fetchError, setFetchError] = useState<string | null>(null);
+    const [offlineCachedAt, setOfflineCachedAt] = useState<number | null>(null);
+    const [nowMs, setNowMs] = useState(() => Date.now());
     const [activeDimension, setActiveDimension] = useState<ActiveDimension>('sector');
     const [syncTick, setSyncTick] = useState(0);
     const loadedCurrencyRef = useRef<string | null>(null);
@@ -172,6 +183,14 @@ export default function AnalysisPage() {
     });
 
     useEffect(() => {
+        if (offlineCachedAt === null) return;
+        const id = window.setInterval(() => {
+            setNowMs(Date.now());
+        }, 30_000);
+        return () => window.clearInterval(id);
+    }, [offlineCachedAt]);
+
+    useEffect(() => {
         const controller = new AbortController();
         const cacheKey = ClientCache.generateKey('portfolio_summary', {
             currency,
@@ -180,16 +199,44 @@ export default function AnalysisPage() {
         });
 
         const fetchData = async () => {
-            let hasCachedForCurrency = loadedCurrencyRef.current === currency;
-            try {
-                const cached = ClientCache.get<PortfolioSummary>(cacheKey);
-                if (cached && typeof cached === 'object' && !('error' in cached) && Array.isArray(cached.constituents)) {
-                    hasCachedForCurrency = true;
-                    loadedCurrencyRef.current = currency;
-                    setSummaryState({ currency, data: cached });
-                    setFetchError(null);
-                }
+            await Promise.resolve();
+            if (controller.signal.aborted) return;
 
+            const hasLiveForCurrency = loadedCurrencyRef.current === currency;
+            const rawCached = ClientCache.getWithMeta<PortfolioSummary>(cacheKey, { allowStale: true });
+            const validCached =
+                rawCached &&
+                rawCached.data &&
+                typeof rawCached.data === 'object' &&
+                !('error' in rawCached.data) &&
+                Array.isArray(rawCached.data.constituents)
+                    ? rawCached
+                    : null;
+            const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+
+            if (validCached && !validCached.isStale) {
+                setSummaryState({ currency, data: validCached.data });
+                setFetchError(null);
+                setOfflineCachedAt(isOffline ? validCached.timestamp : null);
+                setNowMs(Date.now());
+            }
+
+            if (isOffline) {
+                if (validCached) {
+                    setSummaryState({ currency, data: validCached.data });
+                    setFetchError(null);
+                    setOfflineCachedAt(validCached.timestamp);
+                    setNowMs(Date.now());
+                    return;
+                }
+                if (!hasLiveForCurrency) {
+                    setOfflineCachedAt(null);
+                    setFetchError('Offline and no cached portfolio allocation data is available.');
+                }
+                return;
+            }
+
+            try {
                 const res = await fetch(
                     `/api/portfolio?currency=${encodeURIComponent(currency)}&includeHoldings=true`,
                     {
@@ -200,7 +247,20 @@ export default function AnalysisPage() {
                 const data = await res.json().catch(() => ({}));
                 if (controller.signal.aborted) return;
                 if (!res.ok || !data || typeof data !== 'object' || 'error' in data || !Array.isArray(data.constituents)) {
-                    if (!hasCachedForCurrency) {
+                    if (
+                        typeof navigator !== 'undefined' &&
+                        navigator.onLine === false &&
+                        validCached &&
+                        !hasLiveForCurrency
+                    ) {
+                        setSummaryState({ currency, data: validCached.data });
+                        setFetchError(null);
+                        setOfflineCachedAt(validCached.timestamp);
+                        setNowMs(Date.now());
+                        return;
+                    }
+                    if (!hasLiveForCurrency && !(validCached && !validCached.isStale)) {
+                        setOfflineCachedAt(null);
                         setFetchError(
                             typeof data?.error === 'string' ? data.error : `Failed to load portfolio data (HTTP ${res.status})`
                         );
@@ -211,6 +271,8 @@ export default function AnalysisPage() {
                 loadedCurrencyRef.current = currency;
                 setSummaryState({ currency, data });
                 setFetchError(null);
+                setOfflineCachedAt(null);
+                setNowMs(Date.now());
                 // # Reason: Full ETF look-through can include ~35k+ holdings across funds (~5MB JSON),
                 // exceeding browser localStorage quota; cache summary without topHoldings for fast shell hydration.
                 ClientCache.set(cacheKey, {
@@ -231,7 +293,15 @@ export default function AnalysisPage() {
             } catch (err) {
                 if (err instanceof DOMException && err.name === 'AbortError') return;
                 console.error('Failed to fetch portfolio', err);
-                if (!hasCachedForCurrency) {
+                if (validCached && !hasLiveForCurrency) {
+                    setSummaryState({ currency, data: validCached.data });
+                    setFetchError(null);
+                    setOfflineCachedAt(validCached.timestamp);
+                    setNowMs(Date.now());
+                    return;
+                }
+                if (!hasLiveForCurrency) {
+                    setOfflineCachedAt(null);
                     setFetchError('Network error while loading portfolio allocation.');
                 }
             }
@@ -668,7 +738,14 @@ export default function AnalysisPage() {
             <header className={styles.header}>
                 <div className={styles.headerTop}>
                     <div>
-                        <h1 className={styles.title}>Portfolio Analysis</h1>
+                        <div className={styles.titleRow}>
+                            <h1 className={styles.title}>Portfolio Analysis</h1>
+                            {offlineCachedAt !== null && (
+                                <span className={styles.offlinePill} role="status">
+                                    Cached {formatRelativeAge(offlineCachedAt, nowMs)} (offline)
+                                </span>
+                            )}
+                        </div>
                         <p className={styles.subtitle}>
                             Explore asset allocation across dimensions, inspect ETF look-through exposure, and track position performance.
                         </p>
