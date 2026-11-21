@@ -1,15 +1,27 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSession } from 'next-auth/react';
 import Sidebar from '@/components/Sidebar';
 import MobileBottomNav from '@/components/MobileBottomNav';
 import ActivityFormModal from '@/components/ActivityFormModal';
+import PullToRefreshIndicator from '@/components/PullToRefreshIndicator';
+import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { canUseQuickAdd } from '@/lib/mobile-nav';
 import { emitLiveSyncEvent } from '@/lib/live-sync';
 
 interface SessionUser {
     role?: string | null;
+}
+
+interface MarketRefreshPayload {
+    error?: string;
+    message?: string;
+    skippedReason?: string;
+    cooldownRemainingMs?: number;
+    syncStatus?: {
+        marketDataVersion?: number;
+    };
 }
 
 export default function DashboardShell({
@@ -60,6 +72,49 @@ export default function DashboardShell({
         };
     }, [status, canEdit]);
 
+    const handlePullRefresh = useCallback(async () => {
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+            return 'Offline — unable to refresh';
+        }
+
+        if (!canEdit) {
+            emitLiveSyncEvent('PORTFOLIO_UPDATED', { reason: 'pull-to-refresh' });
+            return;
+        }
+
+        try {
+            const res = await fetch('/api/market-data/refresh', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ scope: 'portfolio', mode: 'price' }),
+            });
+
+            const payload = (await res.json().catch(() => null)) as MarketRefreshPayload | null;
+
+            if (!res.ok) {
+                return payload?.error || payload?.message || 'Refresh failed';
+            }
+
+            if (payload?.skippedReason === 'cooldown') {
+                const secs = Math.max(1, Math.ceil((payload.cooldownRemainingMs || 15000) / 1000));
+                return `On cooldown (${secs}s)`;
+            }
+
+            emitLiveSyncEvent('MARKET_SYNCED', {
+                version: payload?.syncStatus?.marketDataVersion,
+                reason: 'pull-to-refresh',
+            });
+        } catch {
+            return 'Refresh failed';
+        }
+    }, [canEdit]);
+
+    const { pullDistance, state: pullState, feedbackMessage } = usePullToRefresh({
+        containerRef: mainRef,
+        enabled: !mobileDrawerOpen && !quickAddOpen,
+        onRefresh: handlePullRefresh,
+    });
+
     return (
         <div className="app-container">
             <Sidebar
@@ -68,6 +123,11 @@ export default function DashboardShell({
                 hideMobileToggle
             />
             <main ref={mainRef} className="main-content">
+                <PullToRefreshIndicator
+                    pullDistance={pullDistance}
+                    state={pullState}
+                    feedbackMessage={feedbackMessage}
+                />
                 {children}
             </main>
             <MobileBottomNav

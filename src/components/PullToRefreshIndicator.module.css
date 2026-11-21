@@ -1,0 +1,116 @@
+.ptrRegion {
+    display: none;
+}
+
+@media (max-width: 768px) {
+    .ptrRegion {
+        position: sticky;
+        top: calc(0.5rem + env(safe-area-inset-top, 0px));
+        z-index: 40;
+        display: flex;
+        justify-content: center;
+        align-items: flex-start;
+        height: 0;
+        overflow: visible;
+        pointer-events: none;
+    }
+
+    .pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.5rem;
+        max-width: calc(100vw - 2rem);
+        padding: 0.4375rem 0.875rem;
+        border-radius: 9999px;
+        background: var(--card-bg);
+        border: 1px solid var(--card-border);
+        color: var(--text-primary);
+        font-size: 0.8125rem;
+        font-weight: 500;
+        line-height: 1.25;
+        box-shadow: 0 6px 18px rgba(15, 23, 42, 0.12);
+        will-change: transform, opacity;
+    }
+
+    :global([data-theme='dark']) .pill {
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+    }
+
+    .pillReady {
+        border-color: var(--primary);
+        color: var(--primary);
+    }
+
+    .iconSlot {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 1rem;
+        height: 1rem;
+        flex-shrink: 0;
+    }
+
+    .arrowIcon {
+        width: 1rem;
+        height: 1rem;
+        color: var(--text-secondary);
+        transform: rotate(0deg);
+    }
+
+    .pillReady .arrowIcon {
+        color: var(--primary);
+        transform: rotate(180deg);
+    }
+
+    .spinner {
+        width: 0.9375rem;
+        height: 0.9375rem;
+        border-radius: 9999px;
+        border: 2px solid var(--card-border);
+        border-top-color: var(--primary);
+    }
+
+    .statusDot {
+        width: 0.5rem;
+        height: 0.5rem;
+        border-radius: 9999px;
+        background: var(--primary);
+    }
+
+    .label {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+        .pill {
+            transition: transform 0.14s ease-out, opacity 0.14s ease-out, border-color 0.14s ease;
+        }
+
+        .arrowIcon {
+            transition: transform 0.18s ease, color 0.14s ease;
+        }
+
+        .spinner {
+            animation: ptrSpin 0.8s linear infinite;
+        }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .pill,
+        .arrowIcon {
+            transition: none;
+        }
+
+        .spinner {
+            animation: none;
+        }
+    }
+}
+
+@keyframes ptrSpin {
+    to {
+        transform: rotate(360deg);
+    }
+}

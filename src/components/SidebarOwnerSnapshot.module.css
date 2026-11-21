@@ -116,6 +116,14 @@
     color: var(--primary);
 }
 
+@media (max-width: 768px) and (pointer: coarse) {
+    .rangeSelect,
+    .totalToggle {
+        min-height: 44px;
+        min-width: 44px;
+    }
+}
+
 .chevron {
     font-size: 0.625rem;
     color: #64748b;
@@ -244,10 +252,18 @@
 }
 
 .positive {
-    color: var(--success);
+    color: #047857;
 }
 
 .negative {
+    color: #b91c1c;
+}
+
+:global([data-theme='dark']) .positive {
+    color: var(--success);
+}
+
+:global([data-theme='dark']) .negative {
     color: var(--danger);
 }
 
@@ -371,4 +387,223 @@
 .railSpark {
     width: 40px;
     height: 14px;
+}
+
+/* Mobile Dashboard Owner Strip (hidden on desktop) */
+.mobileSection {
+    display: none;
+}
+
+@media (max-width: 768px) {
+    .mobileSection {
+        display: flex;
+        flex-direction: column;
+        gap: 0.65rem;
+        min-width: 0;
+    }
+}
+
+.mobileHeader {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+}
+
+.mobileHeaderLeft {
+    display: flex;
+    flex-direction: column;
+    gap: 0.18rem;
+    min-width: 0;
+    flex: 1;
+}
+
+.mobileTitle {
+    margin: 0;
+    font-size: 0.72rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text-secondary);
+    line-height: 1.2;
+}
+
+.mobileTotalRow {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 0.15rem 0.5rem;
+}
+
+.mobileTotalValue {
+    font-size: 1.05rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: var(--text-primary);
+    line-height: 1.25;
+}
+
+.mobileTotalDelta {
+    font-size: 0.75rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.25;
+}
+
+.mobileTotalSkeleton {
+    display: inline-block;
+    width: 112px;
+    height: 1.15rem;
+    border-radius: 0.35rem;
+    background: linear-gradient(90deg, #f1f5f9 25%, #e2e8f0 50%, #f1f5f9 75%);
+    background-size: 200% 100%;
+    animation: snapshotPulse 1.5s infinite linear;
+}
+
+:global([data-theme='dark']) .mobileTotalSkeleton {
+    background: linear-gradient(90deg, #121215 25%, #1e1e24 50%, #121215 75%);
+    background-size: 200% 100%;
+}
+
+.mobileSelect {
+    min-height: 36px;
+    padding: 0.35rem 0.65rem;
+    border-radius: 0.5rem;
+    background-color: var(--card-bg);
+    border: 1px solid var(--card-border);
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 0.78rem;
+    font-weight: 700;
+    cursor: pointer;
+    touch-action: manipulation;
+    flex-shrink: 0;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.mobileSelect:hover {
+    border-color: var(--primary);
+    background-color: var(--hover-bg);
+}
+
+.mobileSelect:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+}
+
+:global([data-theme='dark']) .mobileSelect {
+    color-scheme: dark;
+}
+
+@media (pointer: coarse) {
+    .mobileSelect {
+        min-height: 44px;
+        min-width: 44px;
+    }
+}
+
+.mobileTrack {
+    display: flex;
+    gap: 0.75rem;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+    touch-action: manipulation;
+    padding-bottom: 0.25rem;
+    scrollbar-width: none;
+}
+
+.mobileTrack::-webkit-scrollbar {
+    display: none;
+}
+
+.mobileTrack:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+    border-radius: 0.75rem;
+}
+
+.mobileCard {
+    flex: 0 0 min(215px, 72vw);
+    scroll-snap-align: start;
+    background-color: var(--card-bg);
+    border: 1px solid var(--card-border);
+    border-radius: 0.75rem;
+    padding: 0.7rem 0.8rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    min-width: 0;
+}
+
+.mobileCardTop {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+}
+
+.mobileCardMeta {
+    min-width: 0;
+    flex: 1;
+}
+
+.mobileOwnerName {
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+    line-height: 1.25;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.mobileNetWorth {
+    font-size: 0.95rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: var(--text-primary);
+    line-height: 1.25;
+}
+
+.mobileSparkWrap {
+    width: 66px;
+    height: 26px;
+    flex-shrink: 0;
+    pointer-events: none;
+}
+
+.mobileSkeletonCard {
+    flex: 0 0 min(215px, 72vw);
+    scroll-snap-align: start;
+    height: 76px;
+    border-radius: 0.75rem;
+    border: 1px solid var(--card-border);
+    background: linear-gradient(90deg, #f1f5f9 25%, #e2e8f0 50%, #f1f5f9 75%);
+    background-size: 200% 100%;
+    animation: snapshotPulse 1.5s infinite linear;
+}
+
+:global([data-theme='dark']) .mobileSkeletonCard {
+    background: linear-gradient(90deg, #121215 25%, #1e1e24 50%, #121215 75%);
+    background-size: 200% 100%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .skeletonCard,
+    .mobileSkeletonCard,
+    .mobileTotalSkeleton {
+        animation: none;
+    }
+
+    .wrapperLoading,
+    .rangeSelect,
+    .totalToggle,
+    .ownerCard,
+    .railPill,
+    .mobileSelect {
+        transition: none;
+    }
 }

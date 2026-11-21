@@ -1,24 +1,20 @@
 'use client';
 
-import { useEffect, useId, useRef, useState } from 'react';
+import { useId, useState } from 'react';
 import styles from './SidebarOwnerSnapshot.module.css';
 import { useCurrency } from '@/context/CurrencyContext';
-import { useLiveSync } from '@/hooks/useLiveSync';
+import { useOwnerSnapshot } from '@/hooks/useOwnerSnapshot';
 import {
     OWNER_SNAPSHOT_RANGES,
     RANGE_DISPLAY_LABELS,
     formatSnapshotPointLabel,
     parseSnapshotRange,
-    type OwnerSnapshotRange,
-    type OwnerSnapshotResponse,
     type SnapshotPoint,
 } from '@/lib/owner-snapshot';
 
-const RANGE_STORAGE_KEY = 'ascend_sidebar_snapshot_range';
-const COLLAPSED_STORAGE_KEY = 'ascend_sidebar_owners_collapsed';
-
 interface SidebarOwnerSnapshotProps {
-    collapsed: boolean;
+    collapsed?: boolean;
+    variant?: 'sidebar' | 'mobile-strip';
 }
 
 interface SparklineProps {
@@ -151,119 +147,27 @@ function SparklineSvg({
     );
 }
 
-export default function SidebarOwnerSnapshot({ collapsed }: SidebarOwnerSnapshotProps) {
+export default function SidebarOwnerSnapshot({
+    collapsed = false,
+    variant = 'sidebar',
+}: SidebarOwnerSnapshotProps) {
     const { currency, format } = useCurrency();
-    const [range, setRange] = useState<OwnerSnapshotRange>('1D');
-    const [ownersCollapsed, setOwnersCollapsed] = useState(false);
-    const [prefsLoaded, setPrefsLoaded] = useState(false);
-    const [data, setData] = useState<OwnerSnapshotResponse | null>(null);
-    const [loading, setLoading] = useState(true);
-    const [hoverState, setHoverState] = useState<{ ownerId: string; index: number } | null>(null);
-    const [syncTick, setSyncTick] = useState(0);
-    const loadedViewKeyRef = useRef<string | null>(null);
+    const {
+        range,
+        setRange,
+        cycleRange,
+        ownersCollapsed,
+        toggleOwnersCollapse,
+        data,
+        loading,
+    } = useOwnerSnapshot();
+    const [hoverState, setHoverState] = useState<{
+        ownerId: string;
+        index: number;
+        viewKey: string;
+    } | null>(null);
 
-    useLiveSync({
-        enabled: prefsLoaded,
-        onSync: () => setSyncTick((t) => t + 1),
-    });
-
-    // Load saved timeframe & collapse state asynchronously after hydration
-    useEffect(() => {
-        let active = true;
-        Promise.resolve().then(() => {
-            if (!active) return;
-            try {
-                const savedRange = localStorage.getItem(RANGE_STORAGE_KEY);
-                if (savedRange) {
-                    setRange(parseSnapshotRange(savedRange));
-                }
-                const savedCollapsed = localStorage.getItem(COLLAPSED_STORAGE_KEY);
-                if (savedCollapsed === 'true') {
-                    setOwnersCollapsed(true);
-                }
-            } catch {
-                // Ignore localStorage restrictions
-            } finally {
-                setPrefsLoaded(true);
-            }
-        });
-        return () => {
-            active = false;
-        };
-    }, []);
-
-    // Fetch owner snapshot whenever preferences, range, display currency, or live sync change
-    useEffect(() => {
-        if (!prefsLoaded) return;
-
-        const viewKey = `${range}:${currency}`;
-        const isBackground = loadedViewKeyRef.current === viewKey;
-        const controller = new AbortController();
-
-        if (!isBackground) {
-            Promise.resolve().then(() => {
-                if (!controller.signal.aborted) {
-                    setLoading(true);
-                    setHoverState(null);
-                }
-            });
-        }
-
-        fetch(
-            `/api/portfolio/owner-snapshot?range=${encodeURIComponent(range)}&currency=${encodeURIComponent(currency)}`,
-            { signal: controller.signal, cache: 'no-store' }
-        )
-            .then(async (res) => {
-                if (!res.ok) {
-                    throw new Error(`Snapshot fetch failed (${res.status})`);
-                }
-                return (await res.json()) as OwnerSnapshotResponse;
-            })
-            .then((payload) => {
-                if (!controller.signal.aborted) {
-                    loadedViewKeyRef.current = viewKey;
-                    setData(payload);
-                    setLoading(false);
-                }
-            })
-            .catch((err) => {
-                if (err instanceof DOMException && err.name === 'AbortError') return;
-                if (!controller.signal.aborted) {
-                    setLoading(false);
-                }
-            });
-
-        return () => {
-            controller.abort();
-        };
-    }, [prefsLoaded, range, currency, syncTick]);
-
-    const handleRangeChange = (nextRange: OwnerSnapshotRange) => {
-        setRange(nextRange);
-        try {
-            localStorage.setItem(RANGE_STORAGE_KEY, nextRange);
-        } catch {
-            // Ignore localStorage restrictions
-        }
-    };
-
-    const handleCycleRange = () => {
-        const currentIdx = OWNER_SNAPSHOT_RANGES.indexOf(range);
-        const nextRange = OWNER_SNAPSHOT_RANGES[(currentIdx + 1) % OWNER_SNAPSHOT_RANGES.length];
-        handleRangeChange(nextRange);
-    };
-
-    const handleToggleOwnersCollapse = () => {
-        setOwnersCollapsed((prev) => {
-            const next = !prev;
-            try {
-                localStorage.setItem(COLLAPSED_STORAGE_KEY, String(next));
-            } catch {
-                // Ignore localStorage restrictions
-            }
-            return next;
-        });
-    };
+    const viewKey = `${range}:${currency}`;
 
     const formatMoneyCompact = (val: number): string =>
         format(val, { minimumFractionDigits: 0, maximumFractionDigits: 0 });
@@ -285,11 +189,109 @@ export default function SidebarOwnerSnapshot({ collapsed }: SidebarOwnerSnapshot
         return null;
     }
 
+    const showSkeleton = loading && !data;
+    const totalPositive = (data?.total.change ?? 0) >= 0;
+
+    if (variant === 'mobile-strip') {
+        return (
+            <section
+                className={`${styles.mobileSection} ${loading && data ? styles.wrapperLoading : ''}`}
+                aria-label="Household net worth snapshot"
+                aria-busy={loading}
+            >
+                <div className={styles.mobileHeader}>
+                    <div className={styles.mobileHeaderLeft}>
+                        <h2 className={styles.mobileTitle}>Household Net Worth</h2>
+                        {showSkeleton ? (
+                            <span className={styles.mobileTotalSkeleton} aria-hidden="true" />
+                        ) : data ? (
+                            <div className={styles.mobileTotalRow}>
+                                <span className={styles.mobileTotalValue}>
+                                    {formatMoneyCompact(data.total.netWorth)}
+                                </span>
+                                <span
+                                    className={`${styles.mobileTotalDelta} ${totalPositive ? styles.positive : styles.negative}`}
+                                >
+                                    {formatDelta(data.total.change, data.total.changePercent)}
+                                </span>
+                            </div>
+                        ) : null}
+                    </div>
+
+                    <select
+                        className={styles.mobileSelect}
+                        value={range}
+                        onChange={(e) => setRange(parseSnapshotRange(e.target.value))}
+                        aria-label="Household net worth timeframe"
+                        title="Snapshot timeframe"
+                    >
+                        {OWNER_SNAPSHOT_RANGES.map((r) => (
+                            <option key={r} value={r}>
+                                {RANGE_DISPLAY_LABELS[r]}
+                            </option>
+                        ))}
+                    </select>
+                </div>
+
+                {showSkeleton ? (
+                    <div className={styles.mobileTrack} data-no-ptr="true" aria-hidden="true">
+                        <div className={styles.mobileSkeletonCard} />
+                        <div className={styles.mobileSkeletonCard} />
+                    </div>
+                ) : data ? (
+                    <div
+                        className={styles.mobileTrack}
+                        data-no-ptr="true"
+                        role="region"
+                        aria-label="Household net worth by owner"
+                        tabIndex={0}
+                    >
+                        {data.owners.map((owner) => {
+                            const isPositive = owner.change >= 0;
+                            return (
+                                <article key={owner.id} className={styles.mobileCard}>
+                                    <div className={styles.mobileCardTop}>
+                                        <div className={styles.mobileCardMeta}>
+                                            <div className={styles.mobileOwnerName} title={owner.name}>
+                                                {owner.name}
+                                            </div>
+                                            <div className={styles.mobileNetWorth}>
+                                                {formatMoneyCompact(owner.netWorth)}
+                                            </div>
+                                        </div>
+
+                                        {owner.points.length >= 2 && (
+                                            <div className={styles.mobileSparkWrap}>
+                                                <SparklineSvg
+                                                    points={owner.points}
+                                                    isPositive={isPositive}
+                                                    width={66}
+                                                    height={26}
+                                                    interactive={false}
+                                                    ariaLabel={`${owner.name} ${RANGE_DISPLAY_LABELS[range]} sparkline`}
+                                                />
+                                            </div>
+                                        )}
+                                    </div>
+
+                                    <div
+                                        className={`${styles.deltaRow} ${isPositive ? styles.positive : styles.negative}`}
+                                    >
+                                        {formatDelta(owner.change, owner.changePercent)}
+                                    </div>
+                                </article>
+                            );
+                        })}
+                    </div>
+                ) : null}
+            </section>
+        );
+    }
+
     if (collapsed) {
         if (!data || data.owners.length === 0) {
             return null;
         }
-        const totalPositive = data.total.change >= 0;
         const pctSign = data.total.changePercent >= 0 ? '+' : '';
         const rangeLabel = RANGE_DISPLAY_LABELS[range];
         const tooltipLines = [
@@ -305,7 +307,7 @@ export default function SidebarOwnerSnapshot({ collapsed }: SidebarOwnerSnapshot
                 <button
                     type="button"
                     className={styles.railPill}
-                    onClick={handleCycleRange}
+                    onClick={cycleRange}
                     title={tooltipLines.join('\n')}
                     aria-label={`Household net worth ${rangeLabel}: ${formatMoneyCompact(data.total.netWorth)}`}
                 >
@@ -331,9 +333,6 @@ export default function SidebarOwnerSnapshot({ collapsed }: SidebarOwnerSnapshot
         );
     }
 
-    const showSkeleton = loading && !data;
-    const totalPositive = (data?.total.change ?? 0) >= 0;
-
     return (
         <section
             className={`${styles.wrapper} ${loading && data ? styles.wrapperLoading : ''}`}
@@ -345,7 +344,7 @@ export default function SidebarOwnerSnapshot({ collapsed }: SidebarOwnerSnapshot
                     <select
                         className={styles.rangeSelect}
                         value={range}
-                        onChange={(e) => handleRangeChange(parseSnapshotRange(e.target.value))}
+                        onChange={(e) => setRange(parseSnapshotRange(e.target.value))}
                         aria-label="Net worth snapshot timeframe"
                         title="Snapshot timeframe"
                     >
@@ -361,7 +360,7 @@ export default function SidebarOwnerSnapshot({ collapsed }: SidebarOwnerSnapshot
                     <button
                         type="button"
                         className={styles.totalToggle}
-                        onClick={handleToggleOwnersCollapse}
+                        onClick={toggleOwnersCollapse}
                         aria-expanded={!ownersCollapsed}
                         title={ownersCollapsed ? 'Expand owner breakdown' : 'Collapse owner breakdown'}
                     >
@@ -390,7 +389,11 @@ export default function SidebarOwnerSnapshot({ collapsed }: SidebarOwnerSnapshot
                     {data.owners.map((owner) => {
                         const isPositive = owner.change >= 0;
                         const activeHover =
-                            hoverState && hoverState.ownerId === owner.id ? hoverState.index : null;
+                            hoverState &&
+                            hoverState.viewKey === viewKey &&
+                            hoverState.ownerId === owner.id
+                                ? hoverState.index
+                                : null;
                         const hoveredPoint =
                             activeHover !== null && owner.points[activeHover]
                                 ? owner.points[activeHover]
@@ -421,7 +424,7 @@ export default function SidebarOwnerSnapshot({ collapsed }: SidebarOwnerSnapshot
                                                     setHoverState(
                                                         idx === null
                                                             ? null
-                                                            : { ownerId: owner.id, index: idx }
+                                                            : { ownerId: owner.id, index: idx, viewKey }
                                                     )
                                                 }
                                                 ariaLabel={`${owner.name} ${RANGE_DISPLAY_LABELS[range]} sparkline`}
