@@ -386,6 +386,7 @@ test('ClientCache', async (t) => {
 
     await t.test('clearPortfolioCaches - removes current and legacy portfolio keys without touching unrelated settings', () => {
         // Store in nonEnumerableBacking to verify Web Storage length/key(i) enumeration
+        const ownerSnapshotKey = ClientCache.generateKey('owner_snapshot', { range: '1D', currency: 'USD' });
         nonEnumerableBacking[CACHE_PREFIX + 'portfolio_summary_abc'] = '1';
         nonEnumerableBacking[CACHE_PREFIX + 'portfolio-history-1Y-CAD'] = '2';
         nonEnumerableBacking[CACHE_PREFIX + 'comparison-1M'] = '3';
@@ -393,6 +394,7 @@ test('ClientCache', async (t) => {
         nonEnumerableBacking[CACHE_PREFIX + 'analysis_AAPL'] = '5';
         nonEnumerableBacking['portfolio_summary_legacy'] = '6';
         nonEnumerableBacking['analysis_AAPL'] = '7';
+        nonEnumerableBacking[CACHE_PREFIX + ownerSnapshotKey] = '8';
 
         // Should remain untouched
         nonEnumerableBacking[CACHE_PREFIX + 'ui_pref'] = 'keep-pref';
@@ -408,6 +410,7 @@ test('ClientCache', async (t) => {
         assert.strictEqual(nonEnumerableBacking[CACHE_PREFIX + 'analysis_AAPL'], undefined);
         assert.strictEqual(nonEnumerableBacking['portfolio_summary_legacy'], undefined);
         assert.strictEqual(nonEnumerableBacking['analysis_AAPL'], undefined);
+        assert.strictEqual(nonEnumerableBacking[CACHE_PREFIX + ownerSnapshotKey], undefined);
 
         assert.strictEqual(nonEnumerableBacking[CACHE_PREFIX + 'ui_pref'], 'keep-pref');
         assert.strictEqual(nonEnumerableBacking['dashboard_filters'], 'keep-filters');

@@ -159,6 +159,7 @@ a {
     padding-bottom: calc(5.5rem + env(safe-area-inset-bottom, 0px));
     scroll-padding-bottom: calc(5.5rem + env(safe-area-inset-bottom, 0px));
     scroll-padding-top: env(safe-area-inset-top, 0px);
+    overscroll-behavior-y: contain;
   }
 
   ::-webkit-scrollbar {

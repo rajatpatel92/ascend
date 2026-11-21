@@ -16,6 +16,7 @@ import PerformanceChart from '@/components/PerformanceChart';
 import TopMovers from '@/components/TopMovers';
 import DividendSummary from '@/components/DividendSummary';
 import DashboardSkeleton from '@/components/DashboardSkeleton';
+import SidebarOwnerSnapshot from '@/components/SidebarOwnerSnapshot';
 
 interface AllocationItem {
   name: string;
@@ -638,6 +639,9 @@ export default function Dashboard() {
             </div>
           </div>
         </section>
+
+        {/* Mobile Household Net Worth Strip */}
+        <SidebarOwnerSnapshot variant="mobile-strip" />
 
         {/* Tier 2: Unified Portfolio Performance & Evolution Card */}
         <section className={styles.chartSection} aria-label="Portfolio performance and value history">

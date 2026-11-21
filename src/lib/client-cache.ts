@@ -19,6 +19,7 @@ const PORTFOLIO_CACHE_PREFIXES = [
     'comparison-',
     'evolution_',
     'analysis_',
+    'owner_snapshot_',
 ];
 
 const LEGACY_RAW_PREFIXES = [
@@ -110,9 +111,9 @@ export const ClientCache = {
         }
     },
 
-    generateKey: (base: string, params: Record<string, any>): string => {
+    generateKey: (base: string, params: Record<string, unknown>): string => {
         // Recursive stable stringify
-        const stableStringify = (obj: any): string => {
+        const stableStringify = (obj: unknown): string => {
             if (obj === null || typeof obj !== 'object') {
                 return JSON.stringify(obj);
             }
@@ -127,8 +128,9 @@ export const ClientCache = {
                 }
             }
             // Sort object keys
-            const keys = Object.keys(obj).sort();
-            const parts = keys.map(k => `${JSON.stringify(k)}:${stableStringify(obj[k])}`);
+            const record = obj as Record<string, unknown>;
+            const keys = Object.keys(record).sort();
+            const parts = keys.map(k => `${JSON.stringify(k)}:${stableStringify(record[k])}`);
             return '{' + parts.join(',') + '}';
         };
 
