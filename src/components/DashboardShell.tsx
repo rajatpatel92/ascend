@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { usePathname } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import Sidebar from '@/components/Sidebar';
 import MobileBottomNav from '@/components/MobileBottomNav';
@@ -30,6 +31,7 @@ export default function DashboardShell({
 }: Readonly<{
     children: React.ReactNode;
 }>) {
+    const pathname = usePathname();
     const { data: session, status } = useSession();
     const user = session?.user as SessionUser | undefined;
     const role = user?.role ?? null;
@@ -38,10 +40,9 @@ export default function DashboardShell({
     const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
     const [quickAddOpen, setQuickAddOpen] = useState(false);
     const mainRef = useRef<HTMLElement>(null);
-    const handledQuickAddRef = useRef(false);
 
     useEffect(() => {
-        if (status !== 'authenticated' || handledQuickAddRef.current) {
+        if (status !== 'authenticated') {
             return;
         }
 
@@ -52,11 +53,14 @@ export default function DashboardShell({
 
         let cancelled = false;
         Promise.resolve().then(() => {
-            if (cancelled || handledQuickAddRef.current) {
+            if (cancelled) {
                 return;
             }
 
-            handledQuickAddRef.current = true;
+            const currentParams = new URLSearchParams(window.location.search);
+            if (currentParams.get('quickAdd') !== '1') {
+                return;
+            }
 
             const nextUrl = new URL(window.location.href);
             nextUrl.searchParams.delete('quickAdd');
@@ -71,7 +75,7 @@ export default function DashboardShell({
         return () => {
             cancelled = true;
         };
-    }, [status, canEdit]);
+    }, [status, canEdit, pathname]);
 
     const handlePullRefresh = useCallback(async () => {
         if (typeof navigator !== 'undefined' && navigator.onLine === false) {
@@ -120,7 +124,7 @@ export default function DashboardShell({
 
     const { pullDistance, state: pullState, feedbackMessage } = usePullToRefresh({
         containerRef: mainRef,
-        enabled: !mobileDrawerOpen && !quickAddOpen,
+        enabled: !mobileDrawerOpen && !(canEdit && quickAddOpen),
         onRefresh: handlePullRefresh,
     });
 

@@ -121,6 +121,7 @@ export default function PerformanceChart({
                     loadedViewKeyRef.current = null;
                 }
                 setData(validCached.data);
+                setLoading(false);
             }
 
             if (isOffline) {
@@ -137,7 +138,7 @@ export default function PerformanceChart({
                 return;
             }
 
-            const isBackground = loadedViewKeyRef.current === cacheKey;
+            const isBackground = loadedViewKeyRef.current === cacheKey || Boolean(validCached && !validCached.isStale);
             if (!isBackground) {
                 setLoading(true);
             }
@@ -147,10 +148,10 @@ export default function PerformanceChart({
                     url += `&startDate=${customStart}&endDate=${customEnd}`;
                 }
                 if (filterInvestmentTypes && filterInvestmentTypes.length > 0) {
-                    url += `&investmentTypes=${filterInvestmentTypes.join(',')}`;
+                    url += `&investmentTypes=${encodeURIComponent(filterInvestmentTypes.join(','))}`;
                 }
                 if (filterAccountTypes && filterAccountTypes.length > 0) {
-                    url += `&accountTypes=${filterAccountTypes.join(',')}`;
+                    url += `&accountTypes=${encodeURIComponent(filterAccountTypes.join(','))}`;
                 }
 
                 const res = await fetch(url, { signal: controller.signal, cache: 'no-store' });

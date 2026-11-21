@@ -105,7 +105,8 @@ function AnalysisContent() {
     const userRole = (session?.user as { role?: string } | undefined)?.role || 'VIEWER';
     const canRefresh = userRole === 'ADMIN' || userRole === 'EDITOR';
 
-    const [data, setData] = useState<AnalysisData | null>(null);
+    const [dataState, setDataState] = useState<{ symbol: string; data: AnalysisData } | null>(null);
+    const data = dataState && dataState.symbol === symbolStr ? dataState.data : null;
     const { format, convert } = useCurrency();
     const { formatDate } = useDate();
     const [activeTab, setActiveTab] = useState<'overview' | 'activities'>('overview');
@@ -154,6 +155,9 @@ function AnalysisContent() {
     };
 
     useEffect(() => {
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+            return;
+        }
         const controller = new AbortController();
         fetch('/api/users', { signal: controller.signal })
             .then(res => (res.ok ? res.json() : []))
@@ -202,7 +206,7 @@ function AnalysisContent() {
                 if (loadedSymbolRef.current !== symbolStr) {
                     loadedSymbolRef.current = null;
                 }
-                setData(validCached.data);
+                setDataState({ symbol: symbolStr, data: validCached.data });
                 setOfflineCachedAt(isOffline ? validCached.timestamp : null);
                 setNowMs(Date.now());
             }
@@ -210,14 +214,17 @@ function AnalysisContent() {
             if (isOffline) {
                 if (validCached) {
                     loadedSymbolRef.current = null;
-                    setData(validCached.data);
+                    setDataState({ symbol: symbolStr, data: validCached.data });
                     setOfflineCachedAt(validCached.timestamp);
                     setRefreshError(null);
                     setNowMs(Date.now());
                 } else if (loadedSymbolRef.current !== symbolStr) {
                     loadedSymbolRef.current = null;
                     setOfflineCachedAt(null);
-                    setData({ error: 'Offline and no cached data available for this symbol.' } as any);
+                    setDataState({
+                        symbol: symbolStr,
+                        data: { error: 'Offline and no cached data available for this symbol.' } as any,
+                    });
                 }
                 return;
             }
@@ -238,7 +245,7 @@ function AnalysisContent() {
                         loadedSymbolRef.current !== symbolStr
                     ) {
                         loadedSymbolRef.current = null;
-                        setData(validCached.data);
+                        setDataState({ symbol: symbolStr, data: validCached.data });
                         setOfflineCachedAt(validCached.timestamp);
                         setRefreshError(null);
                         setNowMs(Date.now());
@@ -250,17 +257,19 @@ function AnalysisContent() {
                     if (!(validCached && !validCached.isStale)) {
                         loadedSymbolRef.current = null;
                         setOfflineCachedAt(null);
-                        setData(
-                            newData && typeof newData === 'object' && 'error' in newData
-                                ? (newData as any)
-                                : ({ error: `HTTP ${res.status}` } as any)
-                        );
+                        setDataState({
+                            symbol: symbolStr,
+                            data:
+                                newData && typeof newData === 'object' && 'error' in newData
+                                    ? (newData as any)
+                                    : ({ error: `HTTP ${res.status}` } as any),
+                        });
                     }
                     return;
                 }
 
                 loadedSymbolRef.current = symbolStr;
-                setData(newData);
+                setDataState({ symbol: symbolStr, data: newData });
                 setOfflineCachedAt(null);
                 setRefreshError(null);
                 setNowMs(Date.now());
@@ -270,7 +279,7 @@ function AnalysisContent() {
                 console.error('Failed to fetch analysis', err);
                 if (validCached && loadedSymbolRef.current !== symbolStr) {
                     loadedSymbolRef.current = null;
-                    setData(validCached.data);
+                    setDataState({ symbol: symbolStr, data: validCached.data });
                     setOfflineCachedAt(validCached.timestamp);
                     setRefreshError(null);
                     setNowMs(Date.now());
@@ -280,11 +289,14 @@ function AnalysisContent() {
                     loadedSymbolRef.current = null;
                     setOfflineCachedAt(null);
                     const isCurrentlyOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
-                    setData({
-                        error: isCurrentlyOffline
-                            ? 'Offline and no cached data available for this symbol.'
-                            : 'Network error while loading symbol analysis.',
-                    } as any);
+                    setDataState({
+                        symbol: symbolStr,
+                        data: {
+                            error: isCurrentlyOffline
+                                ? 'Offline and no cached data available for this symbol.'
+                                : 'Network error while loading symbol analysis.',
+                        } as any,
+                    });
                 }
             }
         };
@@ -411,8 +423,9 @@ function AnalysisContent() {
                 return;
             }
 
-            loadedSymbolRef.current = symbolStr || data.symbol;
-            setData(newData);
+            const resolvedSymbol = symbolStr || data.symbol;
+            loadedSymbolRef.current = resolvedSymbol;
+            setDataState({ symbol: resolvedSymbol, data: newData });
             setOfflineCachedAt(null);
             // Emit before ClientCache.set so MARKET_SYNCED clears stale caches without wiping the fresh result
             try {
@@ -421,7 +434,7 @@ function AnalysisContent() {
             } finally {
                 suppressSelfSyncRef.current = false;
             }
-            const cacheKey = ClientCache.generateKey('analysis', { symbol: symbolStr || data.symbol });
+            const cacheKey = ClientCache.generateKey('analysis', { symbol: resolvedSymbol });
             ClientCache.set(cacheKey, capSymbolAnalysisForClientCache(newData));
         } catch (error) {
             console.error('Refresh failed', error);
