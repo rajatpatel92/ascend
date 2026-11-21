@@ -3,6 +3,7 @@
 @tailwind utilities;
 
 :root {
+  color-scheme: light;
   /* Light Mode (Default) */
   --background: #f8fafc;
   /* Slate 50 */
@@ -43,6 +44,7 @@
 }
 
 [data-theme='dark'] {
+  color-scheme: dark;
   /* Dark Mode — Obsidian Carbon */
   --background: #09090b;
   --foreground: #fafafa;
@@ -115,6 +117,7 @@ a {
   overflow-y: auto;
   overflow-x: hidden;
   height: 100vh;
+  height: 100dvh;
   background-color: var(--background);
 }
 
