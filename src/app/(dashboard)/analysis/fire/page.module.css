@@ -1308,7 +1308,7 @@
 @media (max-width: 768px) {
     .container {
         padding: 1.25rem;
-        padding-top: 4.75rem;
+        padding-top: calc(1.25rem + env(safe-area-inset-top, 0px));
     }
 
     .title {

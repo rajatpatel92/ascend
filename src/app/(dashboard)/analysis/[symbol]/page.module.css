@@ -1150,7 +1150,7 @@
 @media (max-width: 768px) {
     .container {
         padding: 1rem 0.75rem;
-        padding-top: 4.5rem;
+        padding-top: calc(1rem + env(safe-area-inset-top, 0px));
     }
 
     .executiveGrid {

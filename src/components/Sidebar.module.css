@@ -531,10 +531,14 @@
         left: 0;
         bottom: 0;
         z-index: 1200;
+        visibility: hidden;
         transform: translateX(-100%);
-        transition: transform 0.3s ease-in-out;
+        transition: transform 0.3s ease-in-out, visibility 0.3s ease-in-out;
         width: 85vw;
         max-width: 280px;
+        padding-top: env(safe-area-inset-top, 0px);
+        padding-bottom: env(safe-area-inset-bottom, 0px);
+        padding-left: env(safe-area-inset-left, 0px);
         box-shadow: 4px 0 20px rgba(15, 23, 42, 0.16);
     }
 
@@ -543,6 +547,7 @@
     }
 
     .sidebar.open {
+        visibility: visible;
         transform: translateX(0);
     }
 
@@ -587,8 +592,8 @@
     }
 
     .closeButton {
-        width: 34px;
-        height: 34px;
+        width: 44px;
+        height: 44px;
         border-radius: 0.45rem;
         background: transparent;
         border: none;
@@ -611,5 +616,11 @@
     :global([data-theme='dark']) .closeButton:hover {
         background-color: #18181b;
         color: #fafafa;
+    }
+}
+
+@media (max-width: 768px) and (prefers-reduced-motion: reduce) {
+    .sidebar {
+        transition: none;
     }
 }

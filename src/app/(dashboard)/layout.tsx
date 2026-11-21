@@ -1,16 +1,9 @@
-import Sidebar from "@/components/Sidebar";
+import DashboardShell from "@/components/DashboardShell";
 
 export default function DashboardLayout({
     children,
 }: Readonly<{
     children: React.ReactNode;
 }>) {
-    return (
-        <div className="app-container">
-            <Sidebar />
-            <main className="main-content">
-                {children}
-            </main>
-        </div>
-    );
+    return <DashboardShell>{children}</DashboardShell>;
 }
