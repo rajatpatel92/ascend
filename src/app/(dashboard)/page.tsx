@@ -73,15 +73,20 @@ const ALLOC_TABS: { id: AllocTabKey; label: string }[] = [
 
 const SEGMENT_COLORS = ['#3b82f6', '#10b981', '#8b5cf6', '#f59e0b', '#06b6d4', '#64748b'];
 
+function formatRelativeAge(timestampMs: number, nowMs: number): string {
+  if (!Number.isFinite(timestampMs)) return 'recently';
+  const diffSec = Math.max(0, Math.floor((nowMs - timestampMs) / 1000));
+  if (diffSec < 45) return 'just now';
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
+  return new Date(timestampMs).toLocaleDateString([], { month: 'short', day: 'numeric' });
+}
+
 function formatRelativeSyncedLabel(isoDate: string | null | undefined, nowMs: number): string {
   if (!isoDate) return 'Awaiting sync';
   const ts = Date.parse(isoDate);
   if (!Number.isFinite(ts)) return 'Synced recently';
-  const diffSec = Math.max(0, Math.floor((nowMs - ts) / 1000));
-  if (diffSec < 45) return 'Synced just now';
-  if (diffSec < 3600) return `Synced ${Math.floor(diffSec / 60)}m ago`;
-  if (diffSec < 86400) return `Synced ${Math.floor(diffSec / 3600)}h ago`;
-  return `Synced ${new Date(ts).toLocaleDateString([], { month: 'short', day: 'numeric' })}`;
+  return `Synced ${formatRelativeAge(ts, nowMs)}`;
 }
 
 export default function Dashboard() {
@@ -110,6 +115,7 @@ export default function Dashboard() {
   const [isManualRefreshing, setIsManualRefreshing] = useState(false);
   const [cooldownUntilMs, setCooldownUntilMs] = useState(0);
   const [refreshFeedback, setRefreshFeedback] = useState<string | null>(null);
+  const [offlineCachedAt, setOfflineCachedAt] = useState<number | null>(null);
   const loadedViewKeyRef = useRef<string | null>(null);
 
   useLiveSync({
@@ -160,6 +166,9 @@ export default function Dashboard() {
     const controller = new AbortController();
 
     const fetchData = async () => {
+      await Promise.resolve();
+      if (controller.signal.aborted) return;
+
       const investmentTypes = globalFilters?.investmentTypes || [];
       const accountTypes = globalFilters?.accountTypes || [];
       const cacheKey = ClientCache.generateKey('portfolio_summary', {
@@ -167,6 +176,41 @@ export default function Dashboard() {
         investmentTypes,
         accountTypes,
       });
+
+      const rawCached = ClientCache.getWithMeta<PortfolioSummary>(cacheKey, { allowStale: true });
+      const validCached =
+        rawCached &&
+        rawCached.data &&
+        typeof rawCached.data === 'object' &&
+        !('error' in rawCached.data)
+          ? rawCached
+          : null;
+      const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+
+      if (validCached && !validCached.isStale) {
+        if (loadedViewKeyRef.current !== cacheKey) {
+          loadedViewKeyRef.current = null;
+        }
+        setSummary(validCached.data);
+        setOfflineCachedAt(isOffline ? validCached.timestamp : null);
+      }
+
+      if (isOffline) {
+        if (validCached) {
+          loadedViewKeyRef.current = null;
+          setSummary(validCached.data);
+          setOfflineCachedAt(validCached.timestamp);
+          setRefreshFeedback(null);
+          setNowMs(Date.now());
+          return;
+        }
+        if (loadedViewKeyRef.current !== cacheKey) {
+          loadedViewKeyRef.current = null;
+          setOfflineCachedAt(null);
+          setSummary({ error: 'Offline and no cached portfolio data is available for this view.' } as any);
+        }
+        return;
+      }
 
       try {
         let url = `/api/portfolio?currency=${encodeURIComponent(currency)}`;
@@ -177,21 +221,35 @@ export default function Dashboard() {
           url += `&accountTypes=${encodeURIComponent(accountTypes.join(','))}`;
         }
 
-        const cached = ClientCache.get<PortfolioSummary>(cacheKey);
-        if (cached && typeof cached === 'object' && !('error' in cached)) {
-          setSummary(cached);
-        }
-
         const res = await fetch(url, { signal: controller.signal, cache: 'no-store' });
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
         if (controller.signal.aborted) return;
 
         if (!res.ok || (data && typeof data === 'object' && 'error' in data)) {
+          if (
+            typeof navigator !== 'undefined' &&
+            navigator.onLine === false &&
+            validCached &&
+            loadedViewKeyRef.current !== cacheKey
+          ) {
+            loadedViewKeyRef.current = null;
+            setSummary(validCached.data);
+            setOfflineCachedAt(validCached.timestamp);
+            setRefreshFeedback(null);
+            setNowMs(Date.now());
+            return;
+          }
           // Preserve currently rendered data on background sync error for the same view
           if (loadedViewKeyRef.current === cacheKey) {
             setRefreshFeedback('Background update failed; showing last loaded quotes.');
             return;
           }
+          if (validCached && !validCached.isStale) {
+            setRefreshFeedback('Background update failed; showing cached quotes.');
+            return;
+          }
+          loadedViewKeyRef.current = null;
+          setOfflineCachedAt(null);
           setSummary(
             data && typeof data === 'object' && 'error' in data
               ? data
@@ -202,6 +260,7 @@ export default function Dashboard() {
 
         loadedViewKeyRef.current = cacheKey;
         setSummary(data);
+        setOfflineCachedAt(null);
         setRefreshFeedback(null);
         setNowMs(Date.now());
         ClientCache.set(cacheKey, data);
@@ -217,6 +276,25 @@ export default function Dashboard() {
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') return;
         console.error('Failed to fetch portfolio', err);
+        if (validCached && loadedViewKeyRef.current !== cacheKey) {
+          loadedViewKeyRef.current = null;
+          setSummary(validCached.data);
+          setOfflineCachedAt(validCached.timestamp);
+          setRefreshFeedback(null);
+          setNowMs(Date.now());
+          return;
+        }
+        if (loadedViewKeyRef.current === cacheKey) {
+          if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+            setOfflineCachedAt(validCached?.timestamp ?? Date.now());
+          } else {
+            setRefreshFeedback('Background update failed; showing last loaded quotes.');
+          }
+          return;
+        }
+        loadedViewKeyRef.current = null;
+        setOfflineCachedAt(null);
+        setSummary({ error: 'Network error while loading portfolio data.' } as any);
       }
     };
 
@@ -438,8 +516,9 @@ export default function Dashboard() {
 
   const syncedAtIso = summary.syncStatus?.syncedAt || summary.lastUpdated;
   const marketTimeIso = summary.syncStatus?.marketTime || summary.lastUpdated;
-  const isSyncingNow = isManualRefreshing || Boolean(summary.syncStatus?.isRefreshing);
-  const isThrottled = activeThrottleResetMs > nowMs;
+  const isOfflineCached = offlineCachedAt !== null;
+  const isSyncingNow = !isOfflineCached && (isManualRefreshing || Boolean(summary.syncStatus?.isRefreshing));
+  const isThrottled = !isOfflineCached && activeThrottleResetMs > nowMs;
   const throttleRemainingSec = isThrottled ? Math.max(1, Math.ceil((activeThrottleResetMs - nowMs) / 1000)) : 0;
   const cooldownRemainingSec = cooldownUntilMs > nowMs ? Math.max(1, Math.ceil((cooldownUntilMs - nowMs) / 1000)) : 0;
   const marketTimeLabel = marketTimeIso
@@ -460,7 +539,11 @@ export default function Dashboard() {
             >
               <span
                 className={`${styles.statusDot} ${
-                  isSyncingNow ? styles.statusDotRefreshing : isThrottled ? styles.statusDotWarning : ''
+                  isSyncingNow
+                    ? styles.statusDotRefreshing
+                    : isOfflineCached || isThrottled
+                      ? styles.statusDotWarning
+                      : ''
                 }`}
                 aria-hidden="true"
               />
@@ -469,6 +552,11 @@ export default function Dashboard() {
                 <span className={styles.marketAsOf}>&bull; Market {marketTimeLabel}</span>
               )}
             </span>
+            {offlineCachedAt !== null && (
+              <span className={styles.offlinePill} role="status">
+                Offline &bull; Cached {formatRelativeAge(offlineCachedAt, nowMs)}
+              </span>
+            )}
             {isThrottled && (
               <span className={styles.throttlePill} role="status">
                 Rate-limited &bull; retrying in {throttleRemainingSec}s

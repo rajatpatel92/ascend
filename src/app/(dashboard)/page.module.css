@@ -98,6 +98,24 @@
   border-color: rgba(245, 158, 11, 0.35);
 }
 
+.offlinePill {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: #92400e;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.32);
+  padding: 0.12rem 0.55rem;
+  border-radius: 9999px;
+  display: inline-flex;
+  align-items: center;
+}
+
+:global([data-theme='dark']) .offlinePill {
+  color: #fbbf24;
+  background: rgba(245, 158, 11, 0.15);
+  border-color: rgba(245, 158, 11, 0.35);
+}
+
 .refreshFeedback {
   font-size: 0.75rem;
   font-weight: 500;

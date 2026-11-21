@@ -6,6 +6,7 @@ import Sidebar from '@/components/Sidebar';
 import MobileBottomNav from '@/components/MobileBottomNav';
 import ActivityFormModal from '@/components/ActivityFormModal';
 import PullToRefreshIndicator from '@/components/PullToRefreshIndicator';
+import OfflineBanner from '@/components/OfflineBanner';
 import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { canUseQuickAdd } from '@/lib/mobile-nav';
 import { emitLiveSyncEvent } from '@/lib/live-sync';
@@ -78,8 +79,16 @@ export default function DashboardShell({
         }
 
         if (!canEdit) {
-            emitLiveSyncEvent('PORTFOLIO_UPDATED', { reason: 'pull-to-refresh' });
-            return;
+            try {
+                const statusRes = await fetch('/api/market-data/status', { cache: 'no-store' });
+                if (!statusRes.ok) {
+                    return 'Refresh failed';
+                }
+                emitLiveSyncEvent('PORTFOLIO_UPDATED', { reason: 'pull-to-refresh' });
+                return;
+            } catch {
+                return 'Refresh failed';
+            }
         }
 
         try {
@@ -128,6 +137,7 @@ export default function DashboardShell({
                     state={pullState}
                     feedbackMessage={feedbackMessage}
                 />
+                <OfflineBanner />
                 {children}
             </main>
             <MobileBottomNav

@@ -26,6 +26,13 @@
     min-width: 0;
 }
 
+.titleRow {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    flex-wrap: wrap;
+}
+
 .title {
     font-size: 1.875rem;
     font-weight: 700;
@@ -33,6 +40,24 @@
     letter-spacing: -0.025em;
     margin: 0;
     word-break: break-word;
+}
+
+.offlinePill {
+    font-size: 0.74rem;
+    font-weight: 600;
+    color: #92400e;
+    background: rgba(245, 158, 11, 0.14);
+    border: 1px solid rgba(245, 158, 11, 0.32);
+    padding: 0.15rem 0.6rem;
+    border-radius: 9999px;
+    display: inline-flex;
+    align-items: center;
+}
+
+:global([data-theme='dark']) .offlinePill {
+    color: #fbbf24;
+    background: rgba(245, 158, 11, 0.15);
+    border-color: rgba(245, 158, 11, 0.35);
 }
 
 .subtitle {
