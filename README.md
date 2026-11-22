@@ -156,6 +156,43 @@ The fastest way to get started using the official pre-built image (supports `amd
    Open [http://localhost:3000](http://localhost:3000).
    - **Default Admin Credentials**: `admin` / (The password configured in `.env`)
 
+#### Environment Variables Reference
+
+Every environment variable used in the `docker-compose.yml` example above is detailed below:
+
+**Database & Core**
+
+| Variable | Required | Default | Functionality Supported |
+| --- | --- | --- | --- |
+| `POSTGRES_USER` | Yes | `postgres` | PostgreSQL username created by the `db` container and interpolated into `DATABASE_URL`. |
+| `POSTGRES_PASSWORD` | Yes | `postgres` | Password for `POSTGRES_USER` in PostgreSQL and interpolated into `DATABASE_URL`. |
+| `POSTGRES_DB` | Yes | `portfolio_db` | Name of the PostgreSQL database created on initialization and used by Ascend. |
+| `DATABASE_URL` | Yes | *(constructed)* | PostgreSQL connection string used by Prisma ORM to run migrations, seed initial data, and store portfolio/cache records (`postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}`). |
+
+**Authentication, Seeding & Security**
+
+| Variable | Required | Default | Functionality Supported |
+| --- | --- | --- | --- |
+| `NEXTAUTH_URL` | Yes | `http://localhost:3000` | Canonical base URL where Ascend is hosted, used by NextAuth.js for login callbacks and redirects. Update this to your public domain when behind a reverse proxy. |
+| `NEXTAUTH_SECRET` | Yes | — | Cryptographic secret used by NextAuth.js to sign and encrypt session tokens/cookies. Generate with `openssl rand -base64 32`. |
+| `AUTH_TRUST_HOST` | Yes (Docker) | `true` | Allows NextAuth.js to trust incoming `Host` and `X-Forwarded-Host` headers when running inside Docker or behind a reverse proxy. |
+| `ADMIN_PASSWORD` | Yes (first run) | — | Sets the password for the initial seeded `admin` user (`ADMIN` role) on first startup. Ignored if the `admin` user already exists in the database. |
+| `MCP_API_KEY` | No | *(empty)* | Enables programmatic `/api/*` access (e.g., for `ascend-mcp` or external automation) via the `x-api-key` header with `ADMIN`-level permissions. |
+| `CRON_SECRET` | No | *(empty)* | Shared bearer secret for authenticating external webhook triggers to `/api/cron/*` endpoints. Not required for the built-in in-process scheduler or manual syncs from **Settings > Master Data**. |
+| `ALLOWED_DOMAINS` | No | *(empty)* | Optional comma-separated host allowlist (e.g., `localhost,ascend.example.com`). When set, requests with an unlisted `Host` header are rejected with `403 Forbidden`. |
+
+**Market Data Caching & Sync Tuning**
+
+| Variable | Required | Default | Functionality Supported |
+| --- | --- | --- | --- |
+| `MARKET_HOURS_AWARE` | No | `true` | Enables market-hours-aware quote caching. Uses `PRICE_CACHE_TTL_MS` during North American regular market hours (`09:30–16:15 ET`, Mon–Fri) and `OFF_HOURS_PRICE_CACHE_TTL_MS` overnight and on weekends. |
+| `PRICE_CACHE_TTL_MS` | No | `120000` | Cache TTL in milliseconds (`2m`) for live market quotes during regular trading hours. |
+| `OFF_HOURS_PRICE_CACHE_TTL_MS` | No | `1800000` | Cache TTL in milliseconds (`30m`) for market quotes outside regular trading hours when `MARKET_HOURS_AWARE=true`. |
+| `METADATA_CACHE_TTL_MS` | No | `43200000` | Cache TTL in milliseconds (`12h`) for asset metadata such as sector, country, and dividend details. |
+| `HISTORY_CACHE_TTL_MS` | No | `86400000` | Cache TTL in milliseconds (`24h`) for historical daily OHLCV price series. |
+| `MANUAL_REFRESH_COOLDOWN_MS` | No | `15000` | Minimum cooldown in milliseconds (`15s`) between coalesced manual portfolio refresh requests to prevent redundant upstream Yahoo Finance queries. |
+| `INCREMENTAL_SYNC_BATCH_SIZE` | No | `20` | Number of ticker symbols fetched per Yahoo Finance quote batch during incremental background syncs (clamped to `1–50`). |
+
 ---
 
 ### Option 2: Docker (Build from Source)
