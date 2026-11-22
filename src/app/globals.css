@@ -230,17 +230,31 @@
 
 @media (forced-colors: active) {
   :root {
-    --background: Canvas;
-    --foreground: CanvasText;
-    --card-bg: Canvas;
-    --card-border: CanvasText;
-    --sidebar-bg: Canvas;
-    --sidebar-border: CanvasText;
-    --text-primary: CanvasText;
-    --text-secondary: GrayText;
-    --primary: Highlight;
-    --primary-text: LinkText;
-    --on-primary: HighlightText;
+    --background: Canvas !important;
+    --foreground: CanvasText !important;
+    --card-bg: Canvas !important;
+    --card-border: CanvasText !important;
+    --sidebar-bg: Canvas !important;
+    --sidebar-border: CanvasText !important;
+    --nav-bg: Canvas !important;
+    --nav-border: CanvasText !important;
+    --input-bg: Field !important;
+    --hover-bg: Highlight !important;
+    --text-primary: CanvasText !important;
+    --text-secondary: GrayText !important;
+    --primary: Highlight !important;
+    --primary-hover: Highlight !important;
+    --primary-soft: Canvas !important;
+    --primary-border: CanvasText !important;
+    --primary-text: LinkText !important;
+    --on-primary: HighlightText !important;
+    --hero-gradient-start: Canvas !important;
+    --hero-gradient-end: Canvas !important;
+    --hero-text: CanvasText !important;
+    --chart-primary: Highlight !important;
+    --success: CanvasText !important;
+    --danger: CanvasText !important;
+    --warning: CanvasText !important;
   }
 }
 

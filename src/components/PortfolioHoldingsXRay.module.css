@@ -313,12 +313,7 @@
 }
 
 .filterPillActive:hover {
-    color: #ffffff;
-}
-
-:global([data-theme='dark']) .filterPillActive {
-    background: #2563eb;
-    border-color: #2563eb;
+    color: var(--on-primary, #ffffff);
 }
 
 /* Holdings Table */

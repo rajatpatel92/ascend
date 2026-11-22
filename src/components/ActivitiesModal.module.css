@@ -677,7 +677,7 @@
 
 .filterChipActive:hover {
     background: var(--primary-hover);
-    color: #ffffff;
+    color: var(--on-primary, #ffffff);
 }
 
 .tableWrap {

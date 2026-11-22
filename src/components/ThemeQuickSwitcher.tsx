@@ -38,6 +38,7 @@ export default function ThemeQuickSwitcher({
 
     const [open, setOpen] = useState(false);
     const wrapperRef = useRef<HTMLDivElement>(null);
+    const triggerRef = useRef<HTMLButtonElement>(null);
     const mounted = useSyncExternalStore(emptySubscribe, () => true, () => false);
 
     useEffect(() => {
@@ -51,15 +52,17 @@ export default function ThemeQuickSwitcher({
 
         const handleKeyDown = (event: KeyboardEvent) => {
             if (event.key === 'Escape') {
+                event.stopPropagation();
                 setOpen(false);
+                triggerRef.current?.focus();
             }
         };
 
         document.addEventListener('mousedown', handlePointerDown);
-        document.addEventListener('keydown', handleKeyDown);
+        document.addEventListener('keydown', handleKeyDown, true);
         return () => {
             document.removeEventListener('mousedown', handlePointerDown);
-            document.removeEventListener('keydown', handleKeyDown);
+            document.removeEventListener('keydown', handleKeyDown, true);
         };
     }, [open]);
 
@@ -79,6 +82,7 @@ export default function ThemeQuickSwitcher({
             className={`${styles.wrapper} ${collapsed ? styles.wrapperCollapsed : ''}`}
         >
             <button
+                ref={triggerRef}
                 type="button"
                 className={styles.trigger}
                 onClick={() => setOpen((prev) => !prev)}
