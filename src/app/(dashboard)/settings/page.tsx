@@ -1,16 +1,17 @@
 'use client';
 
+import Link from 'next/link';
 import styles from './page.module.css';
 import { useTheme } from '@/context/ThemeContext';
 import { useDate, type DateFormat } from '@/context/DateContext';
 import { useCurrency } from '@/context/CurrencyContext';
 import { SUPPORTED_CURRENCIES } from '@/lib/currencies';
-import { MdDarkMode, MdLightMode } from 'react-icons/md';
+import { MdDarkMode, MdLightMode, MdPalette, MdSettingsBrightness } from 'react-icons/md';
 
 import BenchmarkSettings from '@/components/settings/BenchmarkSettings';
 
 export default function SettingsHubPage() {
-    const { theme, setTheme } = useTheme();
+    const { theme, mode, resolvedThemeName, setMode } = useTheme();
     const { dateFormat, setDateFormat, formatDate } = useDate();
     const { currency, setCurrency, format } = useCurrency();
 
@@ -23,15 +24,32 @@ export default function SettingsHubPage() {
                 <div className={styles.rowItem}>
                     <div className={styles.rowLabelCol}>
                         <span className={styles.rowTitle}>Appearance</span>
-                        <span className={styles.rowHint}>Interface color theme across all dashboards</span>
+                        <span className={styles.rowHint}>
+                            Active theme: <span className={styles.rowPreviewValue}>{resolvedThemeName}</span>
+                            {' · '}
+                            {mode === 'system' ? `Following System (${theme})` : `${mode} mode`}
+                        </span>
                     </div>
-                    <div className={styles.rowControl}>
-                        <div className={styles.rowToggle} role="group" aria-label="Appearance theme">
+                    <div className={styles.appearanceControls}>
+                        <div
+                            className={`${styles.rowToggle} ${styles.rowToggleThree}`}
+                            role="group"
+                            aria-label="Color mode"
+                        >
                             <button
                                 type="button"
                                 className={styles.modeBtn}
-                                aria-pressed={theme === 'light'}
-                                onClick={() => setTheme('light')}
+                                aria-pressed={mode === 'system'}
+                                onClick={() => setMode('system')}
+                            >
+                                <MdSettingsBrightness size={15} aria-hidden="true" />
+                                System
+                            </button>
+                            <button
+                                type="button"
+                                className={styles.modeBtn}
+                                aria-pressed={mode === 'light'}
+                                onClick={() => setMode('light')}
                             >
                                 <MdLightMode size={15} aria-hidden="true" />
                                 Light
@@ -39,13 +57,18 @@ export default function SettingsHubPage() {
                             <button
                                 type="button"
                                 className={styles.modeBtn}
-                                aria-pressed={theme === 'dark'}
-                                onClick={() => setTheme('dark')}
+                                aria-pressed={mode === 'dark'}
+                                onClick={() => setMode('dark')}
                             >
                                 <MdDarkMode size={15} aria-hidden="true" />
                                 Dark
                             </button>
                         </div>
+
+                        <Link href="/settings/appearance" className={styles.studioLinkBtn}>
+                            <MdPalette size={15} aria-hidden="true" />
+                            <span>Themes &amp; Studio</span>
+                        </Link>
                     </div>
                 </div>
 

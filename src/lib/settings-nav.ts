@@ -1,4 +1,10 @@
-export type SettingsSectionId = 'general' | 'currency' | 'accounts' | 'users' | 'data';
+export type SettingsSectionId =
+    | 'general'
+    | 'appearance'
+    | 'currency'
+    | 'accounts'
+    | 'users'
+    | 'data';
 
 export interface SettingsSectionMeta {
     id: SettingsSectionId;
@@ -12,8 +18,14 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
     {
         id: 'general',
         name: 'General',
-        description: 'Theme, date formatting, default currency, and benchmarks',
+        description: 'Theme mode, date formatting, default currency, and benchmarks',
         href: '/settings',
+    },
+    {
+        id: 'appearance',
+        name: 'Appearance',
+        description: 'Themes, custom color studio, typography, and layout density',
+        href: '/settings/appearance',
     },
     {
         id: 'currency',
