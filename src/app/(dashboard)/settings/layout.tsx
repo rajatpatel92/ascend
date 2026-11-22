@@ -10,6 +10,7 @@ import {
     MdCurrencyExchange,
     MdExpandMore,
     MdGroup,
+    MdPalette,
     MdStorage,
     MdTune,
 } from 'react-icons/md';
@@ -28,6 +29,7 @@ interface SessionUser {
 
 const SECTION_ICONS: Record<SettingsSectionId, React.ReactNode> = {
     general: <MdTune size={17} aria-hidden="true" />,
+    appearance: <MdPalette size={17} aria-hidden="true" />,
     currency: <MdCurrencyExchange size={17} aria-hidden="true" />,
     accounts: <MdAccountBalance size={17} aria-hidden="true" />,
     users: <MdGroup size={17} aria-hidden="true" />,

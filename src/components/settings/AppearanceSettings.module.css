@@ -1,0 +1,449 @@
+.container {
+    display: flex;
+    flex-direction: column;
+    gap: 1.5rem;
+}
+
+.sectionCard {
+    background: var(--card-bg);
+    border: 1px solid var(--card-border);
+    border-radius: var(--radius-card, 1rem);
+    padding: var(--density-card-pad, 1.35rem);
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+}
+
+.sectionHeader {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+}
+
+.sectionTitle {
+    margin: 0;
+    font-size: 1.05rem;
+    font-weight: 700;
+    color: var(--text-primary);
+}
+
+.sectionSubtitle {
+    margin: 0.2rem 0 0;
+    font-size: 0.8125rem;
+    color: var(--text-secondary);
+}
+
+.modeBar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    flex-wrap: wrap;
+}
+
+.modeGroup {
+    display: inline-grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.25rem;
+    padding: 0.25rem;
+    border-radius: 0.65rem;
+    background: var(--background);
+    border: 1px solid var(--card-border);
+}
+
+.modeBtn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4rem;
+    min-height: 36px;
+    padding: 0.35rem 0.85rem;
+    border: none;
+    border-radius: 0.45rem;
+    background: transparent;
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.modeBtn:hover {
+    color: var(--text-primary);
+}
+
+.modeBtn[aria-pressed='true'] {
+    background: var(--primary);
+    color: var(--on-primary, #ffffff);
+}
+
+.modeBtn:focus-visible,
+.segBtn:focus-visible,
+.pairSelect:focus-visible,
+.primaryBtn:focus-visible,
+.secondaryBtn:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+}
+
+.pairRow {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1rem;
+    padding-top: 0.85rem;
+    border-top: 1px solid var(--card-border);
+}
+
+.pairDisabled {
+    opacity: 0.52;
+}
+
+.pairLabel {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+}
+
+.pairSelect {
+    min-height: 38px;
+    padding: 0.4rem 0.7rem;
+    border-radius: 0.55rem;
+    border: 1px solid var(--card-border);
+    background: var(--input-bg);
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 0.84rem;
+    font-weight: 600;
+}
+
+/* Typography, Density & Shape */
+.prefGrid {
+    display: grid;
+    grid-template-columns: 1.5fr 1fr 1fr;
+    gap: 1rem;
+    align-items: start;
+}
+
+.prefBlock {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+}
+
+.prefLabel {
+    font-size: 0.72rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-secondary);
+}
+
+.fontChips {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.4rem;
+}
+
+.fontChip {
+    padding: 0.45rem 0.65rem;
+    border-radius: 0.55rem;
+    border: 1px solid var(--card-border);
+    background: var(--background);
+    color: var(--text-primary);
+    text-align: left;
+    font-size: 0.8rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.fontChip:hover {
+    border-color: var(--primary-border);
+}
+
+.fontChip[aria-pressed='true'] {
+    border-color: var(--primary);
+    background: var(--primary-soft);
+    color: var(--primary-text);
+}
+
+.segThree {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 0.2rem;
+    padding: 0.22rem;
+    border-radius: 0.55rem;
+    background: var(--background);
+    border: 1px solid var(--card-border);
+}
+
+.segBtn {
+    min-height: 34px;
+    padding: 0.3rem 0.45rem;
+    border: none;
+    border-radius: 0.4rem;
+    background: transparent;
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: 0.78rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.segBtn[aria-pressed='true'] {
+    background: var(--primary);
+    color: var(--on-primary, #ffffff);
+}
+
+/* Preset & Custom Gallery Grid */
+.presetGrid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 1rem;
+}
+
+.presetCard {
+    border-radius: var(--radius-card, 0.9rem);
+    padding: 0.9rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.7rem;
+    border: 1px solid;
+    transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.presetCard:hover {
+    transform: translateY(-1px);
+}
+
+.miniMockup {
+    height: 82px;
+    border-radius: 0.55rem;
+    border: 1px solid;
+    overflow: hidden;
+    display: flex;
+}
+
+.miniSidebar {
+    width: 34px;
+    padding: 0.4rem 0.3rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    border-right: 1px solid;
+}
+
+.miniBarActive,
+.miniBarMuted {
+    height: 5px;
+    border-radius: 9999px;
+}
+
+.miniMain {
+    flex: 1;
+    padding: 0.45rem;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 0.35rem;
+}
+
+.miniHero {
+    height: 30px;
+    border-radius: 0.38rem;
+    padding: 0.25rem 0.45rem;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 0.6875rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.miniRows {
+    display: flex;
+    gap: 0.35rem;
+}
+
+.miniTile {
+    flex: 1;
+    height: 22px;
+    border-radius: 0.32rem;
+    border: 1px solid;
+    padding: 0.2rem 0.35rem;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 0.65rem;
+    font-weight: 700;
+}
+
+.presetMeta {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+}
+
+.presetTitleRow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.4rem;
+}
+
+.presetName {
+    font-size: 0.9rem;
+    font-weight: 700;
+}
+
+.presetBadge {
+    font-size: 0.68rem;
+    font-weight: 700;
+    padding: 0.14rem 0.48rem;
+    border-radius: 9999px;
+    text-transform: capitalize;
+}
+
+.presetDesc {
+    font-size: 0.76rem;
+    line-height: 1.35;
+}
+
+.cardActions {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    flex-wrap: wrap;
+    margin-top: auto;
+}
+
+.cardBtnPrimary,
+.cardBtnSecondary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.3rem;
+    padding: 0.36rem 0.68rem;
+    border-radius: 0.48rem;
+    font: inherit;
+    font-size: 0.76rem;
+    font-weight: 600;
+    cursor: pointer;
+    border: 1px solid transparent;
+}
+
+.headerActions {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+}
+
+.primaryBtn,
+.secondaryBtn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.35rem;
+    min-height: 38px;
+    padding: 0.42rem 0.85rem;
+    border-radius: 0.55rem;
+    font: inherit;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.primaryBtn {
+    background: var(--primary);
+    color: var(--on-primary, #ffffff);
+    border: none;
+}
+
+.primaryBtn:hover {
+    background: var(--primary-hover);
+}
+
+.secondaryBtn {
+    background: var(--background);
+    color: var(--text-primary);
+    border: 1px solid var(--card-border);
+}
+
+.secondaryBtn:hover {
+    background: var(--hover-bg);
+    border-color: var(--primary-border);
+}
+
+.importBox {
+    padding: 0.9rem;
+    border-radius: 0.75rem;
+    background: var(--background);
+    border: 1px solid var(--card-border);
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+}
+
+.importTextarea {
+    width: 100%;
+    min-height: 110px;
+    padding: 0.65rem;
+    border-radius: 0.55rem;
+    border: 1px solid var(--card-border);
+    background: var(--input-bg);
+    color: var(--text-primary);
+    font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+    font-size: 0.78rem;
+    resize: vertical;
+}
+
+.feedbackInfo {
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--primary-text);
+}
+
+.feedbackError {
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--danger);
+}
+
+.emptyCustom {
+    padding: 1.35rem;
+    text-align: center;
+    border-radius: 0.75rem;
+    background: var(--background);
+    border: 1px dashed var(--card-border);
+    color: var(--text-secondary);
+    font-size: 0.84rem;
+}
+
+@media (max-width: 1080px) {
+    .presetGrid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .prefGrid {
+        grid-template-columns: 1fr;
+    }
+}
+
+@media (max-width: 680px) {
+    .presetGrid,
+    .pairRow {
+        grid-template-columns: 1fr;
+    }
+
+    .modeGroup {
+        width: 100%;
+    }
+}

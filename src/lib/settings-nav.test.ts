@@ -18,22 +18,23 @@ test('isSettingsPath identifies root and nested settings routes accurately', () 
 
 test('getVisibleSettingsSections enforces role visibility rules', () => {
     const adminSections = getVisibleSettingsSections('ADMIN').map((s) => s.id);
-    assert.deepEqual(adminSections, ['general', 'currency', 'accounts', 'users', 'data']);
+    assert.deepEqual(adminSections, ['general', 'appearance', 'currency', 'accounts', 'users', 'data']);
 
     const editorSections = getVisibleSettingsSections('editor').map((s) => s.id);
-    assert.deepEqual(editorSections, ['general', 'currency', 'accounts', 'users']);
+    assert.deepEqual(editorSections, ['general', 'appearance', 'currency', 'accounts', 'users']);
 
     const viewerSections = getVisibleSettingsSections('VIEWER').map((s) => s.id);
-    assert.deepEqual(viewerSections, ['general', 'currency', 'users']);
+    assert.deepEqual(viewerSections, ['general', 'appearance', 'currency', 'users']);
 
     assert.deepEqual(
         getVisibleSettingsSections(undefined).map((s) => s.id),
-        ['general', 'currency', 'users']
+        ['general', 'appearance', 'currency', 'users']
     );
 });
 
 test('getActiveSettingsSection resolves active route with safe fallback', () => {
     assert.equal(getActiveSettingsSection('/settings').id, 'general');
+    assert.equal(getActiveSettingsSection('/settings/appearance').id, 'appearance');
     assert.equal(getActiveSettingsSection('/settings/currency').id, 'currency');
     assert.equal(getActiveSettingsSection('/settings/accounts').id, 'accounts');
     assert.equal(getActiveSettingsSection('/settings/users').id, 'users');

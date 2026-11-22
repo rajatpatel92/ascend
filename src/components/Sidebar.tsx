@@ -7,9 +7,9 @@ import { useSession, signOut } from 'next-auth/react';
 import styles from './Sidebar.module.css';
 import AscendLogo from './AscendLogo';
 import SidebarOwnerSnapshot from './SidebarOwnerSnapshot';
+import ThemeQuickSwitcher from './ThemeQuickSwitcher';
 import { useCurrency } from '@/context/CurrencyContext';
 import { SUPPORTED_CURRENCIES } from '@/lib/currencies';
-import { useTheme } from '@/context/ThemeContext';
 import {
     getVisibleSettingsSections,
     isSettingsPath,
@@ -21,8 +21,6 @@ import {
     MdSettings,
     MdMenu,
     MdClose,
-    MdDarkMode,
-    MdLightMode,
     MdLogout,
     MdPieChart,
     MdCompareArrows,
@@ -33,6 +31,7 @@ import {
     MdChevronRight,
     MdArrowBack,
     MdTune,
+    MdPalette,
     MdCurrencyExchange,
     MdAccountBalance,
     MdGroup,
@@ -64,6 +63,7 @@ const emptySubscribe = () => () => {};
 
 const SETTINGS_ICON_MAP: Record<SettingsSectionId, React.ReactNode> = {
     general: <MdTune size={19} />,
+    appearance: <MdPalette size={19} />,
     currency: <MdCurrencyExchange size={19} />,
     accounts: <MdAccountBalance size={19} />,
     users: <MdGroup size={19} />,
@@ -90,7 +90,6 @@ export default function Sidebar({
 }: SidebarProps = {}) {
     const pathname = usePathname();
     const { currency, setCurrency } = useCurrency();
-    const { theme, toggleTheme } = useTheme();
     const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
     const [isCollapsed, setIsCollapsed] = useState(false);
     const [browsingAppNav, setBrowsingAppNav] = useState(false);
@@ -161,14 +160,11 @@ export default function Sidebar({
                 { name: 'Rebalancer', href: '/rebalancer', icon: <MdBalance size={19} /> },
             ],
         },
-    ];
-
-    if (role === 'ADMIN' || role === 'EDITOR') {
-        sections.push({
+        {
             title: 'System',
             items: [{ name: 'Settings', href: '/settings', icon: <MdSettings size={19} /> }],
-        });
-    }
+        },
+    ];
 
     // Mark background regions inert and allow Escape dismissal while the mobile drawer is open
     useEffect(() => {
@@ -384,19 +380,10 @@ export default function Sidebar({
                             ))}
                         </select>
 
-                        <button
-                            type="button"
-                            className={styles.themeToggle}
-                            onClick={toggleTheme}
-                            aria-label={mounted && theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-                            title={mounted && theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-                        >
-                            {mounted ? (
-                                theme === 'light' ? <MdDarkMode size={18} /> : <MdLightMode size={18} />
-                            ) : (
-                                <div style={{ width: 18, height: 18 }} />
-                            )}
-                        </button>
+                        <ThemeQuickSwitcher
+                            collapsed={collapsedDesktop}
+                            onNavigate={() => setDrawerOpen(false)}
+                        />
                     </div>
 
                     <div className={styles.userCard}>

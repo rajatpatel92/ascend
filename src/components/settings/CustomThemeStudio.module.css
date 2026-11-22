@@ -1,0 +1,626 @@
+.studioRoot {
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+}
+
+.topBar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+}
+
+.backBtn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.45rem 0.85rem;
+    border-radius: 0.55rem;
+    background: var(--card-bg);
+    border: 1px solid var(--card-border);
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.backBtn:hover {
+    background: var(--hover-bg);
+    border-color: var(--primary-border);
+}
+
+.backBtn:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+}
+
+.fullPreviewToggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: var(--text-primary);
+    cursor: pointer;
+    user-select: none;
+}
+
+.fullPreviewToggle input {
+    width: 16px;
+    height: 16px;
+    accent-color: var(--primary);
+    cursor: pointer;
+}
+
+.splitGrid {
+    display: grid;
+    grid-template-columns: minmax(320px, 5fr) minmax(0, 7fr);
+    gap: 1.25rem;
+    align-items: start;
+}
+
+.controlsCard,
+.guardCard {
+    background: var(--card-bg);
+    border: 1px solid var(--card-border);
+    border-radius: var(--radius-card, 1rem);
+    padding: 1.25rem;
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+}
+
+.sectionHeader {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding-bottom: 0.75rem;
+    border-bottom: 1px solid var(--card-border);
+}
+
+.sectionTitle {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 700;
+    color: var(--text-primary);
+}
+
+.starterSelect {
+    padding: 0.35rem 0.65rem;
+    border-radius: 0.5rem;
+    border: 1px solid var(--card-border);
+    background: var(--input-bg);
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 0.78rem;
+    font-weight: 600;
+}
+
+.twoCol {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.75rem;
+}
+
+.fieldGroup {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+}
+
+.fieldLabel {
+    font-size: 0.72rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-secondary);
+}
+
+.textInput {
+    width: 100%;
+    min-height: 38px;
+    padding: 0.4rem 0.7rem;
+    border-radius: 0.55rem;
+    border: 1px solid var(--card-border);
+    background: var(--input-bg);
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 0.875rem;
+    font-weight: 600;
+}
+
+.textInput:focus-visible,
+.hexInput:focus-visible,
+.starterSelect:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 1px;
+}
+
+.segmentedTwo,
+.segmentedThree {
+    display: grid;
+    gap: 0.25rem;
+    padding: 0.22rem;
+    background: var(--background);
+    border: 1px solid var(--card-border);
+    border-radius: 0.55rem;
+}
+
+.segmentedTwo {
+    grid-template-columns: repeat(2, 1fr);
+}
+
+.segmentedThree {
+    grid-template-columns: repeat(3, 1fr);
+}
+
+.segBtn {
+    min-height: 32px;
+    padding: 0.3rem 0.45rem;
+    border: none;
+    border-radius: 0.4rem;
+    background: transparent;
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: 0.78rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.segBtn:hover {
+    color: var(--text-primary);
+}
+
+.segBtn[aria-pressed='true'] {
+    background: var(--primary);
+    color: var(--on-primary, #ffffff);
+}
+
+.slotList {
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+}
+
+.slotRow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+}
+
+.slotMeta {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.slotName {
+    font-size: 0.84rem;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.slotHint {
+    font-size: 0.72rem;
+    color: var(--text-secondary);
+}
+
+.pickerGroup {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    flex-shrink: 0;
+}
+
+.colorSwatchInput {
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border: 1px solid var(--card-border);
+    border-radius: 0.45rem;
+    background: transparent;
+    cursor: pointer;
+    forced-color-adjust: none;
+}
+
+.hexInput {
+    width: 82px;
+    min-height: 32px;
+    padding: 0.25rem 0.45rem;
+    border-radius: 0.45rem;
+    border: 1px solid var(--card-border);
+    background: var(--input-bg);
+    color: var(--text-primary);
+    font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+    font-size: 0.78rem;
+    font-weight: 600;
+    text-transform: uppercase;
+}
+
+.fontGrid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.45rem;
+}
+
+.fontBtn {
+    text-align: left;
+    padding: 0.5rem 0.65rem;
+    border-radius: 0.55rem;
+    border: 1px solid var(--card-border);
+    background: var(--background);
+    color: var(--text-primary);
+    cursor: pointer;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.fontBtn:hover {
+    border-color: var(--primary-border);
+}
+
+.fontBtnActive {
+    border-color: var(--primary);
+    background: var(--primary-soft);
+}
+
+.fontTitle {
+    display: block;
+    font-size: 0.8rem;
+    font-weight: 700;
+}
+
+.fontSub {
+    display: block;
+    font-size: 0.7rem;
+    color: var(--text-secondary);
+}
+
+.advancedBox {
+    border-top: 1px solid var(--card-border);
+    padding-top: 0.75rem;
+}
+
+.advancedSummary {
+    font-size: 0.82rem;
+    font-weight: 700;
+    color: var(--text-primary);
+    cursor: pointer;
+    user-select: none;
+}
+
+.advancedBody {
+    margin-top: 0.75rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+}
+
+.secondaryBtn,
+.primaryBtn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.35rem;
+    min-height: 38px;
+    padding: 0.45rem 0.9rem;
+    border-radius: 0.55rem;
+    font: inherit;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.secondaryBtn {
+    background: var(--background);
+    border: 1px solid var(--card-border);
+    color: var(--text-primary);
+}
+
+.secondaryBtn:hover {
+    background: var(--hover-bg);
+    border-color: var(--primary-border);
+}
+
+.primaryBtn {
+    background: var(--primary);
+    border: none;
+    color: var(--on-primary, #ffffff);
+}
+
+.primaryBtn:hover {
+    background: var(--primary-hover);
+}
+
+.actionsRow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--card-border);
+}
+
+.actionGroupRight {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+}
+
+.feedbackBanner {
+    padding: 0.5rem 0.75rem;
+    border-radius: 0.5rem;
+    background: var(--primary-soft);
+    border: 1px solid var(--primary-border);
+    color: var(--primary-text);
+    font-size: 0.8rem;
+    font-weight: 600;
+}
+
+/* Right Pane: Live Preview & Contrast Guard */
+.rightColumn {
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+    min-width: 0;
+}
+
+.previewShell {
+    border-radius: var(--radius-card, 1rem);
+    border: 1px solid var(--card-border);
+    overflow: hidden;
+    background: var(--background);
+    color: var(--text-primary);
+    font-family: var(--font-active-body);
+}
+
+.previewLayout {
+    display: flex;
+    min-height: 330px;
+}
+
+.previewSidebar {
+    width: 148px;
+    flex-shrink: 0;
+    background: var(--sidebar-bg);
+    border-right: 1px solid var(--sidebar-border);
+    padding: 0.85rem;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 0.75rem;
+}
+
+.previewBrand {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    font-weight: 800;
+    font-size: 0.88rem;
+}
+
+.previewNav {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    font-size: 0.76rem;
+}
+
+.previewNavActive {
+    padding: 0.4rem 0.55rem;
+    border-radius: var(--radius-control, 8px);
+    background: var(--primary-soft);
+    color: var(--primary-text);
+    font-weight: 700;
+}
+
+.previewNavItem {
+    padding: 0.35rem 0.55rem;
+    color: var(--text-secondary);
+}
+
+.previewMain {
+    flex: 1;
+    min-width: 0;
+    padding: 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+}
+
+.previewHeader {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+}
+
+.previewHeading {
+    font-size: 1.05rem;
+    font-weight: 800;
+    font-family: var(--font-active-display);
+}
+
+.previewSub {
+    font-size: 0.72rem;
+    color: var(--text-secondary);
+}
+
+.previewHeaderBtns {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+}
+
+.pvSecondaryBtn {
+    padding: 0.35rem 0.65rem;
+    border-radius: var(--radius-control, 8px);
+    background: var(--card-bg);
+    border: 1px solid var(--card-border);
+    color: var(--text-primary);
+    font-size: 0.74rem;
+    font-weight: 600;
+}
+
+.pvPrimaryBtn {
+    padding: 0.35rem 0.7rem;
+    border-radius: var(--radius-control, 8px);
+    background: var(--primary);
+    color: var(--on-primary, #ffffff);
+    font-size: 0.74rem;
+    font-weight: 700;
+}
+
+.previewCardsGrid {
+    display: grid;
+    grid-template-columns: 1.1fr 1fr;
+    gap: 0.75rem;
+}
+
+.pvHeroCard {
+    background: linear-gradient(135deg, var(--hero-gradient-start), var(--hero-gradient-end));
+    color: var(--hero-text, #ffffff);
+    border-radius: var(--radius-card, 14px);
+    padding: 0.85rem;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 0.5rem;
+}
+
+.pvHeroAmount {
+    font-family: var(--font-active-display);
+    font-size: 1.3rem;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+}
+
+.pvCard {
+    background: var(--card-bg);
+    border: 1px solid var(--card-border);
+    border-radius: var(--radius-card, 14px);
+    padding: 0.8rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+}
+
+.pvCardTitle {
+    font-size: 0.76rem;
+    font-weight: 700;
+    color: var(--text-primary);
+}
+
+.pvHoldingsRow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 0.74rem;
+    font-variant-numeric: tabular-nums;
+    padding: 0.25rem 0;
+    border-bottom: 1px solid var(--card-border);
+}
+
+.pvHoldingsRow:last-child {
+    border-bottom: none;
+}
+
+.guardHeader {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+}
+
+.guardSubtitle {
+    margin: 0.15rem 0 0;
+    font-size: 0.76rem;
+    color: var(--text-secondary);
+}
+
+.auditGrid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.65rem;
+}
+
+.auditTile {
+    padding: 0.6rem 0.75rem;
+    border-radius: 0.65rem;
+    background: var(--background);
+    border: 1px solid var(--card-border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+}
+
+.auditLabel {
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: var(--text-primary);
+}
+
+.auditRatio {
+    font-size: 0.72rem;
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+}
+
+.badgePass,
+.badgeWarn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.16rem 0.45rem;
+    border-radius: 0.4rem;
+    font-size: 0.72rem;
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+.badgePass {
+    background: rgba(16, 185, 129, 0.14);
+    color: var(--success);
+}
+
+.badgeWarn {
+    background: rgba(245, 158, 11, 0.16);
+    color: var(--warning);
+}
+
+@media (max-width: 980px) {
+    .splitGrid {
+        grid-template-columns: 1fr;
+    }
+}
+
+@media (max-width: 640px) {
+    .previewLayout {
+        flex-direction: column;
+    }
+
+    .previewSidebar {
+        width: 100%;
+        border-right: none;
+        border-bottom: 1px solid var(--sidebar-border);
+    }
+
+    .previewCardsGrid,
+    .auditGrid,
+    .twoCol,
+    .fontGrid {
+        grid-template-columns: 1fr;
+    }
+}
