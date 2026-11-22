@@ -14,6 +14,7 @@ import {
 import styles from './PortfolioChart.module.css';
 import { useCurrency } from '@/context/CurrencyContext';
 import { useDate } from '@/context/DateContext';
+import { useTheme } from '@/context/ThemeContext';
 import DateInput from './DateInput';
 import { computePerformanceChartMetrics, HistoryPointInput } from '@/lib/performance-chart';
 import { useLiveSync } from '@/hooks/useLiveSync';
@@ -76,6 +77,7 @@ export default function PerformanceChart({
     const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
     const { format, currency } = useCurrency();
     const { formatDate } = useDate();
+    const { resolvedTokens } = useTheme();
 
     useLiveSync({
         onSync: () => setSyncTick((t) => t + 1),
@@ -449,16 +451,16 @@ export default function PerformanceChart({
                     <AreaChart data={chartData} margin={{ top: 8, right: 8, bottom: 0, left: 4 }}>
                         <defs>
                             <linearGradient id="colorValueUnified" x1="0" y1="0" x2="0" y2="1">
-                                <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.22} />
-                                <stop offset="95%" stopColor="#3b82f6" stopOpacity={0} />
+                                <stop offset="5%" stopColor={resolvedTokens.chartPrimary} stopOpacity={0.22} />
+                                <stop offset="95%" stopColor={resolvedTokens.chartPrimary} stopOpacity={0} />
                             </linearGradient>
                             <linearGradient id="splitColor" x1="0" y1="0" x2="0" y2="1">
-                                <stop offset={off} stopColor="#10b981" stopOpacity={1} />
-                                <stop offset={off} stopColor="#ef4444" stopOpacity={1} />
+                                <stop offset={off} stopColor={resolvedTokens.positive} stopOpacity={1} />
+                                <stop offset={off} stopColor={resolvedTokens.negative} stopOpacity={1} />
                             </linearGradient>
                             <linearGradient id="splitColorFill" x1="0" y1="0" x2="0" y2="1">
-                                <stop offset={off} stopColor="#10b981" stopOpacity={0.14} />
-                                <stop offset={off} stopColor="#ef4444" stopOpacity={0.14} />
+                                <stop offset={off} stopColor={resolvedTokens.positive} stopOpacity={0.14} />
+                                <stop offset={off} stopColor={resolvedTokens.negative} stopOpacity={0.14} />
                             </linearGradient>
                         </defs>
                         <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--card-border)" strokeOpacity={0.7} />
@@ -519,7 +521,7 @@ export default function PerformanceChart({
                                     type="monotone"
                                     dataKey="marketValue"
                                     name="marketValue"
-                                    stroke="#3b82f6"
+                                    stroke={resolvedTokens.chartPrimary}
                                     strokeWidth={2}
                                     fillOpacity={1}
                                     fill="url(#colorValueUnified)"
@@ -529,7 +531,7 @@ export default function PerformanceChart({
                                         type="monotone"
                                         dataKey="invested"
                                         name="invested"
-                                        stroke="#94a3b8"
+                                        stroke={resolvedTokens.textTertiary}
                                         strokeWidth={1.5}
                                         strokeDasharray="5 5"
                                         fill="none"

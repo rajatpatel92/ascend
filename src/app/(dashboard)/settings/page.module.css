@@ -240,13 +240,13 @@
 }
 
 .statusInfo {
-    background: rgba(37, 99, 235, 0.12);
-    color: #1d4ed8;
+    background: var(--primary-soft);
+    color: var(--primary-text);
 }
 
 :global([data-theme='dark']) .statusInfo {
-    background: rgba(59, 130, 246, 0.2);
-    color: #93c5fd;
+    background: var(--primary-soft);
+    color: var(--primary-text);
 }
 
 .statusNeutral {
@@ -416,13 +416,13 @@
 
 .modeBtn[aria-pressed='true'] {
     background: var(--card-bg);
-    color: #1d4ed8;
+    color: var(--primary-text);
     box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
 }
 
 :global([data-theme='dark']) .modeBtn[aria-pressed='true'] {
-    background: #27272a;
-    color: #fafafa;
+    background: var(--hover-bg);
+    color: var(--primary-text);
 }
 
 .filterPillGroup {
@@ -454,13 +454,13 @@
 
 .filterPillBtn[aria-pressed='true'] {
     background: var(--card-bg);
-    color: #1d4ed8;
+    color: var(--primary-text);
     box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
 }
 
 :global([data-theme='dark']) .filterPillBtn[aria-pressed='true'] {
-    background: #27272a;
-    color: #fafafa;
+    background: var(--hover-bg);
+    color: var(--primary-text);
 }
 
 .chipRow {
@@ -497,15 +497,15 @@
 }
 
 .chipBtn[aria-pressed='true'] {
-    background: rgba(37, 99, 235, 0.14);
-    border-color: #2563eb;
-    color: #1d4ed8;
+    background: var(--primary-soft);
+    border-color: var(--primary);
+    color: var(--primary-text);
 }
 
 :global([data-theme='dark']) .chipBtn[aria-pressed='true'] {
-    background: rgba(59, 130, 246, 0.22);
-    border-color: #60a5fa;
-    color: #93c5fd;
+    background: var(--primary-soft);
+    border-color: var(--primary);
+    color: var(--primary-text);
 }
 
 /* Inline Add/Edit Forms */
@@ -531,7 +531,7 @@
     min-height: 44px;
     padding: 0.55rem 1.1rem;
     background: var(--primary);
-    color: #ffffff;
+    color: var(--on-primary, #ffffff);
     border: none;
     border-radius: 0.625rem;
     font: inherit;
@@ -845,30 +845,30 @@
 }
 
 .matrixActiveHeader {
-    color: #1d4ed8 !important;
-    background: rgba(37, 99, 235, 0.08) !important;
+    color: var(--primary-text) !important;
+    background: var(--primary-soft) !important;
 }
 
 :global([data-theme='dark']) .matrixActiveHeader {
-    color: #60a5fa !important;
-    background: rgba(59, 130, 246, 0.14) !important;
+    color: var(--primary-text) !important;
+    background: var(--primary-soft) !important;
 }
 
 .matrixActiveRow td {
-    background: rgba(37, 99, 235, 0.05);
+    background: var(--primary-soft);
 }
 
 :global([data-theme='dark']) .matrixActiveRow td {
-    background: rgba(59, 130, 246, 0.08);
+    background: var(--primary-soft);
 }
 
 .matrixActiveRow td:first-child {
     background: var(--card-bg);
-    color: #1d4ed8;
+    color: var(--primary-text);
 }
 
 :global([data-theme='dark']) .matrixActiveRow td:first-child {
-    color: #60a5fa;
+    color: var(--primary-text);
 }
 
 .matrixSelfCell {

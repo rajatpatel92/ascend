@@ -75,13 +75,13 @@
     font-weight: 700;
     letter-spacing: 0.04em;
     text-transform: uppercase;
-    background: rgba(37, 99, 235, 0.14);
-    color: #1d4ed8;
+    background: var(--primary-soft);
+    color: var(--primary-text);
 }
 
 :global([data-theme='dark']) .rolePill {
-    background: rgba(59, 130, 246, 0.22);
-    color: #93c5fd;
+    background: var(--primary-soft);
+    color: var(--primary-text);
 }
 
 .mobileSectionsBtn {
@@ -207,13 +207,13 @@
 }
 
 .sheetItemActive {
-    background: rgba(37, 99, 235, 0.08);
-    color: #1d4ed8;
+    background: var(--primary-soft);
+    color: var(--primary-text);
 }
 
 :global([data-theme='dark']) .sheetItemActive {
-    background: rgba(59, 130, 246, 0.14);
-    color: #60a5fa;
+    background: var(--primary-soft);
+    color: var(--primary-text);
 }
 
 .sheetItemLeft {
@@ -239,7 +239,7 @@
 .sheetItemActive .sheetItemIcon {
     background: var(--primary);
     border-color: var(--primary);
-    color: #ffffff;
+    color: var(--on-primary, #ffffff);
 }
 
 .sheetItemText {

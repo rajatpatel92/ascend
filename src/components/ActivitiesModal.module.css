@@ -320,7 +320,7 @@
 
 .primaryBtn {
     background: var(--primary);
-    color: #ffffff;
+    color: var(--on-primary, #ffffff);
     border: 1px solid transparent;
 }
 
@@ -672,7 +672,7 @@
 .filterChipActive {
     background: var(--primary);
     border-color: var(--primary);
-    color: #ffffff;
+    color: var(--on-primary, #ffffff);
 }
 
 .filterChipActive:hover {

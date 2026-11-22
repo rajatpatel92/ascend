@@ -111,6 +111,27 @@ describe('world-map utility', () => {
             assert.ok(lumTiny < lumMid, `Expected tiny (${lumTiny}) < mid (${lumMid})`);
             assert.ok(lumMid < lumMax, `Expected mid (${lumMid}) < max (${lumMax})`);
         });
+
+        test('supports custom accent color ramps for both dark and light themes', () => {
+            const amberZero = parseRgbLuminance(
+                computeChoroplethShade(0, 1000, true, '#f59e0b', '#141418'),
+            );
+            const amberLow = parseRgbLuminance(
+                computeChoroplethShade(20, 1000, true, '#f59e0b', '#141418'),
+            );
+            const amberHigh = parseRgbLuminance(
+                computeChoroplethShade(1000, 1000, true, '#f59e0b', '#141418'),
+            );
+            assert.ok(amberZero < amberLow && amberLow < amberHigh);
+
+            const lightLow = parseRgbLuminance(
+                computeChoroplethShade(20, 1000, false, '#0f766e', '#ffffff'),
+            );
+            const lightHigh = parseRgbLuminance(
+                computeChoroplethShade(1000, 1000, false, '#0f766e', '#ffffff'),
+            );
+            assert.ok(lightLow > lightHigh, 'Light mode custom ramp should deepen toward higher exposure');
+        });
     });
 
     describe('prepareCountryMapData', () => {

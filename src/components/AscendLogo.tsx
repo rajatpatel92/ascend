@@ -45,8 +45,8 @@ export default function AscendLogo({
                         y2="0"
                         gradientUnits="userSpaceOnUse"
                     >
-                        <stop offset="0%" stopColor="#2563eb" />
-                        <stop offset="100%" stopColor="#10b981" />
+                        <stop offset="0%" stopColor="var(--primary, #2563eb)" />
+                        <stop offset="100%" stopColor="var(--success, #10b981)" />
                     </linearGradient>
                 </defs>
                 <rect width="36" height="36" rx="10" fill={`url(#${gradientId})`} />

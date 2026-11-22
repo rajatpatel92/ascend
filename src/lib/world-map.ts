@@ -1,4 +1,5 @@
 import { normalizeCountryName } from './look-through.ts';
+import { mixHex, normalizeHex } from './themes.ts';
 
 export interface CountryAllocationItem {
     name: string;
@@ -63,16 +64,45 @@ function interpolateHex(hexA: string, hexB: string, t: number): string {
 
 /**
  * Computes a perceptual sqrt choropleth color from invested amount.
- * Uses Dark -> Bright luminous blue ramp in dark mode so 0% is dark slate
- * and higher exposures glow brighter.
+ * Supports dynamic accent theming while keeping the default blue ramp when no accent is passed.
  */
-export function computeChoroplethShade(value: number, maxValue: number, isDark = true): string {
+export function computeChoroplethShade(
+    value: number,
+    maxValue: number,
+    isDark = true,
+    accentHex?: string,
+    baseBgHex?: string,
+): string {
+    const cleanAccent = normalizeHex(accentHex);
+    const cleanBase = normalizeHex(baseBgHex);
+
     if (!Number.isFinite(value) || value <= 0 || !Number.isFinite(maxValue) || maxValue <= 0) {
+        if (cleanBase) {
+            return isDark ? mixHex(cleanBase, '#94a3b8', 0.14) : mixHex(cleanBase, '#64748b', 0.16);
+        }
         return isDark ? '#161f2e' : '#e2e8f0';
     }
 
     // # Reason: Sqrt scaling preserves visual contrast across skewed portfolios (e.g. 43% vs 2%).
     const t = Math.min(1, Math.max(0.08, Math.sqrt(value / maxValue)));
+
+    if (cleanAccent) {
+        if (isDark) {
+            const darkFloor = cleanBase ? mixHex(cleanBase, cleanAccent, 0.36) : mixHex('#0f172a', cleanAccent, 0.42);
+            const highlight = mixHex(cleanAccent, '#ffffff', 0.38);
+            if (t <= 0.5) {
+                return interpolateHex(darkFloor, cleanAccent, t / 0.5);
+            }
+            return interpolateHex(cleanAccent, highlight, (t - 0.5) / 0.5);
+        }
+
+        const lightTint = mixHex(cleanAccent, '#ffffff', 0.64);
+        const lightDeep = mixHex(cleanAccent, '#000000', 0.34);
+        if (t <= 0.5) {
+            return interpolateHex(lightTint, cleanAccent, t / 0.5);
+        }
+        return interpolateHex(cleanAccent, lightDeep, (t - 0.5) / 0.5);
+    }
 
     if (isDark) {
         if (t <= 0.45) {

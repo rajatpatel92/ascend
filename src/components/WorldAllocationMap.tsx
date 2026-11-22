@@ -1,8 +1,9 @@
 'use client';
 
-import React, { useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { Search, Sparkles, X } from 'lucide-react';
 import { useCurrency } from '@/context/CurrencyContext';
+import { useTheme } from '@/context/ThemeContext';
 import {
     WORLD_COUNTRY_MARKERS,
     WORLD_COUNTRY_SHAPES,
@@ -41,27 +42,6 @@ interface HoveredCountryState {
 
 const ALWAYS_VISIBLE_MICRO_MARKERS = new Set(['Singapore', 'Hong Kong']);
 
-function subscribeTheme(onStoreChange: () => void): () => void {
-    if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') {
-        return () => {};
-    }
-    const observer = new MutationObserver(onStoreChange);
-    observer.observe(document.documentElement, {
-        attributes: true,
-        attributeFilter: ['data-theme'],
-    });
-    return () => observer.disconnect();
-}
-
-function getThemeSnapshot(): boolean {
-    if (typeof document === 'undefined') return true;
-    return document.documentElement.getAttribute('data-theme') === 'dark';
-}
-
-function getThemeServerSnapshot(): boolean {
-    return true;
-}
-
 export default function WorldAllocationMap(props: WorldAllocationMapProps) {
     const {
         title,
@@ -75,9 +55,10 @@ export default function WorldAllocationMap(props: WorldAllocationMapProps) {
     } = props;
 
     const { format, convert } = useCurrency();
+    const { resolvedTokens } = useTheme();
+    const isDark = resolvedTokens.polarity === 'dark';
     const [searchQuery, setSearchQuery] = useState('');
     const [hovered, setHovered] = useState<HoveredCountryState | null>(null);
-    const isDark = useSyncExternalStore(subscribeTheme, getThemeSnapshot, getThemeServerSnapshot);
     const viewportRef = useRef<HTMLDivElement | null>(null);
 
     const { items, byCanonicalName, totalValue, maxValue } = useMemo(
@@ -133,8 +114,15 @@ export default function WorldAllocationMap(props: WorldAllocationMapProps) {
         setHovered({ displayName, item, x: clampedX, y: clampedY });
     };
 
-    const emptyStroke = isDark ? '#0b1019' : '#ffffff';
+    const emptyStroke = isDark ? resolvedTokens.background : '#ffffff';
     const selectedStroke = isDark ? '#f8fafc' : '#0f172a';
+    const legendGradient = useMemo(() => {
+        const s0 = computeChoroplethShade(0, 100, isDark, resolvedTokens.primary, resolvedTokens.cardBg);
+        const s1 = computeChoroplethShade(10, 100, isDark, resolvedTokens.primary, resolvedTokens.cardBg);
+        const s2 = computeChoroplethShade(50, 100, isDark, resolvedTokens.primary, resolvedTokens.cardBg);
+        const s3 = computeChoroplethShade(100, 100, isDark, resolvedTokens.primary, resolvedTokens.cardBg);
+        return `linear-gradient(90deg, ${s0} 0%, ${s1} 30%, ${s2} 68%, ${s3} 100%)`;
+    }, [isDark, resolvedTokens.primary, resolvedTokens.cardBg]);
 
     return (
         <section
@@ -217,7 +205,9 @@ export default function WorldAllocationMap(props: WorldAllocationMapProps) {
                                         const fill = computeChoroplethShade(
                                             matched?.value ?? 0,
                                             maxValue,
-                                            isDark
+                                            isDark,
+                                            resolvedTokens.primary,
+                                            resolvedTokens.cardBg,
                                         );
 
                                         return (
@@ -253,7 +243,9 @@ export default function WorldAllocationMap(props: WorldAllocationMapProps) {
                                         const fill = computeChoroplethShade(
                                             matched?.value ?? 0,
                                             maxValue,
-                                            isDark
+                                            isDark,
+                                            resolvedTokens.primary,
+                                            resolvedTokens.cardBg,
                                         );
 
                                         return (
@@ -308,7 +300,7 @@ export default function WorldAllocationMap(props: WorldAllocationMapProps) {
                             </p>
                             <div className={styles.legendWrap} aria-label="Exposure shade scale">
                                 <span>{format(0)}</span>
-                                <span className={styles.legendBar} />
+                                <span className={styles.legendBar} style={{ background: legendGradient }} />
                                 <span className={styles.legendMax}>{format(maxValue)}</span>
                             </div>
                         </div>
@@ -348,7 +340,13 @@ export default function WorldAllocationMap(props: WorldAllocationMapProps) {
                                             selectedCanonical && item.canonicalName === selectedCanonical
                                         );
                                         const isDimmed = hasActiveSelection && !isSelected;
-                                        const color = computeChoroplethShade(item.value, maxValue, isDark);
+                                        const color = computeChoroplethShade(
+                                            item.value,
+                                            maxValue,
+                                            isDark,
+                                            resolvedTokens.primary,
+                                            resolvedTokens.cardBg,
+                                        );
 
                                         return (
                                             <li key={item.name}>
