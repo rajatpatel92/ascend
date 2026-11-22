@@ -350,7 +350,6 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
         }
         if (syncedUserIdRef.current === sessionUserId) return;
 
-        syncedUserIdRef.current = sessionUserId;
         const controller = new AbortController();
 
         void (async () => {
@@ -362,6 +361,8 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
                 if (!res.ok) return;
                 const payload = (await res.json()) as { preference?: ThemePreferenceV2 | null };
                 if (controller.signal.aborted) return;
+
+                syncedUserIdRef.current = sessionUserId;
 
                 let hasLocalV2 = false;
                 try {

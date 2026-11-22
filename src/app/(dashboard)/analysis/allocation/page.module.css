@@ -191,10 +191,6 @@
     overflow: hidden;
 }
 
-:global([data-theme='dark']) .badge {
-    background: #1d4ed8;
-}
-
 .badgeLabel {
     min-width: 0;
     overflow: hidden;
@@ -204,7 +200,7 @@
 .badge button {
     background: none;
     border: none;
-    color: #ffffff;
+    color: var(--on-primary, #ffffff);
     cursor: pointer;
     font-size: 0.95rem;
     padding: 0;
@@ -223,7 +219,7 @@
 }
 
 .badge button:focus-visible {
-    outline: 2px solid #ffffff;
+    outline: 2px solid var(--on-primary, #ffffff);
     outline-offset: 1px;
 }
 

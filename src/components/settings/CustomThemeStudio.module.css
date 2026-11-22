@@ -592,12 +592,12 @@
 
 .badgePass {
     background: rgba(16, 185, 129, 0.14);
-    color: var(--success);
+    color: color-mix(in oklab, var(--success) 70%, var(--text-primary));
 }
 
 .badgeWarn {
     background: rgba(245, 158, 11, 0.16);
-    color: var(--warning);
+    color: color-mix(in oklab, var(--warning) 62%, var(--text-primary));
 }
 
 @media (max-width: 980px) {
