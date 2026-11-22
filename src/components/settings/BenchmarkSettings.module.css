@@ -129,7 +129,7 @@
     min-height: 44px;
     padding: 0.55rem 1rem;
     background: var(--primary);
-    color: #ffffff;
+    color: var(--on-primary, #ffffff);
     border: none;
     border-radius: 0.625rem;
     font: inherit;

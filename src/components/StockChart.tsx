@@ -13,6 +13,7 @@ import {
 } from 'recharts';
 import { useCurrency } from '@/context/CurrencyContext';
 import { useDate } from '@/context/DateContext';
+import { useTheme } from '@/context/ThemeContext';
 import { useLiveSync } from '@/hooks/useLiveSync';
 import DateInput from './DateInput';
 import styles from './PortfolioChart.module.css';
@@ -47,6 +48,7 @@ function getRangeLabel(r: string): string {
 export default function StockChart({ data, currency: assetCurrency, avgPriceHistory, symbol }: StockChartProps) {
     const { format, convert } = useCurrency();
     const { formatDate } = useDate();
+    const { resolvedTokens } = useTheme();
     const [range, setRange] = useState('1M');
     const [customStart, setCustomStart] = useState('');
     const [customEnd, setCustomEnd] = useState('');
@@ -331,7 +333,7 @@ export default function StockChart({ data, currency: assetCurrency, avgPriceHist
                                         style={{
                                             width: '14px',
                                             height: '2.5px',
-                                            background: '#f59e0b',
+                                            background: resolvedTokens.warning,
                                             borderRadius: '9999px',
                                             display: 'inline-block',
                                         }}
@@ -356,8 +358,8 @@ export default function StockChart({ data, currency: assetCurrency, avgPriceHist
                         <AreaChart data={chartData} margin={{ top: 8, right: 8, bottom: 0, left: 4 }}>
                             <defs>
                                 <linearGradient id="stockPriceGradient" x1="0" y1="0" x2="0" y2="1">
-                                    <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.22} />
-                                    <stop offset="95%" stopColor="#3b82f6" stopOpacity={0} />
+                                    <stop offset="5%" stopColor={resolvedTokens.chartPrimary} stopOpacity={0.22} />
+                                    <stop offset="95%" stopColor={resolvedTokens.chartPrimary} stopOpacity={0} />
                                 </linearGradient>
                             </defs>
                             <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--card-border)" strokeOpacity={0.7} />
@@ -416,7 +418,7 @@ export default function StockChart({ data, currency: assetCurrency, avgPriceHist
                             <Area
                                 type="monotone"
                                 dataKey="value"
-                                stroke="#3b82f6"
+                                stroke={resolvedTokens.chartPrimary}
                                 strokeWidth={2.25}
                                 fillOpacity={1}
                                 fill="url(#stockPriceGradient)"
@@ -427,7 +429,7 @@ export default function StockChart({ data, currency: assetCurrency, avgPriceHist
                                 <Line
                                     type="stepAfter"
                                     dataKey="avgPrice"
-                                    stroke="#f59e0b"
+                                    stroke={resolvedTokens.warning}
                                     strokeWidth={2}
                                     dot={false}
                                     name="avgPrice"

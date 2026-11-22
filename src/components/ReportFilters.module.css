@@ -189,7 +189,7 @@
 .applyBtn {
     width: 100%;
     background: var(--primary);
-    color: #ffffff;
+    color: var(--on-primary, #ffffff);
     border: none;
     min-height: 42px;
     padding: 0.5rem 1rem;

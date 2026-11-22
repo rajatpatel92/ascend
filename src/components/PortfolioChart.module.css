@@ -135,12 +135,12 @@
 
 .rangeButton.active {
     background: var(--card-bg);
-    color: #1d4ed8;
+    color: var(--primary-text);
     box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
 }
 
 :global([data-theme='dark']) .rangeButton.active {
-    color: #60a5fa;
+    color: var(--primary-text);
 }
 
 @media (max-width: 640px) {
@@ -320,22 +320,22 @@
 }
 
 .modeTab[aria-selected="true"] {
-    color: #1d4ed8;
+    color: var(--primary-text);
 }
 
 :global([data-theme='dark']) .modeTab[aria-selected="true"] {
-    color: #60a5fa;
+    color: var(--primary-text);
 }
 
 .modeTab[aria-selected="true"]::after {
     content: "";
     position: absolute;
     inset: auto 0 0;
-    border-block-end: 2px solid #1d4ed8;
+    border-block-end: 2px solid var(--primary);
 }
 
 :global([data-theme='dark']) .modeTab[aria-selected="true"]::after {
-    border-block-end-color: #60a5fa;
+    border-block-end-color: var(--primary);
 }
 
 .periodMetricsStrip {
@@ -428,7 +428,7 @@
 .legendLinePrimary {
     width: 14px;
     height: 2.5px;
-    background: #3b82f6;
+    background: var(--chart-primary, var(--primary));
     border-radius: 9999px;
 }
 

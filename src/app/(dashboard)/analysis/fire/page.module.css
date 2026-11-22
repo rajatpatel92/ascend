@@ -150,16 +150,16 @@
 }
 
 .heroCard {
-    background: linear-gradient(135deg, #1d4ed8, #1e3a8a);
-    color: #ffffff;
-    border-radius: 1.125rem;
-    padding: 1.35rem 1.5rem;
+    background: linear-gradient(135deg, var(--hero-gradient-start, #1d4ed8), var(--hero-gradient-end, #1e3a8a));
+    color: var(--hero-text, #ffffff);
+    border-radius: var(--radius-card, 1.125rem);
+    padding: var(--density-card-pad, 1.35rem 1.5rem);
     display: flex;
     flex-direction: column;
     justify-content: space-between;
     gap: 1rem;
     border: 1px solid rgba(255, 255, 255, 0.16);
-    box-shadow: 0 10px 20px -5px rgba(37, 99, 235, 0.28);
+    box-shadow: var(--hero-shadow, 0 10px 20px -5px rgba(37, 99, 235, 0.28));
 }
 
 .heroTop {
@@ -172,14 +172,15 @@
 .heroLabel {
     font-size: 0.75rem;
     font-weight: 600;
-    color: #eff6ff;
+    color: var(--hero-text, #eff6ff);
+    opacity: 0.88;
     text-transform: uppercase;
     letter-spacing: 0.06em;
     line-height: 1.35;
 }
 
 .heroValue {
-    font-family: var(--font-display), var(--font-sans), sans-serif;
+    font-family: var(--font-active-display, var(--font-display), var(--font-sans), sans-serif);
     font-size: 2.15rem;
     font-weight: 800;
     letter-spacing: -0.03em;
@@ -194,7 +195,7 @@
     width: fit-content;
     padding: 0.2rem 0.65rem;
     border-radius: 9999px;
-    background: rgba(15, 23, 42, 0.28);
+    background: rgba(15, 23, 42, 0.34);
     border: 1px solid rgba(255, 255, 255, 0.22);
     color: #ffffff;
     font-size: 0.75rem;
@@ -208,15 +209,16 @@
     padding-top: 0.75rem;
     border-top: 1px solid rgba(255, 255, 255, 0.2);
     font-size: 0.8rem;
-    color: #eff6ff;
+    color: var(--hero-text, #eff6ff);
+    opacity: 0.9;
     font-variant-numeric: tabular-nums;
 }
 
 .kpiCard {
     background: var(--card-bg);
     border: 1px solid var(--card-border);
-    border-radius: 1.125rem;
-    padding: 1.35rem 1.4rem;
+    border-radius: var(--radius-card, 1.125rem);
+    padding: var(--density-card-pad, 1.35rem 1.4rem);
     display: flex;
     flex-direction: column;
     justify-content: space-between;
@@ -296,7 +298,7 @@
     inset-block: 0;
     inset-inline-start: 0;
     border-radius: 9999px;
-    background: #2563eb;
+    background: var(--primary);
     transition: width 0.25s ease;
 }
 
@@ -366,7 +368,7 @@
     min-height: 44px;
     padding: 0.55rem 1rem;
     background: var(--primary);
-    color: #ffffff;
+    color: var(--on-primary, #ffffff);
     border: none;
     border-radius: 0.625rem;
     font: inherit;
@@ -610,8 +612,8 @@
     align-items: center;
     padding: 0.24rem 0.7rem;
     border-radius: 9999px;
-    background: rgba(37, 99, 235, 0.12);
-    color: #1d4ed8;
+    background: var(--primary-soft);
+    color: var(--primary-text);
     font-size: 0.78rem;
     font-weight: 700;
     line-height: 1.35;
@@ -619,8 +621,8 @@
 }
 
 :global([data-theme='dark']) .scenarioPillStrong {
-    background: rgba(59, 130, 246, 0.2);
-    color: #93c5fd;
+    background: var(--primary-soft);
+    color: var(--primary-text);
 }
 
 .scenarioPill {
@@ -829,12 +831,12 @@
 
 .modeBtn[aria-pressed='true'] {
     background: var(--card-bg);
-    color: #1d4ed8;
+    color: var(--primary-text);
     box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
 }
 
 :global([data-theme='dark']) .modeBtn[aria-pressed='true'] {
-    color: #60a5fa;
+    color: var(--primary-text);
 }
 
 .presetRow {
@@ -876,15 +878,15 @@
 }
 
 .presetChip[aria-pressed='true'] {
-    background: rgba(37, 99, 235, 0.14);
-    border-color: #2563eb;
-    color: #1d4ed8;
+    background: var(--primary-soft);
+    border-color: var(--primary);
+    color: var(--primary-text);
 }
 
 :global([data-theme='dark']) .presetChip[aria-pressed='true'] {
-    background: rgba(59, 130, 246, 0.2);
-    border-color: #60a5fa;
-    color: #93c5fd;
+    background: var(--primary-soft);
+    border-color: var(--primary);
+    color: var(--primary-text);
 }
 
 /* Tabbed Visualization Card */
@@ -943,22 +945,22 @@
 }
 
 .tabBtn[aria-selected='true'] {
-    color: #1d4ed8;
+    color: var(--primary-text);
 }
 
 :global([data-theme='dark']) .tabBtn[aria-selected='true'] {
-    color: #60a5fa;
+    color: var(--primary-text);
 }
 
 .tabBtn[aria-selected='true']::after {
     content: "";
     position: absolute;
     inset: auto 0 0;
-    border-block-end: 2px solid #1d4ed8;
+    border-block-end: 2px solid var(--primary);
 }
 
 :global([data-theme='dark']) .tabBtn[aria-selected='true']::after {
-    border-block-end-color: #60a5fa;
+    border-block-end-color: var(--primary);
 }
 
 .legendStrip {
@@ -981,7 +983,7 @@
     width: 0.65rem;
     height: 0.65rem;
     border-radius: 2px;
-    background: #2563eb;
+    background: var(--primary);
 }
 
 .dotGreen {
@@ -1041,8 +1043,8 @@
     font-size: 0.7rem;
     padding: 0.12rem 0.45rem;
     border-radius: 9999px;
-    background: rgba(59, 130, 246, 0.22);
-    color: #93c5fd;
+    background: var(--primary-soft);
+    color: var(--primary-text);
     font-weight: 600;
 }
 
@@ -1107,15 +1109,15 @@
 }
 
 .filterBtn[aria-pressed='true'] {
-    background: rgba(37, 99, 235, 0.14);
-    border-color: #2563eb;
-    color: #1d4ed8;
+    background: var(--primary-soft);
+    border-color: var(--primary);
+    color: var(--primary-text);
 }
 
 :global([data-theme='dark']) .filterBtn[aria-pressed='true'] {
-    background: rgba(59, 130, 246, 0.2);
-    border-color: #60a5fa;
-    color: #93c5fd;
+    background: var(--primary-soft);
+    border-color: var(--primary);
+    color: var(--primary-text);
 }
 
 .rowCount {
@@ -1218,13 +1220,13 @@
 }
 
 .phaseAccum {
-    background: rgba(37, 99, 235, 0.12);
-    color: #1d4ed8;
+    background: var(--primary-soft);
+    color: var(--primary-text);
 }
 
 :global([data-theme='dark']) .phaseAccum {
-    background: rgba(59, 130, 246, 0.2);
-    color: #93c5fd;
+    background: var(--primary-soft);
+    color: var(--primary-text);
 }
 
 .phaseRetire {

@@ -309,7 +309,7 @@
 .filterPillActive {
     background: var(--primary);
     border-color: var(--primary);
-    color: #ffffff;
+    color: var(--on-primary, #ffffff);
 }
 
 .filterPillActive:hover {

@@ -60,15 +60,15 @@
     font-weight: 600;
     letter-spacing: 0.03em;
     text-transform: uppercase;
-    background: rgba(37, 99, 235, 0.1);
-    color: #1d4ed8;
-    border: 1px solid rgba(37, 99, 235, 0.25);
+    background: var(--primary-soft);
+    color: var(--primary-text);
+    border: 1px solid var(--primary-border);
 }
 
 :global([data-theme='dark']) .xrayBadge {
-    background: rgba(59, 130, 246, 0.15);
-    color: #93c5fd;
-    border-color: rgba(59, 130, 246, 0.35);
+    background: var(--primary-soft);
+    color: var(--primary-text);
+    border-color: var(--primary-border);
 }
 
 .subtitle {
@@ -149,7 +149,7 @@
 }
 
 .mapCard {
-    background: #f8fafc;
+    background: var(--background);
     border: 1px solid var(--card-border);
     border-radius: 0.875rem;
     padding: 0.875rem 1rem;
@@ -161,8 +161,8 @@
 }
 
 :global([data-theme='dark']) .mapCard {
-    background: #0b1019;
-    border-color: rgba(148, 163, 184, 0.14);
+    background: var(--background);
+    border-color: var(--card-border);
 }
 
 .mapViewport {

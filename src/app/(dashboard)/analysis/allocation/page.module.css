@@ -178,7 +178,7 @@
 
 .badge {
     background: var(--primary);
-    color: #ffffff;
+    color: var(--on-primary, #ffffff);
     padding: 0.25rem 0.65rem;
     border-radius: 9999px;
     font-size: 0.75rem;
