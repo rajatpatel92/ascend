@@ -3,72 +3,245 @@
 @tailwind utilities;
 
 :root {
-  color-scheme: light;
-  /* Light Mode (Default) */
+  color-scheme: light dark;
+
+  /* Default Light Palette — Daylight Slate */
   --background: #f8fafc;
-  /* Slate 50 */
   --foreground: #0f172a;
-  /* Slate 900 */
 
   --primary: #2563eb;
-  /* Blue 600 */
-  --primary-hover: #1d4ed8;
-  /* Blue 700 */
+  --primary-hover: color-mix(in oklab, var(--primary) 84%, #000000);
+  --primary-soft: color-mix(in oklab, var(--primary) 11%, transparent);
+  --primary-border: color-mix(in oklab, var(--primary) 28%, transparent);
+  --primary-text: #1d4ed8;
+  --on-primary: #ffffff;
 
   --card-bg: #ffffff;
   --card-border: #e2e8f0;
-  /* Slate 200 */
+
+  --sidebar-bg: #ffffff;
+  --sidebar-border: #e2e8f0;
 
   --text-primary: #0f172a;
-  /* Slate 900 */
-  --text-secondary: #64748b;
-  /* Slate 500 */
+  --text-secondary: #475569;
   --text-tertiary: #94a3b8;
-  /* Slate 400 */
   --text-muted: #cbd5e1;
-  /* Slate 300 */
 
-  --success: #10b981;
-  /* Emerald 500 */
-  --danger: #ef4444;
-  /* Red 500 */
-  --warning: #f59e0b;
-  /* Amber 500 */
+  --success: #059669;
+  --danger: #dc2626;
+  --warning: #d97706;
+  --positive-text: var(--success);
+  --negative-text: var(--danger);
 
-  --nav-bg: rgba(255, 255, 255, 0.9);
+  --nav-bg: rgba(255, 255, 255, 0.92);
   --nav-border: #e2e8f0;
 
   --input-bg: #ffffff;
   --hover-bg: #f1f5f9;
-  /* Slate 100 */
+
+  --hero-gradient-start: #2563eb;
+  --hero-gradient-end: #1e3a8a;
+  --hero-text: #ffffff;
+  --hero-shadow-color: rgba(37, 99, 235, 0.22);
+  --hero-shadow: 0 12px 28px -8px var(--hero-shadow-color);
+
+  --chart-primary: var(--primary);
+
+  --radius-card: 14px;
+  --radius-control: 10px;
+
+  --density-card-pad: 1.5rem;
+  --density-gap: 1.25rem;
+  --density-row-py: 0.75rem;
+  --density-font-scale: 1;
+
+  --font-active-body: var(--font-sans), 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, 'Open Sans', 'Helvetica Neue', sans-serif;
+  --font-active-display: var(--font-display), var(--font-sans), -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+}
+
+:root:has(> head > meta[name='color-scheme'][content='dark']),
+[data-theme='dark'] {
+  color-scheme: dark;
+}
+
+:root:has(> head > meta[name='color-scheme'][content='light']),
+[data-theme='light'] {
+  color-scheme: light;
 }
 
 [data-theme='dark'] {
-  color-scheme: dark;
-  /* Dark Mode — Obsidian Carbon */
+  /* Default Dark Palette — Obsidian Carbon */
   --background: #09090b;
-  --foreground: #fafafa;
+  --foreground: #f4f4f5;
 
   --primary: #3b82f6;
-  --primary-hover: #60a5fa;
+  --primary-hover: color-mix(in oklab, var(--primary) 84%, #ffffff);
+  --primary-soft: color-mix(in oklab, var(--primary) 16%, transparent);
+  --primary-border: color-mix(in oklab, var(--primary) 34%, transparent);
+  --primary-text: #60a5fa;
+  --on-primary: #ffffff;
 
   --card-bg: #121215;
   --card-border: #27272a;
 
-  --text-primary: #fafafa;
+  --sidebar-bg: #050506;
+  --sidebar-border: #1f1f23;
+
+  --text-primary: #f4f4f5;
   --text-secondary: #a1a1aa;
   --text-tertiary: #71717a;
   --text-muted: #52525b;
 
-  --success: #34d399;
-  --danger: #f87171;
+  --success: #10b981;
+  --danger: #ef4444;
   --warning: #fbbf24;
 
-  --nav-bg: rgba(9, 9, 11, 0.9);
+  --nav-bg: rgba(9, 9, 11, 0.92);
   --nav-border: #27272a;
 
   --input-bg: #121215;
   --hover-bg: #27272a;
+
+  --hero-gradient-start: #1d4ed8;
+  --hero-gradient-end: #1e3a8a;
+  --hero-text: #ffffff;
+  --hero-shadow-color: rgba(59, 130, 246, 0.32);
+}
+
+/* Built-in CSS fallbacks matching ThemeContext preset tokens */
+[data-theme-preset='solarized'] {
+  --background: #002b36;
+  --foreground: #eee8d5;
+  --primary: #2aa198;
+  --primary-text: #2aa198;
+  --on-primary: #09090b;
+  --card-bg: #073642;
+  --card-border: #144552;
+  --sidebar-bg: #00212b;
+  --sidebar-border: #144552;
+  --text-primary: #eee8d5;
+  --text-secondary: #93a1a1;
+  --success: #9ab51e;
+  --danger: #f87171;
+  --hero-gradient-start: #2aa198;
+  --hero-gradient-end: #0e4d5c;
+  --hero-text: #ffffff;
+}
+
+[data-theme-preset='nordic-frost'] {
+  --background: #171d27;
+  --foreground: #f1f5f9;
+  --primary: #38bdf8;
+  --primary-text: #38bdf8;
+  --on-primary: #09090b;
+  --card-bg: #202836;
+  --card-border: #2e3a4d;
+  --sidebar-bg: #121720;
+  --sidebar-border: #2e3a4d;
+  --text-primary: #f1f5f9;
+  --text-secondary: #94a3b8;
+  --success: #34d399;
+  --danger: #fb7185;
+  --hero-gradient-start: #0284c7;
+  --hero-gradient-end: #1e3a5f;
+  --hero-text: #ffffff;
+}
+
+[data-theme-preset='warm-paper'] {
+  --background: #f7f5f0;
+  --foreground: #1c1917;
+  --primary: #0f766e;
+  --primary-text: #0f766e;
+  --on-primary: #ffffff;
+  --card-bg: #ffffff;
+  --card-border: #e5e0d5;
+  --sidebar-bg: #f1eee7;
+  --sidebar-border: #e5e0d5;
+  --text-primary: #1c1917;
+  --text-secondary: #57534e;
+  --success: #059669;
+  --danger: #dc2626;
+  --hero-gradient-start: #0f766e;
+  --hero-gradient-end: #134e4a;
+  --hero-text: #ffffff;
+}
+
+[data-theme-preset='bloomberg-amber'] {
+  --background: #0a0a0c;
+  --foreground: #fafaf9;
+  --primary: #f59e0b;
+  --primary-text: #f59e0b;
+  --on-primary: #09090b;
+  --card-bg: #141418;
+  --card-border: #292524;
+  --sidebar-bg: #070709;
+  --sidebar-border: #292524;
+  --text-primary: #fafaf9;
+  --text-secondary: #a8a29e;
+  --success: #22c55e;
+  --danger: #ef4444;
+  --hero-gradient-start: #b45309;
+  --hero-gradient-end: #451a03;
+  --hero-text: #ffffff;
+}
+
+/* Typography Presets */
+[data-font='sans'] {
+  --font-active-body: var(--font-sans), 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-active-display: var(--font-display), var(--font-sans), -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+}
+
+[data-font='serif'] {
+  --font-active-body: var(--font-sans), 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-active-display: Georgia, 'Iowan Old Style', 'Times New Roman', serif;
+}
+
+[data-font='mono'] {
+  --font-active-body: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  --font-active-display: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+}
+
+[data-font='rounded'] {
+  --font-active-body: ui-rounded, 'SF Pro Rounded', var(--font-sans), system-ui, sans-serif;
+  --font-active-display: ui-rounded, 'SF Pro Rounded', var(--font-display), system-ui, sans-serif;
+}
+
+/* UI Density Presets */
+[data-density='compact'] {
+  --density-card-pad: 1rem;
+  --density-gap: 0.75rem;
+  --density-row-py: 0.45rem;
+  --density-font-scale: 0.94;
+}
+
+[data-density='comfortable'] {
+  --density-card-pad: 1.5rem;
+  --density-gap: 1.25rem;
+  --density-row-py: 0.75rem;
+  --density-font-scale: 1;
+}
+
+[data-density='spacious'] {
+  --density-card-pad: 1.85rem;
+  --density-gap: 1.65rem;
+  --density-row-py: 1rem;
+  --density-font-scale: 1.03;
+}
+
+@media (forced-colors: active) {
+  :root {
+    --background: Canvas;
+    --foreground: CanvasText;
+    --card-bg: Canvas;
+    --card-border: CanvasText;
+    --sidebar-bg: Canvas;
+    --sidebar-border: CanvasText;
+    --text-primary: CanvasText;
+    --text-secondary: GrayText;
+    --primary: Highlight;
+    --primary-text: LinkText;
+    --on-primary: HighlightText;
+  }
 }
 
 * {
@@ -87,16 +260,16 @@ body {
 body {
   color: var(--foreground);
   background: var(--background);
-  font-family: var(--font-sans), 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, 'Open Sans', 'Helvetica Neue', sans-serif;
+  font-family: var(--font-active-body);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  transition: background-color 0.3s, color 0.3s;
+  transition: background-color 0.25s, color 0.25s;
   line-height: 1.5;
 }
 
 h1,
 h2 {
-  font-family: var(--font-display), var(--font-sans), -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  font-family: var(--font-active-display);
 }
 
 a {
@@ -124,9 +297,9 @@ a {
 /* Global Card Style */
 .card {
   background: var(--card-bg);
-  border-radius: 1rem;
+  border-radius: var(--radius-card, 1rem);
   border: 1px solid var(--card-border);
-  padding: 1.5rem;
+  padding: var(--density-card-pad, 1.5rem);
   transition: transform 0.2s ease, box-shadow 0.2s ease;
 }
 
