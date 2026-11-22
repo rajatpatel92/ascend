@@ -6,9 +6,11 @@ import React, {
     useContext,
     useEffect,
     useMemo,
+    useRef,
     useState,
     useSyncExternalStore,
 } from 'react';
+import { useSession } from 'next-auth/react';
 import {
     LEGACY_THEME_KEY,
     MAX_CUSTOM_THEMES,
@@ -235,6 +237,11 @@ function applyResolvedStateToDom(resolved: ResolvedThemeState, mode: ThemeMode):
 }
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
+    const { data: session, status } = useSession();
+    const sessionUserId = (session?.user as { id?: string } | undefined)?.id ?? null;
+    const syncedUserIdRef = useRef<string | null>(null);
+    const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
     const rawPrefJson = useSyncExternalStore(
         subscribeTheme,
         readSerializedPrefFromStorage,
@@ -300,6 +307,95 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
         }
     }, [preference, systemIsDark, previewOverride]);
 
+    const replacePreference = useCallback((nextPref: ThemePreferenceV2) => {
+        const sanitized = sanitizeThemePreference(nextPref);
+        writePreferenceToStorage(sanitized, getClientSystemDarkSnapshot());
+    }, []);
+
+    const scheduleServerSync = useCallback(
+        (prefToSave: ThemePreferenceV2) => {
+            if (status !== 'authenticated' || !sessionUserId) return;
+            if (saveTimerRef.current) {
+                clearTimeout(saveTimerRef.current);
+            }
+            saveTimerRef.current = setTimeout(() => {
+                saveTimerRef.current = null;
+                void fetch('/api/user/theme', {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(prefToSave),
+                }).catch(() => {
+                    // Ignore network errors cleanly when offline
+                });
+            }, 500);
+        },
+        [status, sessionUserId],
+    );
+
+    useEffect(() => {
+        return () => {
+            if (saveTimerRef.current) {
+                clearTimeout(saveTimerRef.current);
+            }
+        };
+    }, []);
+
+    // Sync per-user theme preference on authenticated session load
+    useEffect(() => {
+        if (status !== 'authenticated' || !sessionUserId) {
+            if (status === 'unauthenticated') {
+                syncedUserIdRef.current = null;
+            }
+            return;
+        }
+        if (syncedUserIdRef.current === sessionUserId) return;
+
+        syncedUserIdRef.current = sessionUserId;
+        const controller = new AbortController();
+
+        void (async () => {
+            try {
+                const res = await fetch('/api/user/theme', {
+                    signal: controller.signal,
+                    cache: 'no-store',
+                });
+                if (!res.ok) return;
+                const payload = (await res.json()) as { preference?: ThemePreferenceV2 | null };
+                if (controller.signal.aborted) return;
+
+                let hasLocalV2 = false;
+                try {
+                    hasLocalV2 = Boolean(localStorage.getItem(THEME_STORAGE_KEY));
+                } catch {
+                    hasLocalV2 = false;
+                }
+
+                const localPref = JSON.parse(readSerializedPrefFromStorage()) as ThemePreferenceV2;
+                const serverPref = payload.preference ? sanitizeThemePreference(payload.preference) : null;
+
+                if (serverPref && (!hasLocalV2 || serverPref.updatedAt > localPref.updatedAt)) {
+                    replacePreference(serverPref);
+                } else if (
+                    hasLocalV2 &&
+                    localPref.updatedAt > 0 &&
+                    (!serverPref || localPref.updatedAt > serverPref.updatedAt)
+                ) {
+                    void fetch('/api/user/theme', {
+                        method: 'PUT',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(localPref),
+                    }).catch(() => {});
+                }
+            } catch {
+                // Ignore transient/offline fetch failures
+            }
+        })();
+
+        return () => {
+            controller.abort();
+        };
+    }, [status, sessionUserId, replacePreference]);
+
     const updatePreference = useCallback(
         (updater: (prev: ThemePreferenceV2) => ThemePreferenceV2) => {
             const current = JSON.parse(readSerializedPrefFromStorage()) as ThemePreferenceV2;
@@ -308,8 +404,9 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
                 updatedAt: Date.now(),
             });
             writePreferenceToStorage(next, getClientSystemDarkSnapshot());
+            scheduleServerSync(next);
         },
-        [],
+        [scheduleServerSync],
     );
 
     const setMode = useCallback(
@@ -476,11 +573,6 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 
     const applyPreviewTheme = useCallback((preview: ThemePreviewOverride | null) => {
         setPreviewOverride(preview);
-    }, []);
-
-    const replacePreference = useCallback((nextPref: ThemePreferenceV2) => {
-        const sanitized = sanitizeThemePreference(nextPref);
-        writePreferenceToStorage(sanitized, getClientSystemDarkSnapshot());
     }, []);
 
     const allThemes = useMemo<ThemeDefinition[]>(
