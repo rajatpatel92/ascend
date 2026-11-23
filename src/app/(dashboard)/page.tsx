@@ -579,7 +579,7 @@ export default function Dashboard() {
               title="Refresh live market prices"
             >
               <MdRefresh
-                size={16}
+                size={20}
                 className={isManualRefreshing ? styles.spinIcon : undefined}
                 aria-hidden="true"
               />
