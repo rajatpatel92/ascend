@@ -7,7 +7,7 @@ import { DateProvider } from '@/context/DateContext';
 
 export default function Providers({ children }: { children: React.ReactNode }) {
     return (
-        <SessionProvider>
+        <SessionProvider refetchInterval={60} refetchOnWindowFocus={true}>
             <CurrencyProvider>
                 <ThemeProvider>
                     <DateProvider>
