@@ -69,8 +69,50 @@
     transition: background-color 0.2s;
 }
 
-.button:hover {
+.button:hover:not(:disabled) {
     background: var(--primary-hover);
+}
+
+.button:disabled {
+    opacity: 0.7;
+    cursor: not-allowed;
+}
+
+.notice {
+    padding: 0.75rem 0.9rem;
+    border-radius: 0.625rem;
+    border: 1px solid var(--card-border);
+    margin-bottom: 1.25rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+}
+
+.noticeWarning {
+    background: color-mix(in oklab, var(--warning) 12%, transparent);
+    border-color: color-mix(in oklab, var(--warning) 35%, transparent);
+}
+
+.noticeDanger {
+    background: color-mix(in oklab, var(--danger) 12%, transparent);
+    border-color: color-mix(in oklab, var(--danger) 35%, transparent);
+}
+
+.noticeInfo {
+    background: var(--primary-soft);
+    border-color: var(--primary-border);
+}
+
+.noticeTitle {
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.noticeMessage {
+    font-size: 0.8125rem;
+    line-height: 1.4;
+    color: var(--text-secondary);
 }
 
 .error {

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { useSession } from 'next-auth/react';
 import { SUPPORTED_CURRENCIES } from '@/lib/currencies';
 import { getExchangeRate, invalidateCurrencyCache } from '@/lib/currencyCache';
 import { useLiveSync } from '@/hooks/useLiveSync';
@@ -20,6 +21,8 @@ interface CurrencyContextType {
 const CurrencyContext = createContext<CurrencyContextType | undefined>(undefined);
 
 export function CurrencyProvider({ children }: { children: React.ReactNode }) {
+    const { status } = useSession();
+    const isAuthenticated = status === 'authenticated';
     const [currency, setCurrency] = useState<CurrencyCode>(() => {
         if (typeof window !== 'undefined') {
             const saved = localStorage.getItem('portfolio_currency');
@@ -73,6 +76,9 @@ export function CurrencyProvider({ children }: { children: React.ReactNode }) {
     );
 
     useEffect(() => {
+        if (!isAuthenticated) {
+            return;
+        }
         let active = true;
         const run = async () => {
             await Promise.resolve();
@@ -84,18 +90,20 @@ export function CurrencyProvider({ children }: { children: React.ReactNode }) {
         return () => {
             active = false;
         };
-    }, [currency, loadRates]);
+    }, [currency, isAuthenticated, loadRates]);
 
     const refreshRates = useCallback(
         async (force = true): Promise<void> => {
+            if (!isAuthenticated) return;
             await loadRates(activeCurrencyRef.current, { force });
         },
-        [loadRates]
+        [isAuthenticated, loadRates]
     );
 
-    const loading = loadedCurrency !== currency;
+    const loading = isAuthenticated && loadedCurrency !== currency;
 
     useLiveSync({
+        enabled: isAuthenticated,
         events: ['MARKET_SYNCED'],
         revalidateIntervalMs: 10 * 60 * 1000,
         onSync: (_reason, event) => {

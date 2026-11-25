@@ -11,6 +11,11 @@ import ThemeQuickSwitcher from './ThemeQuickSwitcher';
 import { useCurrency } from '@/context/CurrencyContext';
 import { SUPPORTED_CURRENCIES } from '@/lib/currencies';
 import {
+    broadcastAuthInvalidated,
+    buildLoginUrl,
+    clearSessionCaches,
+} from '@/lib/auth-session';
+import {
     getVisibleSettingsSections,
     isSettingsPath,
     type SettingsSectionId,
@@ -93,6 +98,7 @@ export default function Sidebar({
     const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
     const [isCollapsed, setIsCollapsed] = useState(false);
     const [browsingAppNav, setBrowsingAppNav] = useState(false);
+    const [isSigningOut, setIsSigningOut] = useState(false);
     const asideRef = useRef<HTMLElement>(null);
     const mounted = useSyncExternalStore(emptySubscribe, () => true, () => false);
 
@@ -400,9 +406,19 @@ export default function Sidebar({
                         <button
                             type="button"
                             className={styles.logoutButton}
+                            disabled={isSigningOut}
                             onClick={async () => {
-                                await signOut({ redirect: false });
-                                window.location.href = '/login';
+                                if (isSigningOut) return;
+                                setIsSigningOut(true);
+                                try {
+                                    clearSessionCaches();
+                                    broadcastAuthInvalidated('signed_out');
+                                    await signOut({ redirect: false });
+                                } catch {
+                                    // Always navigate to login even if signOut fails
+                                } finally {
+                                    window.location.assign(buildLoginUrl('signed_out'));
+                                }
                             }}
                             aria-label="Logout"
                             title="Sign out"
