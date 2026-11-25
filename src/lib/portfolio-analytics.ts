@@ -636,7 +636,8 @@ export class PortfolioAnalytics {
         activities: (Activity & { investment: { symbol: string; currency: string } })[],
         benchmarkSymbol: string,
         startDate: Date,
-        targetCurrency: string = 'CAD'
+        targetCurrency: string = 'CAD',
+        options: { skipBenchmark?: boolean } = {}
     ): Promise<{
         portfolio: DailyPerformance[],
         benchmark: { date: string, value: number, normalized: number }[],
@@ -644,6 +645,7 @@ export class PortfolioAnalytics {
         performers: { top: PerformerAttribution[], bottom: PerformerAttribution[] },
         debug: string[]
     }> {
+        const skipBenchmark = Boolean(options?.skipBenchmark);
         const sortedActivities = [...activities].sort(
             (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime()
         );
@@ -664,9 +666,9 @@ export class PortfolioAnalytics {
 
         let benchQuoteCurrency: string | null = null;
         let benchLivePrice: number | null = null;
-        if (typeof MarketDataService.getPrice === 'function') {
+        if (!skipBenchmark && typeof MarketDataService.getPrice === 'function') {
             try {
-                const bq = await MarketDataService.getPrice(benchmarkSymbol);
+                const bq = await MarketDataService.getPrice(benchmarkSymbol, { includeHoldings: false });
                 if (bq) {
                     benchQuoteCurrency = bq.currency || null;
                     if (bq.price > 0) benchLivePrice = bq.price;
@@ -675,14 +677,18 @@ export class PortfolioAnalytics {
                 // Ignore benchmark quote lookup failures
             }
         }
-        const benchmarkCurrency = this.inferBenchmarkCurrency(benchmarkSymbol, benchQuoteCurrency);
+        const benchmarkCurrency = skipBenchmark
+            ? targetCurrency
+            : this.inferBenchmarkCurrency(benchmarkSymbol, benchQuoteCurrency);
         const relevantCurrencies = Array.from(new Set([
             ...assetCurrencies,
-            benchmarkCurrency
+            ...(skipBenchmark ? [] : [benchmarkCurrency])
         ])).filter(c => c && c !== targetCurrency);
 
         log(`[PortfolioAnalytics] Asset Currencies: ${assetCurrencies.join(', ')}`);
-        log(`[PortfolioAnalytics] Benchmark Currency (${benchmarkSymbol}): ${benchmarkCurrency}`);
+        if (!skipBenchmark) {
+            log(`[PortfolioAnalytics] Benchmark Currency (${benchmarkSymbol}): ${benchmarkCurrency}`);
+        }
         log(`[PortfolioAnalytics] Relevant Currencies for FX: ${relevantCurrencies.join(', ')}`);
 
         // 2. Parallel Fetching: Asset Prices + FX Rates
@@ -701,7 +707,7 @@ export class PortfolioAnalytics {
 
         // Fetch Asset Prices in batches
         log(`[PortfolioAnalytics] Fetching history for ${symbols.length} symbols...`);
-        await this.batchProcess(symbols, 2, async (sym) => {
+        await this.batchProcess(symbols, 6, async (sym) => {
             try {
                 const hist = await MarketDataService.getDailyHistory(sym, lookback);
                 priceMaps[sym] = hist;
@@ -711,17 +717,19 @@ export class PortfolioAnalytics {
             }
         });
 
-        // Fetch Benchmark
-        try {
-            const benchLookback = new Date(lookback);
-            benchLookback.setFullYear(benchLookback.getFullYear() - 5);
-            log(`[PortfolioAnalytics] Fetching Benchmark ${benchmarkSymbol} from ${benchLookback.toISOString()}`);
-            const hist = await MarketDataService.getDailyHistory(benchmarkSymbol, benchLookback);
-            priceMaps[benchmarkSymbol] = { ...hist };
-            log(`[PortfolioAnalytics] Benchmark Points: ${Object.keys(hist).length}`);
-        } catch (e: unknown) {
-            const msg = e instanceof Error ? e.message : String(e);
-            log(`[PortfolioAnalytics] Error fetching Benchmark ${benchmarkSymbol}: ${msg}`);
+        // Fetch Benchmark only when needed
+        if (!skipBenchmark) {
+            try {
+                const benchLookback = new Date(lookback);
+                benchLookback.setFullYear(benchLookback.getFullYear() - 5);
+                log(`[PortfolioAnalytics] Fetching Benchmark ${benchmarkSymbol} from ${benchLookback.toISOString()}`);
+                const hist = await MarketDataService.getDailyHistory(benchmarkSymbol, benchLookback);
+                priceMaps[benchmarkSymbol] = { ...hist };
+                log(`[PortfolioAnalytics] Benchmark Points: ${Object.keys(hist).length}`);
+            } catch (e: unknown) {
+                const msg = e instanceof Error ? e.message : String(e);
+                log(`[PortfolioAnalytics] Error fetching Benchmark ${benchmarkSymbol}: ${msg}`);
+            }
         }
 
         // Fetch FX Rates in batches with reverse-pair & cross-rate fallback
@@ -782,7 +790,7 @@ export class PortfolioAnalytics {
             }
         });
 
-        if (benchLivePrice && benchLivePrice > 0) {
+        if (!skipBenchmark && benchLivePrice && benchLivePrice > 0) {
             if (!priceMaps[benchmarkSymbol]) priceMaps[benchmarkSymbol] = {};
             priceMaps[benchmarkSymbol][endIso] = benchLivePrice;
         }
@@ -790,7 +798,7 @@ export class PortfolioAnalytics {
         if (typeof MarketDataService.getPrice === 'function' && activeEndSymbols.length > 0) {
             await this.batchProcess(activeEndSymbols, 5, async (sym) => {
                 try {
-                    const liveQuote = await MarketDataService.getPrice(sym);
+                    const liveQuote = await MarketDataService.getPrice(sym, { includeHoldings: false });
                     if (liveQuote && liveQuote.price > 0) {
                         const assetCurrency = symbolCurrencyMap[sym] || liveQuote.currency || 'USD';
                         let normalizedLivePrice = liveQuote.price;
@@ -939,6 +947,27 @@ export class PortfolioAnalytics {
         // Initial Units
         if (prevMarketValue > 0) units = prevMarketValue / nav;
 
+        // Pre-index replay activities by UTC YYYY-MM-DD and cache sorted price date keys per symbol
+        const replayActivitiesByDay = new Map<string, typeof sortedActivities>();
+        for (const a of sortedActivities) {
+            const aDate = new Date(a.date).toISOString().split('T')[0];
+            if (aDate >= startIso && aDate <= endIso) {
+                const list = replayActivitiesByDay.get(aDate);
+                if (list) list.push(a);
+                else replayActivitiesByDay.set(aDate, [a]);
+            }
+        }
+        const sortedPriceDateKeysCache = new Map<string, string[]>();
+        const getSortedPriceDateKeys = (sym: string): string[] => {
+            let keys = sortedPriceDateKeysCache.get(sym);
+            if (!keys) {
+                const map = priceMaps[sym];
+                keys = map ? Object.keys(map).filter(isIsoDateKey).sort() : [];
+                sortedPriceDateKeysCache.set(sym, keys);
+            }
+            return keys;
+        };
+
         // Iterate Day by Day
         while (currentDate.toISOString().split('T')[0] <= endIso) {
             const dateStr = currentDate.toISOString().split('T')[0];
@@ -951,10 +980,7 @@ export class PortfolioAnalytics {
             // If we use yesterday's Holdings (Low Count) * Today's Price (Low Price), we get a massive value drop.
             // We must adjust Holdings FIRST to match the new Price regime.
 
-            const rawDaysActivities = sortedActivities.filter(a => {
-                const aDate = new Date(a.date).toISOString().split('T')[0];
-                return aDate === dateStr;
-            });
+            const rawDaysActivities = replayActivitiesByDay.get(dateStr) ?? [];
 
             // Process Splits Pre-Market
             const splitActivities = rawDaysActivities.filter(a => a.type === 'STOCK_SPLIT' || a.type === 'SPLIT');
@@ -1043,7 +1069,7 @@ export class PortfolioAnalytics {
                         priceUpdated = true;
                     } else {
                         // Find closest previous price if today's is missing
-                        const dateKeys = Object.keys(priceMaps[symbol]).filter(isIsoDateKey).sort();
+                        const dateKeys = getSortedPriceDateKeys(symbol);
                         let closestDate = null;
                         for (const d of dateKeys) {
                             if (d <= dateStr && priceMaps[symbol][d] > 0) closestDate = d;
@@ -1086,29 +1112,31 @@ export class PortfolioAnalytics {
                     if (growth <= 0) {
                         hasNonPositiveGrowthDay = true;
                     }
-                    const k_t = growth > 0
-                        ? (Math.abs(dailyRet) > 1e-8 ? Math.log(growth) / dailyRet : 1)
-                        : 1;
+                    if (!skipBenchmark) {
+                        const k_t = growth > 0
+                            ? (Math.abs(dailyRet) > 1e-8 ? Math.log(growth) / dailyRet : 1)
+                            : 1;
 
-                    const activeDaySymbols = new Set<string>([
-                        ...Object.keys(prevSymbolValues),
-                        ...Object.keys(passiveBySymbol),
-                        ...Object.keys(dailyDivBySym)
-                    ]);
+                        const activeDaySymbols = new Set<string>([
+                            ...Object.keys(prevSymbolValues),
+                            ...Object.keys(passiveBySymbol),
+                            ...Object.keys(dailyDivBySym)
+                        ]);
 
-                    activeDaySymbols.forEach(sym => {
-                        const prevVal = prevSymbolValues[sym] || 0;
-                        const todayPassive = passiveBySymbol[sym]?.val || 0;
-                        const symDiscovery = passiveBySymbol[sym]?.discovery || 0;
-                        const symDiv = dailyDivBySym[sym] || 0;
-                        const symPnl = (todayPassive - symDiscovery + symDiv) - prevVal;
-                        const dailyContrib = symPnl / prevMarketValue;
+                        activeDaySymbols.forEach(sym => {
+                            const prevVal = prevSymbolValues[sym] || 0;
+                            const todayPassive = passiveBySymbol[sym]?.val || 0;
+                            const symDiscovery = passiveBySymbol[sym]?.discovery || 0;
+                            const symDiv = dailyDivBySym[sym] || 0;
+                            const symPnl = (todayPassive - symDiscovery + symDiv) - prevVal;
+                            const dailyContrib = symPnl / prevMarketValue;
 
-                        symUnlinkedContrib[sym] = (symUnlinkedContrib[sym] || 0) + dailyContrib;
-                        if (growth > 0) {
-                            symLinkedContrib[sym] = (symLinkedContrib[sym] || 0) + dailyContrib * k_t;
-                        }
-                    });
+                            symUnlinkedContrib[sym] = (symUnlinkedContrib[sym] || 0) + dailyContrib;
+                            if (growth > 0) {
+                                symLinkedContrib[sym] = (symLinkedContrib[sym] || 0) + dailyContrib * k_t;
+                            }
+                        });
+                    }
                 }
             } else if ((netFlow > 0 || grossTradeFlow > 0) && nav === 100) {
                 // First deposit
@@ -1163,6 +1191,22 @@ export class PortfolioAnalytics {
 
             prevMarketValue = finalMV;
             currentDate.setUTCDate(currentDate.getUTCDate() + 1);
+        }
+
+        if (skipBenchmark) {
+            return {
+                portfolio: dailyPerf,
+                benchmark: [],
+                summary: {
+                    portfolioReturn: 0,
+                    benchmarkReturn: 0
+                },
+                performers: {
+                    top: [],
+                    bottom: []
+                },
+                debug
+            };
         }
 
         // Process Benchmark (keep .value as raw index points, convert .normalized & return to targetCurrency)

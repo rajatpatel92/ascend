@@ -9,6 +9,56 @@ export interface FilterOptions {
     investmentTypes: string[];
 }
 
+interface FilterTypeOptionsCache {
+    accTypes: string[];
+    invTypes: string[];
+    timestamp: number;
+}
+
+const FILTER_TYPES_CACHE_TTL_MS = 15_000;
+let cachedFilterTypeOptions: FilterTypeOptionsCache | null = null;
+let inFlightFilterTypeOptions: Promise<{ accTypes: string[]; invTypes: string[] }> | null = null;
+
+function loadFilterTypeOptions(): Promise<{ accTypes: string[]; invTypes: string[] }> {
+    if (
+        cachedFilterTypeOptions &&
+        Date.now() - cachedFilterTypeOptions.timestamp < FILTER_TYPES_CACHE_TTL_MS
+    ) {
+        return Promise.resolve({
+            accTypes: cachedFilterTypeOptions.accTypes,
+            invTypes: cachedFilterTypeOptions.invTypes,
+        });
+    }
+    if (inFlightFilterTypeOptions) {
+        return inFlightFilterTypeOptions;
+    }
+
+    const promise = Promise.all([
+        fetch('/api/settings/account-types').then((res) => {
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            return res.json();
+        }),
+        fetch('/api/settings/investment-types').then((res) => {
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            return res.json();
+        }),
+    ])
+        .then(([accs, invs]) => {
+            const accTypes = (accs as { name: string }[]).map((a) => a.name);
+            const invTypes = (invs as { name: string }[]).map((i) => i.name);
+            cachedFilterTypeOptions = { accTypes, invTypes, timestamp: Date.now() };
+            return { accTypes, invTypes };
+        })
+        .finally(() => {
+            if (inFlightFilterTypeOptions === promise) {
+                inFlightFilterTypeOptions = null;
+            }
+        });
+
+    inFlightFilterTypeOptions = promise;
+    return promise;
+}
+
 interface ReportFiltersProps {
     onChange: (filters: FilterOptions) => void;
     initialFilters?: FilterOptions;
@@ -29,12 +79,7 @@ export default function ReportFilters({ onChange, initialFilters }: ReportFilter
 
     const containerRef = useRef<HTMLDivElement>(null);
     const buttonRef = useRef<HTMLButtonElement>(null);
-    const onChangeRef = useRef(onChange);
     const hasInitialFiltersOnMount = useRef(Boolean(initialFilters));
-
-    useEffect(() => {
-        onChangeRef.current = onChange;
-    }, [onChange]);
 
     // Sync local selections when initialFilters prop updates from parent state
     if (initialFilters !== prevInitialFilters) {
@@ -46,33 +91,29 @@ export default function ReportFilters({ onChange, initialFilters }: ReportFilter
     }
 
     useEffect(() => {
-        const controller = new AbortController();
+        let cancelled = false;
 
-        Promise.all([
-            fetch('/api/settings/account-types', { signal: controller.signal }).then(res => res.json()),
-            fetch('/api/settings/investment-types', { signal: controller.signal }).then(res => res.json())
-        ])
-            .then(([accs, invs]) => {
-                if (controller.signal.aborted) return;
-
-                const accTypes = (accs as { name: string }[]).map(a => a.name);
-                const invTypes = (invs as { name: string }[]).map(i => i.name);
+        loadFilterTypeOptions()
+            .then(({ accTypes, invTypes }) => {
+                if (cancelled) return;
 
                 setAvailableAccTypes(accTypes);
                 setAvailableInvTypes(invTypes);
 
+                // Populate UI checkboxes when no custom filter is stored without triggering a redundant parent refetch
                 if (!hasInitialFiltersOnMount.current) {
                     setSelectedAccTypes(accTypes);
                     setSelectedInvTypes(invTypes);
-                    onChangeRef.current?.({ accountTypes: accTypes, investmentTypes: invTypes });
                 }
             })
             .catch((err: unknown) => {
-                if (err instanceof DOMException && err.name === 'AbortError') return;
+                if (cancelled) return;
                 console.error('Failed to load filter options:', err);
             });
 
-        return () => controller.abort();
+        return () => {
+            cancelled = true;
+        };
     }, []);
 
     const computePopoverStyle = useCallback((): React.CSSProperties => {

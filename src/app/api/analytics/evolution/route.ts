@@ -86,7 +86,8 @@ export async function POST(req: Request) {
                 filteredActivities,
                 '^GSPC', // Dummy
                 startDate, // Calc from inception (or first activity) for accuracy
-                currency || 'CAD'
+                currency || 'CAD',
+                { skipBenchmark: true }
             );
 
             // Map to HistoryPoint format

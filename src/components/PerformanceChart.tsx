@@ -17,6 +17,11 @@ import { useDate } from '@/context/DateContext';
 import { useTheme } from '@/context/ThemeContext';
 import DateInput from './DateInput';
 import { computePerformanceChartMetrics, HistoryPointInput } from '@/lib/performance-chart';
+import {
+    buildPortfolioHistoryCacheKey,
+    clearPortfolioHistoryInFlight,
+    fetchPortfolioHistoryShared,
+} from '@/lib/portfolio-history-client';
 import { useLiveSync } from '@/hooks/useLiveSync';
 
 type HistoryPoint = HistoryPointInput;
@@ -80,7 +85,10 @@ export default function PerformanceChart({
     const { resolvedTokens } = useTheme();
 
     useLiveSync({
-        onSync: () => setSyncTick((t) => t + 1),
+        onSync: (_reason, event) => {
+            clearPortfolioHistoryInFlight(event?.id);
+            setSyncTick((t) => t + 1);
+        },
     });
 
     const modeTabs = useMemo<{ id: ChartMode; label: string }[]>(() => [
@@ -102,14 +110,21 @@ export default function PerformanceChart({
             };
         }
 
-        const controller = new AbortController();
+        let cancelled = false;
 
         const fetchData = async () => {
             await Promise.resolve();
-            if (controller.signal.aborted) return;
+            if (cancelled) return;
 
-            const filterKey = `${(filterInvestmentTypes || []).slice().sort().join('-')}_${(filterAccountTypes || []).slice().sort().join('-')}`;
-            const cacheKey = `portfolio-history-${range}-${currency}-${customStart}-${customEnd}-${filterKey}-v7`;
+            const queryParams = {
+                range,
+                currency,
+                customStart,
+                customEnd,
+                investmentTypes: filterInvestmentTypes,
+                accountTypes: filterAccountTypes,
+            };
+            const cacheKey = buildPortfolioHistoryCacheKey(queryParams);
 
             const rawCached = ClientCache.getWithMeta<HistoryPoint[]>(cacheKey, { allowStale: true });
             const validCached =
@@ -145,44 +160,13 @@ export default function PerformanceChart({
                 setLoading(true);
             }
             try {
-                let url = `/api/portfolio/history?range=${range}&currency=${currency}`;
-                if (range === 'CUSTOM' && customStart && customEnd) {
-                    url += `&startDate=${customStart}&endDate=${customEnd}`;
-                }
-                if (filterInvestmentTypes && filterInvestmentTypes.length > 0) {
-                    url += `&investmentTypes=${encodeURIComponent(filterInvestmentTypes.join(','))}`;
-                }
-                if (filterAccountTypes && filterAccountTypes.length > 0) {
-                    url += `&accountTypes=${encodeURIComponent(filterAccountTypes.join(','))}`;
-                }
-
-                const res = await fetch(url, { signal: controller.signal, cache: 'no-store' });
-                if (!res.ok) {
-                    if (
-                        typeof navigator !== 'undefined' &&
-                        navigator.onLine === false &&
-                        validCached &&
-                        loadedViewKeyRef.current !== cacheKey
-                    ) {
-                        loadedViewKeyRef.current = null;
-                        setData(validCached.data);
-                    } else if (
-                        !(validCached && !validCached.isStale) &&
-                        loadedViewKeyRef.current !== cacheKey
-                    ) {
-                        loadedViewKeyRef.current = null;
-                        setData([]);
-                    }
-                    return;
-                }
-                const json = await res.json();
-                if (!controller.signal.aborted && Array.isArray(json)) {
+                const json = await fetchPortfolioHistoryShared(queryParams);
+                if (!cancelled) {
                     loadedViewKeyRef.current = cacheKey;
                     setData(json);
-                    ClientCache.set(cacheKey, json);
                 }
             } catch (error) {
-                if (error instanceof DOMException && error.name === 'AbortError') return;
+                if (cancelled) return;
                 console.error('Failed to fetch history', error);
                 if (validCached && loadedViewKeyRef.current !== cacheKey) {
                     loadedViewKeyRef.current = null;
@@ -195,14 +179,16 @@ export default function PerformanceChart({
                     setData([]);
                 }
             } finally {
-                if (!controller.signal.aborted) {
+                if (!cancelled) {
                     setLoading(false);
                 }
             }
         };
 
         void fetchData();
-        return () => controller.abort();
+        return () => {
+            cancelled = true;
+        };
     }, [range, customStart, customEnd, currency, filterInvestmentTypes, filterAccountTypes, syncTick]);
 
     const {
@@ -223,16 +209,18 @@ export default function PerformanceChart({
     const isPositive = returnChange >= 0;
     const marketRangeSpan = maxMarketValue - minMarketValue;
 
-    const gradientOffset = () => {
+    const off = useMemo(() => {
         if (chartData.length === 0) return 0.5;
-        const dataMax = Math.max(...chartData.map(i => i.value));
-        const dataMin = Math.min(...chartData.map(i => i.value));
+        let dataMax = -Infinity;
+        let dataMin = Infinity;
+        for (const item of chartData) {
+            if (item.value > dataMax) dataMax = item.value;
+            if (item.value < dataMin) dataMin = item.value;
+        }
         if (dataMin >= 0) return 1;
         if (dataMax <= 0) return 0;
         return dataMax / (dataMax - dataMin);
-    };
-
-    const off = gradientOffset();
+    }, [chartData]);
 
     const formatReturnTick = (val: number) => {
         if (maxAbsReturn < 0.1) return `${val.toFixed(3)}%`;
