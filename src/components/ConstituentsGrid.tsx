@@ -521,16 +521,15 @@ export default function ConstituentsGrid({ data, scope = null, onClearScope }: C
                         </tr>
                     </thead>
                     <tbody>
-                        <AnimatePresence mode="popLayout">
+                        <AnimatePresence initial={false}>
                             {sortedData.map((item) => {
                                 const scopeRow = scope?.bySymbol[item.symbol];
                                 return (
                                     <motion.tr
-                                        layout
-                                        initial={{ opacity: 0, scale: 0.98 }}
-                                        animate={{ opacity: 1, scale: 1 }}
+                                        initial={{ opacity: 0 }}
+                                        animate={{ opacity: 1 }}
                                         exit={{ opacity: 0, transition: { duration: 0.05 } }}
-                                        transition={{ duration: 0.2 }}
+                                        transition={{ duration: 0.15 }}
                                         key={item.symbol}
                                         tabIndex={0}
                                         aria-label={`View ${item.symbol} analysis`}

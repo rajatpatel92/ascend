@@ -153,6 +153,7 @@ export interface GetPriceOptions {
     forceRefresh?: boolean;
     mode?: 'swr' | 'blocking';
     includeMetadata?: boolean;
+    includeHoldings?: boolean;
     onDiagnostic?: (message: string) => void;
 }
 
@@ -229,10 +230,11 @@ function isDirectIssuerHoldingsList(holdings: UnderlyingHoldingEntry[]): boolean
     return holdings.length > 10 || holdings.some((h) => Boolean(h.source && h.source !== 'yahoo'));
 }
 
-function mapCachedRowToMarketData(cached: any): MarketData {
-    const cachedTopHoldings = Array.isArray(cached.topHoldings)
-        ? sanitizeStoredHoldings(cached.topHoldings)
-        : undefined;
+function mapCachedRowToMarketData(cached: any, includeHoldings = true): MarketData {
+    const cachedTopHoldings =
+        includeHoldings && Array.isArray(cached.topHoldings)
+            ? sanitizeStoredHoldings(cached.topHoldings)
+            : undefined;
 
     return {
         symbol: cached.symbol,
@@ -407,6 +409,10 @@ export class MarketDataService {
                 ? forceRefreshOrOptions.mode
                 : 'swr');
         const includeMetadata = forceRefresh || (typeof forceRefreshOrOptions === 'object' && Boolean(forceRefreshOrOptions?.includeMetadata));
+        const includeHoldings =
+            forceRefresh ||
+            typeof forceRefreshOrOptions !== 'object' ||
+            forceRefreshOrOptions?.includeHoldings !== false;
         const onDiagnostic = typeof forceRefreshOrOptions === 'object' ? forceRefreshOrOptions?.onDiagnostic : undefined;
 
         try {
@@ -423,7 +429,7 @@ export class MarketDataService {
                     country: true,
                     sectorAllocations: true,
                     countryAllocations: true,
-                    topHoldings: true,
+                    ...(includeHoldings ? { topHoldings: true } : {}),
                     dividendRate: true,
                     dividendYield: true,
                     exDividendDate: true,
@@ -441,14 +447,14 @@ export class MarketDataService {
 
             if (!forceRefresh && hasUsableCached) {
                 if (!isStale) {
-                    return mapCachedRowToMarketData(cached);
+                    return mapCachedRowToMarketData(cached, includeHoldings);
                 }
 
                 // # Reason: Stale-While-Revalidate serves cached quotes instantaneously to interactive
                 // browsers and coalesces a background quote batch across concurrent mobile/desktop loads.
                 if (mode === 'swr') {
                     enqueueBackgroundPriceSync([symbol]);
-                    return mapCachedRowToMarketData(cached);
+                    return mapCachedRowToMarketData(cached, includeHoldings);
                 }
             }
 
@@ -808,7 +814,7 @@ export class MarketDataService {
 
                     const fallbackCached = cached || await prisma.marketDataCache.findUnique({ where: { symbol } });
                     if (fallbackCached) {
-                        return mapCachedRowToMarketData(fallbackCached);
+                        return mapCachedRowToMarketData(fallbackCached, includeHoldings);
                     }
                     return null;
                 } finally {
@@ -823,10 +829,147 @@ export class MarketDataService {
 
             const cached = await prisma.marketDataCache.findUnique({ where: { symbol } });
             if (cached) {
-                return mapCachedRowToMarketData(cached);
+                return mapCachedRowToMarketData(cached, includeHoldings);
             }
             return null;
         }
+    }
+
+    /**
+     * Batch-loads cached market data, historical snapshots, and cache freshness telemetry
+     * for multiple active symbols in a single DB query, falling back to singleflight API
+     * fetches only for cold cache misses.
+     */
+    static async getPortfolioBatch(
+        symbols: string[],
+        options: { includeHoldings?: boolean } = {}
+    ): Promise<{
+        prices: Map<string, MarketData | null>;
+        histories: Map<string, Record<string, number>>;
+        cacheStats: Map<string, { price: number; lastUpdated: Date | string }>;
+    }> {
+        const includeHoldings = options.includeHoldings !== false;
+        const uniqueSymbols = Array.from(new Set(symbols.map((s) => s.trim()).filter(Boolean)));
+        const prices = new Map<string, MarketData | null>();
+        const histories = new Map<string, Record<string, number>>();
+        const cacheStats = new Map<string, { price: number; lastUpdated: Date | string }>();
+
+        if (uniqueSymbols.length === 0) {
+            return { prices, histories, cacheStats };
+        }
+
+        const marketCacheRepo = prisma.marketDataCache as unknown as {
+            findMany?: (args: any) => Promise<any[]>;
+        };
+
+        const staleSymbols: string[] = [];
+        const missingPriceSymbols: string[] = [];
+        const missingHistorySymbols: string[] = [];
+
+        if (typeof marketCacheRepo?.findMany === 'function') {
+            try {
+                const rows = await marketCacheRepo.findMany({
+                    where: { symbol: { in: uniqueSymbols } },
+                    select: {
+                        symbol: true,
+                        price: true,
+                        change: true,
+                        changePercent: true,
+                        currency: true,
+                        sector: true,
+                        country: true,
+                        sectorAllocations: true,
+                        countryAllocations: true,
+                        ...(includeHoldings ? { topHoldings: true } : {}),
+                        dividendRate: true,
+                        dividendYield: true,
+                        exDividendDate: true,
+                        estNextDividendAmount: true,
+                        marketTime: true,
+                        lastUpdated: true,
+                        history: true,
+                    },
+                });
+
+                const rowMap = new Map<string, any>();
+                for (const row of rows || []) {
+                    if (row?.symbol) rowMap.set(row.symbol, row);
+                }
+
+                const effectiveTtlMs = getEffectivePriceTtlMs().ttlMs;
+                const nowMs = Date.now();
+
+                for (const sym of uniqueSymbols) {
+                    const row = rowMap.get(sym);
+                    if (row) {
+                        cacheStats.set(sym, { price: row.price, lastUpdated: row.lastUpdated });
+                    }
+
+                    if (row && row.price > 0) {
+                        prices.set(sym, mapCachedRowToMarketData(row, includeHoldings));
+                        const lastUpdatedMs = row.lastUpdated ? new Date(row.lastUpdated).getTime() : Number.NaN;
+                        const ageMs = Number.isFinite(lastUpdatedMs) ? nowMs - lastUpdatedMs : Number.POSITIVE_INFINITY;
+                        if (ageMs > effectiveTtlMs) {
+                            staleSymbols.push(sym);
+                        }
+                    } else {
+                        missingPriceSymbols.push(sym);
+                    }
+
+                    if (
+                        row?.history &&
+                        typeof row.history === 'object' &&
+                        Object.keys(row.history as Record<string, number>).length > 0
+                    ) {
+                        histories.set(sym, row.history as Record<string, number>);
+                    } else {
+                        missingHistorySymbols.push(sym);
+                    }
+                }
+            } catch (err) {
+                console.warn('[MarketData] Batch portfolio cache query failed, falling back to per-symbol reads:', err);
+                missingPriceSymbols.push(...uniqueSymbols);
+                missingHistorySymbols.push(...uniqueSymbols);
+            }
+        } else {
+            missingPriceSymbols.push(...uniqueSymbols);
+            missingHistorySymbols.push(...uniqueSymbols);
+        }
+
+        if (staleSymbols.length > 0) {
+            enqueueBackgroundPriceSync(staleSymbols);
+        }
+
+        if (missingPriceSymbols.length > 0 || missingHistorySymbols.length > 0) {
+            const batchSize = 15;
+            const missSet = Array.from(new Set([...missingPriceSymbols, ...missingHistorySymbols]));
+            const missingPriceSet = new Set(missingPriceSymbols);
+            const missingHistorySet = new Set(missingHistorySymbols);
+
+            for (let i = 0; i < missSet.length; i += batchSize) {
+                const chunk = missSet.slice(i, i + batchSize);
+                await Promise.all(
+                    chunk.map(async (sym) => {
+                        const [p, h] = await Promise.all([
+                            missingPriceSet.has(sym)
+                                ? this.getPrice(sym, { includeHoldings })
+                                : Promise.resolve(undefined),
+                            missingHistorySet.has(sym)
+                                ? this.getHistoricalPrices(sym)
+                                : Promise.resolve(undefined),
+                        ]);
+                        if (missingPriceSet.has(sym)) {
+                            prices.set(sym, p ?? null);
+                        }
+                        if (missingHistorySet.has(sym)) {
+                            histories.set(sym, h ?? {});
+                        }
+                    })
+                );
+            }
+        }
+
+        return { prices, histories, cacheStats };
     }
 
     /**
@@ -861,7 +1004,10 @@ export class MarketDataService {
 
                 for (const candidate of candidates) {
                     try {
-                        const data = await this.getPrice(candidate.symbol, forceRefresh);
+                        const data = await this.getPrice(candidate.symbol, {
+                            forceRefresh,
+                            includeHoldings: false,
+                        });
                         if (data?.price && data.price > 0) {
                             return candidate.invert ? 1 / data.price : data.price;
                         }

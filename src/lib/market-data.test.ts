@@ -1823,6 +1823,83 @@ test('MarketDataService singleflight coalescing, canonical FX, upsert & throttle
             console.error = origErr;
         }
     });
+
+    await t.test('getPrice omits topHoldings selection when includeHoldings is false and getPortfolioBatch loads symbols in one query', async (subT) => {
+        let selectedTopHoldingsInFindUnique: boolean | undefined;
+        subT.mock.method(prisma.marketDataCache, 'findUnique', async (args: { select?: { topHoldings?: boolean } }) => {
+            selectedTopHoldingsInFindUnique = Boolean(args?.select?.topHoldings);
+            return {
+                symbol: 'XEQT.TO',
+                price: 34.5,
+                change: 0.25,
+                changePercent: 0.73,
+                currency: 'CAD',
+                lastUpdated: new Date(),
+                marketTime: new Date(),
+                sectorAllocations: [{ Technology: 0.25 }],
+                countryAllocations: [{ Canada: 0.25 }],
+                ...(selectedTopHoldingsInFindUnique
+                    ? { topHoldings: [{ name: 'APPLE INC', ticker: 'AAPL', weight: 0.04 }] }
+                    : {}),
+            };
+        });
+
+        const light = await MarketDataService.getPrice('XEQT.TO', { includeHoldings: false });
+        assert.ok(light);
+        assert.strictEqual(selectedTopHoldingsInFindUnique, false);
+        assert.strictEqual(light.topHoldings, undefined);
+
+        const full = await MarketDataService.getPrice('XEQT.TO');
+        assert.ok(full);
+        assert.strictEqual(selectedTopHoldingsInFindUnique, true);
+        assert.strictEqual(full.topHoldings?.length, 1);
+
+        const cacheRepo = prisma.marketDataCache as unknown as {
+            findMany?: (args: { where?: { symbol?: { in?: string[] } }; select?: { topHoldings?: boolean } }) => Promise<unknown[]>;
+        };
+        const prevFindMany = cacheRepo.findMany;
+        let findManyCalls = 0;
+        let batchSelectedHoldings = false;
+
+        cacheRepo.findMany = async (args) => {
+            findManyCalls++;
+            batchSelectedHoldings = Boolean(args?.select?.topHoldings);
+            return [
+                {
+                    symbol: 'XEQT.TO',
+                    price: 34.5,
+                    change: 0.25,
+                    changePercent: 0.73,
+                    currency: 'CAD',
+                    lastUpdated: new Date(),
+                    marketTime: new Date(),
+                    history: { '1W': 34.0, '1M': 33.5, '1Y': 30.0, YTD: 31.0 },
+                },
+                {
+                    symbol: 'AAPL',
+                    price: 200,
+                    change: 1,
+                    changePercent: 0.5,
+                    currency: 'USD',
+                    lastUpdated: new Date(),
+                    marketTime: new Date(),
+                    history: { '1W': 198, '1M': 195, '1Y': 170, YTD: 185 },
+                },
+            ];
+        };
+
+        try {
+            const batch = await MarketDataService.getPortfolioBatch(['XEQT.TO', 'AAPL'], { includeHoldings: false });
+            assert.strictEqual(findManyCalls, 1);
+            assert.strictEqual(batchSelectedHoldings, false);
+            assert.strictEqual(batch.prices.get('XEQT.TO')?.price, 34.5);
+            assert.strictEqual(batch.prices.get('AAPL')?.price, 200);
+            assert.strictEqual(batch.histories.get('XEQT.TO')?.['1Y'], 30.0);
+            assert.strictEqual(batch.cacheStats.get('AAPL')?.price, 200);
+        } finally {
+            cacheRepo.findMany = prevFindMany;
+        }
+    });
 });
 
 

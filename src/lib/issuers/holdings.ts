@@ -160,12 +160,15 @@ export function cleanHoldingDisplayName(rawName: string): string {
     let cleaned = rawName.replace(/\s+/g, ' ').trim();
     if (!cleaned) return '';
 
-    // Normalize noisy broker/TD suffixes like "Apple Inc - Common" -> "Apple Inc",
-    // "Alphabet Inc - Common Cl A" -> "Alphabet Inc Cl A"
-    cleaned = cleaned.replace(/\s+-\s+Common(?:\s+Stock)?\s*$/i, '');
-    cleaned = cleaned.replace(/\s+-\s+Common\s+(Cl\s+[A-Z0-9]+)\s*$/i, ' $1');
-    cleaned = cleaned.replace(/\s+-\s+(Cl\s+[A-Z0-9]+)\s*$/i, ' $1');
-    return cleaned.replace(/\s+/g, ' ').trim();
+    if (cleaned.includes(' - ')) {
+        // Normalize noisy broker/TD suffixes like "Apple Inc - Common" -> "Apple Inc",
+        // "Alphabet Inc - Common Cl A" -> "Alphabet Inc Cl A"
+        cleaned = cleaned.replace(/\s+-\s+Common(?:\s+Stock)?\s*$/i, '');
+        cleaned = cleaned.replace(/\s+-\s+Common\s+(Cl\s+[A-Z0-9]+)\s*$/i, ' $1');
+        cleaned = cleaned.replace(/\s+-\s+(Cl\s+[A-Z0-9]+)\s*$/i, ' $1');
+        cleaned = cleaned.replace(/\s+/g, ' ').trim();
+    }
+    return cleaned;
 }
 
 export function normalizeCleanTicker(rawTicker?: string | null, rawCountry?: string | null): {
@@ -330,13 +333,22 @@ export function clusterBySecurityIdentity(identities: ParsedSecurityIdentity[]):
     const n = identities.length;
     if (n === 0) return [];
 
-    const parent: number[] = Array.from({ length: n }, (_, i) => i);
-    const bucketMeta = identities.map((id) => ({
-        isins: new Set(id.isin ? [id.isin] : []),
-        tickerKeys: new Set(id.tickerKey ? [id.tickerKey] : []),
-        cleanTickers: new Set(id.cleanTicker ? [id.cleanTicker] : []),
-        shareClasses: new Set(id.shareClass ? [id.shareClass] : []),
-    }));
+    // Use flat Int32Array for Union-Find parent pointers and lazy scalar/Set metadata
+    // to avoid allocating ~4N Set objects across 35k+ holdings.
+    const parent = new Int32Array(n);
+    const metaIsin: Array<string | Set<string> | undefined> = new Array(n);
+    const metaTickerKey: Array<string | Set<string> | undefined> = new Array(n);
+    const metaCleanTicker: Array<string | Set<string> | undefined> = new Array(n);
+    const metaShareClass: Array<string | Set<string> | undefined> = new Array(n);
+
+    for (let i = 0; i < n; i++) {
+        parent[i] = i;
+        const id = identities[i];
+        metaIsin[i] = id.isin;
+        metaTickerKey[i] = id.tickerKey;
+        metaCleanTicker[i] = id.cleanTicker;
+        metaShareClass[i] = id.shareClass;
+    }
 
     const find = (i: number): number => {
         let root = i;
@@ -350,12 +362,51 @@ export function clusterBySecurityIdentity(identities: ParsedSecurityIdentity[]):
         return root;
     };
 
-    const setsConflict = (a: Set<string>, b: Set<string>): boolean => {
-        if (a.size === 0 || b.size === 0) return false;
+    const valuesConflict = (
+        a: string | Set<string> | undefined,
+        b: string | Set<string> | undefined
+    ): boolean => {
+        if (a === undefined || b === undefined) return false;
+        if (typeof a === 'string') {
+            return typeof b === 'string' ? a !== b : !b.has(a);
+        }
+        if (typeof b === 'string') {
+            return !a.has(b);
+        }
         for (const v of a) {
             if (b.has(v)) return false;
         }
         return true;
+    };
+
+    const mergeValues = (
+        arr: Array<string | Set<string> | undefined>,
+        ra: number,
+        rb: number
+    ): void => {
+        const b = arr[rb];
+        if (b === undefined) return;
+        arr[rb] = undefined;
+        const a = arr[ra];
+        if (a === undefined) {
+            arr[ra] = b;
+            return;
+        }
+        if (typeof a === 'string') {
+            if (typeof b === 'string') {
+                if (a !== b) arr[ra] = new Set([a, b]);
+            } else {
+                const merged = new Set(b);
+                merged.add(a);
+                arr[ra] = merged;
+            }
+            return;
+        }
+        if (typeof b === 'string') {
+            a.add(b);
+        } else {
+            for (const v of b) a.add(v);
+        }
     };
 
     const tryUnion = (a: number, b: number, matchType: 'isin' | 'ticker' | 'name'): void => {
@@ -363,67 +414,69 @@ export function clusterBySecurityIdentity(identities: ParsedSecurityIdentity[]):
         const rb = find(b);
         if (ra === rb) return;
 
-        const ma = bucketMeta[ra];
-        const mb = bucketMeta[rb];
-
         // Even for same ticker/name, conflicting ISINs or share classes indicate distinct share classes
-        if (setsConflict(ma.isins, mb.isins)) return;
+        if (valuesConflict(metaIsin[ra], metaIsin[rb])) return;
         if (matchType !== 'isin') {
-            if (setsConflict(ma.shareClasses, mb.shareClasses)) return;
+            if (valuesConflict(metaShareClass[ra], metaShareClass[rb])) return;
         }
         if (matchType === 'name') {
-            if (setsConflict(ma.tickerKeys, mb.tickerKeys)) return;
-            if (setsConflict(ma.cleanTickers, mb.cleanTickers)) return;
+            if (valuesConflict(metaTickerKey[ra], metaTickerKey[rb])) return;
+            if (valuesConflict(metaCleanTicker[ra], metaCleanTicker[rb])) return;
         }
 
         parent[rb] = ra;
-        for (const v of mb.isins) ma.isins.add(v);
-        for (const v of mb.tickerKeys) ma.tickerKeys.add(v);
-        for (const v of mb.cleanTickers) ma.cleanTickers.add(v);
-        for (const v of mb.shareClasses) ma.shareClasses.add(v);
+        mergeValues(metaIsin, ra, rb);
+        mergeValues(metaTickerKey, ra, rb);
+        mergeValues(metaCleanTicker, ra, rb);
+        mergeValues(metaShareClass, ra, rb);
     };
 
     // Match strongest tier first (ISIN -> Ticker -> Name)
-    const isinToIndices = new Map<string, number[]>();
-    const tickerToIndices = new Map<string, number[]>();
-    const nameToIndices = new Map<string, number[]>();
+    const isinToFirst = new Map<string, number>();
+    const tickerToFirst = new Map<string, number>();
+    const nameToFirst = new Map<string, number>();
 
     for (let i = 0; i < n; i++) {
         const id = identities[i];
         if (id.isinKey) {
-            const list = isinToIndices.get(id.isinKey);
-            if (list) list.push(i);
-            else isinToIndices.set(id.isinKey, [i]);
+            const first = isinToFirst.get(id.isinKey);
+            if (first !== undefined) {
+                tryUnion(first, i, 'isin');
+            } else {
+                isinToFirst.set(id.isinKey, i);
+            }
         }
+    }
+
+    for (let i = 0; i < n; i++) {
+        const id = identities[i];
         if (id.tickerKey) {
-            const list = tickerToIndices.get(id.tickerKey);
-            if (list) list.push(i);
-            else tickerToIndices.set(id.tickerKey, [i]);
+            const first = tickerToFirst.get(id.tickerKey);
+            if (first !== undefined) {
+                tryUnion(first, i, 'ticker');
+            } else {
+                tickerToFirst.set(id.tickerKey, i);
+            }
         }
+    }
+
+    for (let i = 0; i < n; i++) {
+        const id = identities[i];
         if (id.nameKey) {
-            const list = nameToIndices.get(id.nameKey);
-            if (list) list.push(i);
-            else nameToIndices.set(id.nameKey, [i]);
+            const first = nameToFirst.get(id.nameKey);
+            if (first !== undefined) {
+                tryUnion(first, i, 'name');
+            } else {
+                nameToFirst.set(id.nameKey, i);
+            }
         }
     }
 
-    for (const indices of isinToIndices.values()) {
-        for (let j = 1; j < indices.length; j++) {
-            tryUnion(indices[0], indices[j], 'isin');
-        }
+    const result = new Array<number>(n);
+    for (let i = 0; i < n; i++) {
+        result[i] = find(i);
     }
-    for (const indices of tickerToIndices.values()) {
-        for (let j = 1; j < indices.length; j++) {
-            tryUnion(indices[0], indices[j], 'ticker');
-        }
-    }
-    for (const indices of nameToIndices.values()) {
-        for (let j = 1; j < indices.length; j++) {
-            tryUnion(indices[0], indices[j], 'name');
-        }
-    }
-
-    return parent.map((_, idx) => find(idx));
+    return result;
 }
 
 /**
@@ -560,13 +613,20 @@ export function sanitizeStoredHoldings(
     const divisor = rawSum > 1.5 || maxWeight > 1.5 ? 100 : 1;
 
     const valid: UnderlyingHoldingEntry[] = [];
+    let isDescending = true;
+    let prevWeight = Number.POSITIVE_INFINITY;
+
     for (const { rec, rawName, rawWeight } of parsedRaw) {
         const normalizedWeight = rawWeight / divisor;
         if (normalizedWeight <= 0 || normalizedWeight > 1.5) continue;
 
+        const roundedWeight = roundHoldingWeight(normalizedWeight);
+        if (roundedWeight > prevWeight) isDescending = false;
+        prevWeight = roundedWeight;
+
         const out: UnderlyingHoldingEntry = {
             name: cleanHoldingDisplayName(rawName) || rawName,
-            weight: roundHoldingWeight(normalizedWeight),
+            weight: roundedWeight,
         };
         if (typeof rec.ticker === 'string' && rec.ticker.trim()) {
             out.ticker = rec.ticker.trim().toUpperCase();
@@ -589,7 +649,10 @@ export function sanitizeStoredHoldings(
         valid.push(out);
     }
 
-    return valid.sort((a, b) => b.weight - a.weight).slice(0, limit);
+    if (!isDescending) {
+        valid.sort((a, b) => b.weight - a.weight);
+    }
+    return valid.length > limit ? valid.slice(0, limit) : valid;
 }
 
 /**

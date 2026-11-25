@@ -181,7 +181,7 @@ export async function GET(request: NextRequest) {
 
         const prices = await Promise.all(allSymbols.map(async sym => {
             try {
-                const marketData = await MarketDataService.getPrice(sym);
+                const marketData = await MarketDataService.getPrice(sym, { includeHoldings: false });
                 return { symbol: sym, price: marketData?.price || 0, currency: (marketData?.currency || 'USD').toUpperCase() };
             } catch {
                 return { symbol: sym, price: 0, currency: 'USD' };
