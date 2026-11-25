@@ -149,23 +149,23 @@ export default function FireConfigPanel({
                                 <button
                                     ref={hideBtnRef}
                                     type="button"
-                                    className={styles.secondaryBtn}
+                                    className={styles.scenarioEditBtn}
                                     onClick={onHide}
                                     aria-expanded={isOpen}
                                     aria-controls="fire-config-panel"
                                 >
-                                    <MdExpandLess size={18} aria-hidden="true" />
-                                    Hide Parameters
+                                    <MdExpandLess size={15} aria-hidden="true" />
+                                    <span>Hide Parameters</span>
                                 </button>
 
                                 <button
                                     type="button"
-                                    className={styles.primaryBtn}
+                                    className={styles.scenarioEditBtn}
                                     onClick={onSaveProfile}
                                     disabled={isSaving}
                                 >
-                                    <MdSave size={18} aria-hidden="true" />
-                                    {isSaving ? 'Saving...' : 'Save Profile'}
+                                    <MdSave size={15} aria-hidden="true" />
+                                    <span>{isSaving ? 'Saving...' : 'Save Profile'}</span>
                                 </button>
                             </div>
                         </div>
