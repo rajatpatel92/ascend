@@ -246,5 +246,88 @@ test('GET /api/portfolio/history', async (t) => {
     resetCacheVersionsForTests();
     mockG._portfolio1DCache = null;
   });
+
+  await t.test('caches full non-1D history across range switches and busts on cache invalidation', async () => {
+    const {
+      invalidateMarketCaches,
+      invalidatePortfolioMutationCaches,
+      resetCacheVersionsForTests,
+    } = await import('@/lib/cache-invalidation');
+
+    const mockG = globalThis as unknown as {
+      _portfolioHistoryCache?: Map<string, unknown>;
+      __mockAuth: () => Promise<{ user: { id: string } } | null>;
+      __mockPrismaActivityFindMany: () => Promise<unknown[]>;
+      __mockCalculateComparisonHistory: (...args: unknown[]) => Promise<{ portfolio: Array<{ date: string; marketValue: number; nav: number; netFlow: number; dividend: number; unreinvestedDividends: number }> }>;
+    };
+
+    resetCacheVersionsForTests();
+    mockG._portfolioHistoryCache?.clear();
+    mockG.__mockAuth = async () => ({ user: { id: 'user-1' } });
+
+    const today = new Date();
+    const tenDaysAgo = new Date(today);
+    tenDaysAgo.setUTCDate(tenDaysAgo.getUTCDate() - 10);
+    const twoDaysAgo = new Date(today);
+    twoDaysAgo.setUTCDate(twoDaysAgo.getUTCDate() - 2);
+    const todayIso = today.toISOString().split('T')[0];
+    const twoDaysAgoIso = twoDaysAgo.toISOString().split('T')[0];
+    const tenDaysAgoIso = tenDaysAgo.toISOString().split('T')[0];
+
+    mockG.__mockPrismaActivityFindMany = async () => ([
+      {
+        id: 'act-hist-1',
+        type: 'BUY',
+        quantity: 10,
+        price: 100,
+        date: tenDaysAgo,
+        updatedAt: tenDaysAgo,
+        investment: { symbol: 'AAPL', type: 'EQUITY', currencyCode: 'USD' },
+        account: { type: 'TFSA' }
+      }
+    ]);
+
+    let compCalls = 0;
+    let lastOptions: unknown;
+    mockG.__mockCalculateComparisonHistory = async (...args: unknown[]) => {
+      compCalls++;
+      lastOptions = args[4];
+      return {
+        portfolio: [
+          { date: tenDaysAgoIso, marketValue: 1000, nav: 100, netFlow: 1000, dividend: 0, unreinvestedDividends: 0 },
+          { date: twoDaysAgoIso, marketValue: 1100, nav: 110, netFlow: 0, dividend: 0, unreinvestedDividends: 0 },
+          { date: todayIso, marketValue: 1200, nav: 120, netFlow: 0, dividend: 0, unreinvestedDividends: 0 },
+        ]
+      };
+    };
+
+    // 1. YTD computes once and skips benchmark
+    const res1 = await GET(new Request('http://localhost/api/portfolio/history?range=YTD&currency=USD'));
+    assert.strictEqual(res1.status, 200);
+    assert.strictEqual(compCalls, 1);
+    assert.deepStrictEqual(lastOptions, { skipBenchmark: true });
+
+    // 2. Switching to 1W reuses cached series without re-running calculateComparisonHistory
+    const res2 = await GET(new Request('http://localhost/api/portfolio/history?range=1W&currency=USD'));
+    assert.strictEqual(res2.status, 200);
+    assert.strictEqual(compCalls, 1);
+    const body2 = await res2.json();
+    assert.ok(body2.length >= 1);
+
+    // 3. Market invalidation clears _portfolioHistoryCache
+    invalidateMarketCaches({ symbols: ['AAPL'] });
+    const res3 = await GET(new Request('http://localhost/api/portfolio/history?range=1M&currency=USD'));
+    assert.strictEqual(res3.status, 200);
+    assert.strictEqual(compCalls, 2);
+
+    // 4. Portfolio mutation invalidation clears _portfolioHistoryCache
+    invalidatePortfolioMutationCaches();
+    const res4 = await GET(new Request('http://localhost/api/portfolio/history?range=ALL&currency=USD'));
+    assert.strictEqual(res4.status, 200);
+    assert.strictEqual(compCalls, 3);
+
+    resetCacheVersionsForTests();
+    mockG._portfolioHistoryCache?.clear();
+  });
 });
 

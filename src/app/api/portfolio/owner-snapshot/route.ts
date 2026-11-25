@@ -269,14 +269,16 @@ export async function GET(request: Request) {
                     mappedActivities,
                     '^GSPC',
                     new Date(mappedActivities[0].date),
-                    targetCurrency
+                    targetCurrency,
+                    { skipBenchmark: true }
                 ),
                 ...ownerGroups.map((group) =>
                     PortfolioAnalytics.calculateComparisonHistory(
                         group.activities,
                         '^GSPC',
                         new Date(group.activities[0].date),
-                        targetCurrency
+                        targetCurrency,
+                        { skipBenchmark: true }
                     )
                 ),
             ]);

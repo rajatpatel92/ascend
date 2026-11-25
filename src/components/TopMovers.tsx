@@ -2,11 +2,16 @@
 'use client';
 
 import { useState, useMemo } from 'react';
+import dynamic from 'next/dynamic';
 import styles from './TopMovers.module.css';
 import { useCurrency } from '@/context/CurrencyContext';
 import Link from 'next/link';
 import { motion, AnimatePresence } from 'framer-motion';
-import TopMoversModal, { MoverPeriod } from './TopMoversModal';
+import type { MoverPeriod } from './TopMoversModal';
+
+const TopMoversModal = dynamic(() => import('./TopMoversModal'), {
+    ssr: false,
+});
 
 interface TopMoversProps {
     constituents: any[];
@@ -104,11 +109,10 @@ export default function TopMovers({ constituents, portfolioTotalValue, portfolio
             <motion.li
                 key={c.symbol}
                 className={styles.item}
-                layout
-                initial={{ opacity: 0, scale: 0.98 }}
-                animate={{ opacity: 1, scale: 1 }}
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
                 exit={{ opacity: 0, transition: { duration: 0.05 } }}
-                transition={{ duration: 0.18 }}
+                transition={{ duration: 0.15 }}
             >
                 <Link
                     href={{
@@ -180,7 +184,7 @@ export default function TopMovers({ constituents, portfolioTotalValue, portfolio
                         <h3 className={styles.subtitle}>Top Gainers ({period})</h3>
                         {gainers.length > 0 ? (
                             <ul className={styles.list}>
-                                <AnimatePresence mode="popLayout">
+                                <AnimatePresence initial={false}>
                                     {gainers.map(c => renderMoverRow(c, true))}
                                 </AnimatePresence>
                             </ul>
@@ -192,7 +196,7 @@ export default function TopMovers({ constituents, portfolioTotalValue, portfolio
                         <h3 className={styles.subtitle}>Top Losers ({period})</h3>
                         {losers.length > 0 ? (
                             <ul className={styles.list}>
-                                <AnimatePresence mode="popLayout">
+                                <AnimatePresence initial={false}>
                                     {losers.map(c => renderMoverRow(c, false))}
                                 </AnimatePresence>
                             </ul>
@@ -203,14 +207,16 @@ export default function TopMovers({ constituents, portfolioTotalValue, portfolio
                 </div>
             </div>
 
-            <TopMoversModal
-                isOpen={showModal}
-                onClose={() => setShowModal(false)}
-                constituents={heldConstituents}
-                portfolioTotalValue={portfolioTotalValue}
-                portfolioDayChange={portfolioDayChange}
-                period={period}
-            />
+            {showModal && (
+                <TopMoversModal
+                    isOpen={showModal}
+                    onClose={() => setShowModal(false)}
+                    constituents={heldConstituents}
+                    portfolioTotalValue={portfolioTotalValue}
+                    portfolioDayChange={portfolioDayChange}
+                    period={period}
+                />
+            )}
         </>
     );
 }

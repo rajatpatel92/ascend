@@ -11,6 +11,10 @@ import usePersistentState from '@/hooks/usePersistentState';
 import { useLiveSync } from '@/hooks/useLiveSync';
 import { ClientCache } from '@/lib/client-cache';
 import { emitLiveSyncEvent, ensureMarketSyncConvergence } from '@/lib/live-sync';
+import {
+  clearPortfolioHistoryInFlight,
+  fetchPortfolioHistoryShared,
+} from '@/lib/portfolio-history-client';
 import ReportFilters, { FilterOptions } from '@/components/ReportFilters';
 import PerformanceChart from '@/components/PerformanceChart';
 import TopMovers from '@/components/TopMovers';
@@ -117,6 +121,15 @@ export default function Dashboard() {
   const [refreshFeedback, setRefreshFeedback] = useState<string | null>(null);
   const [offlineCachedAt, setOfflineCachedAt] = useState<number | null>(null);
   const loadedViewKeyRef = useRef<string | null>(null);
+  const rangeRef = useRef(range);
+  const customStartRef = useRef(customStart);
+  const customEndRef = useRef(customEnd);
+
+  useEffect(() => {
+    rangeRef.current = range;
+    customStartRef.current = customStart;
+    customEndRef.current = customEnd;
+  }, [range, customStart, customEnd]);
 
   useLiveSync({
     enabled: isFiltersLoaded,
@@ -140,6 +153,7 @@ export default function Dashboard() {
         return;
       }
       setRefreshFeedback(null);
+      clearPortfolioHistoryInFlight(event?.id);
       setSyncTick((t) => t + 1);
     },
   });
@@ -213,6 +227,21 @@ export default function Dashboard() {
       }
 
       try {
+        // Prefetch performance history in parallel so PerformanceChart renders without waiting on /api/portfolio
+        const currentRange = rangeRef.current;
+        const currentStart = customStartRef.current;
+        const currentEnd = customEndRef.current;
+        if (currentRange !== 'CUSTOM' || (currentStart && currentEnd)) {
+          void fetchPortfolioHistoryShared({
+            range: currentRange,
+            currency,
+            customStart: currentStart,
+            customEnd: currentEnd,
+            investmentTypes,
+            accountTypes,
+          }).catch(() => {});
+        }
+
         let url = `/api/portfolio?currency=${encodeURIComponent(currency)}`;
         if (investmentTypes.length > 0) {
           url += `&investmentTypes=${encodeURIComponent(investmentTypes.join(','))}`;

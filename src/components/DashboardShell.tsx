@@ -1,16 +1,20 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
 import { usePathname } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import Sidebar from '@/components/Sidebar';
 import MobileBottomNav from '@/components/MobileBottomNav';
-import ActivityFormModal from '@/components/ActivityFormModal';
 import PullToRefreshIndicator from '@/components/PullToRefreshIndicator';
 import OfflineBanner from '@/components/OfflineBanner';
 import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { canUseQuickAdd } from '@/lib/mobile-nav';
 import { emitLiveSyncEvent } from '@/lib/live-sync';
+
+const ActivityFormModal = dynamic(() => import('@/components/ActivityFormModal'), {
+    ssr: false,
+});
 
 interface SessionUser {
     role?: string | null;
@@ -153,7 +157,7 @@ export default function DashboardShell({
                 }}
                 onToggleDrawer={() => setMobileDrawerOpen((prev) => !prev)}
             />
-            {canEdit && (
+            {canEdit && quickAddOpen && (
                 <ActivityFormModal
                     isOpen={quickAddOpen}
                     onClose={() => setQuickAddOpen(false)}

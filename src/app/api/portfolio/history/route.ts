@@ -10,6 +10,33 @@ import { getCacheVersions } from '@/lib/cache-invalidation';
 
 export const dynamic = 'force-dynamic';
 
+interface PortfolioHistoryPoint {
+    date: string;
+    value: number;
+    nav: number;
+    invested: number;
+    dividend: number;
+    unreinvestedDividend: number;
+}
+
+interface HistoryCacheEntry {
+    timestamp: number;
+    data: PortfolioHistoryPoint[];
+}
+
+const HISTORY_CACHE_TTL_MS = 5 * 60 * 1000;
+const MAX_HISTORY_CACHE_ENTRIES = 16;
+
+function getPortfolioHistoryCache(): Map<string, HistoryCacheEntry> {
+    const g = globalThis as typeof globalThis & {
+        _portfolioHistoryCache?: Map<string, HistoryCacheEntry>;
+    };
+    if (!g._portfolioHistoryCache) {
+        g._portfolioHistoryCache = new Map<string, HistoryCacheEntry>();
+    }
+    return g._portfolioHistoryCache;
+}
+
 export async function GET(request: Request) {
     // Authenticate via requireAuth (evaluates await auth() and API key, returning 401 if unauthorized)
     const authResult = await requireAuth(request, ['ADMIN', 'EDITOR', 'VIEWER'], true);
@@ -91,18 +118,19 @@ export async function GET(request: Request) {
             }
         }));
 
+        const filterKey = `${[...investmentTypes].sort().join('-')}_${[...accountTypes].sort().join('-')}`;
+        const latestActTs = activities.reduce((max, a) => {
+            const t = Math.max(
+                new Date(a.date).getTime() || 0,
+                new Date((a as { updatedAt?: Date | string }).updatedAt || 0).getTime() || 0
+            );
+            return t > max ? t : max;
+        }, 0);
+        const { marketDataVersion, portfolioMutationVersion } = getCacheVersions();
+
         // 2.5. Fast-path 1D Intraday BEFORE full multi-year comparison replay
         if (range === '1D') {
             try {
-                const filterKey = `${[...investmentTypes].sort().join('-')}_${[...accountTypes].sort().join('-')}`;
-                const latestActTs = activities.reduce((max, a) => {
-                    const t = Math.max(
-                        new Date(a.date).getTime() || 0,
-                        new Date((a as { updatedAt?: Date | string }).updatedAt || 0).getTime() || 0
-                    );
-                    return t > max ? t : max;
-                }, 0);
-                const { marketDataVersion, portfolioMutationVersion } = getCacheVersions();
                 const CACHE_KEY = `1D_HISTORY_${targetCurrency}_${filterKey}_${activities.length}_${latestActTs}_v${marketDataVersion}_${portfolioMutationVersion}`;
                 const cached = (globalThis as any)._portfolio1DCache;
                 const CACHE_TTL = 5 * 60 * 1000; // 5 Minutes
@@ -137,32 +165,50 @@ export async function GET(request: Request) {
             }
         }
 
-        // 3. Run Analytics from earliest activity so principal, NAV, and dividend cash pools carry forward cleanly
-        const benchmarkSymbol = '^GSPC';
-        const calcStartDate = new Date(activities[0].date);
-        const result = await PortfolioAnalytics.calculateComparisonHistory(
-            mappedActivities,
-            benchmarkSymbol,
-            calcStartDate,
-            targetCurrency
-        );
+        // 3. Check full-series server cache before replaying multi-year history
+        const todayUtc = new Date().toISOString().split('T')[0];
+        const historyCacheKey = `HISTORY_${targetCurrency}_${filterKey}_${todayUtc}_${activities.length}_${latestActTs}_v${marketDataVersion}_${portfolioMutationVersion}`;
+        const historyCache = getPortfolioHistoryCache();
+        const cachedHistory = historyCache.get(historyCacheKey);
+        let historyPoints: PortfolioHistoryPoint[];
 
-        // 4. Map to Response
-        let cumulativeFlow = 0;
-        let cumulativeDividends = 0;
-        const historyPoints = result.portfolio.map(p => {
-            cumulativeFlow += p.netFlow;
-            cumulativeDividends += (p.dividend || 0);
+        if (cachedHistory && Date.now() - cachedHistory.timestamp < HISTORY_CACHE_TTL_MS) {
+            historyPoints = cachedHistory.data;
+        } else {
+            // Run Analytics from earliest activity so principal, NAV, and dividend cash pools carry forward cleanly
+            const benchmarkSymbol = '^GSPC';
+            const calcStartDate = new Date(activities[0].date);
+            const result = await PortfolioAnalytics.calculateComparisonHistory(
+                mappedActivities,
+                benchmarkSymbol,
+                calcStartDate,
+                targetCurrency,
+                { skipBenchmark: true }
+            );
 
-            return {
-                date: p.date,
-                value: p.marketValue,
-                nav: p.nav,
-                invested: cumulativeFlow,
-                dividend: cumulativeDividends,
-                unreinvestedDividend: p.unreinvestedDividends ?? 0
-            };
-        });
+            // 4. Map to Response
+            let cumulativeFlow = 0;
+            let cumulativeDividends = 0;
+            historyPoints = result.portfolio.map(p => {
+                cumulativeFlow += p.netFlow;
+                cumulativeDividends += (p.dividend || 0);
+
+                return {
+                    date: p.date,
+                    value: p.marketValue,
+                    nav: p.nav,
+                    invested: cumulativeFlow,
+                    dividend: cumulativeDividends,
+                    unreinvestedDividend: p.unreinvestedDividends ?? 0
+                };
+            });
+
+            if (historyCache.size >= MAX_HISTORY_CACHE_ENTRIES) {
+                const oldestKey = historyCache.keys().next().value;
+                if (oldestKey) historyCache.delete(oldestKey);
+            }
+            historyCache.set(historyCacheKey, { timestamp: Date.now(), data: historyPoints });
+        }
 
         // Filter out future dates if customEnd was used
         let boundedPoints = historyPoints;
