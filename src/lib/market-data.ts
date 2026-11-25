@@ -165,6 +165,15 @@ function getInFlightMap<T>(key: string): Map<string, Promise<T>> {
     return g[key] as Map<string, Promise<T>>;
 }
 
+async function readCachedMarketRowSafely(symbol: string) {
+    try {
+        return await prisma.marketDataCache.findUnique({ where: { symbol } });
+    } catch (cacheErr) {
+        console.error(`Error reading fallback cache for ${symbol}:`, cacheErr);
+        return null;
+    }
+}
+
 function firstPositive(...values: unknown[]): number | undefined {
     for (const val of values) {
         if (typeof val === 'number' && Number.isFinite(val) && val > 0) {
@@ -812,7 +821,7 @@ export class MarketDataService {
 
                     if (forceRefresh) throw error;
 
-                    const fallbackCached = cached || await prisma.marketDataCache.findUnique({ where: { symbol } });
+                    const fallbackCached = cached || await readCachedMarketRowSafely(symbol);
                     if (fallbackCached) {
                         return mapCachedRowToMarketData(fallbackCached, includeHoldings);
                     }
@@ -827,7 +836,7 @@ export class MarketDataService {
         } catch (error: any) {
             if (forceRefresh) throw error;
 
-            const cached = await prisma.marketDataCache.findUnique({ where: { symbol } });
+            const cached = await readCachedMarketRowSafely(symbol);
             if (cached) {
                 return mapCachedRowToMarketData(cached, includeHoldings);
             }
@@ -1237,7 +1246,7 @@ export class MarketDataService {
                 console.error(`Error fetching historical for ${symbol}:`, error);
                 if (forceRefresh) throw error;
 
-                const cached = await prisma.marketDataCache.findUnique({ where: { symbol } });
+                const cached = await readCachedMarketRowSafely(symbol);
                 if (cached?.history && typeof cached.history === 'object') {
                     return cached.history as Record<string, number>;
                 }
@@ -1360,12 +1369,10 @@ export class MarketDataService {
                     return cachedEntry.data;
                 }
 
-                try {
-                    const cached = await prisma.marketDataCache.findUnique({ where: { symbol } });
-                    if (cached?.history && typeof cached.history === 'object') {
-                        return cached.history as Record<string, number>;
-                    }
-                } catch { }
+                const cached = await readCachedMarketRowSafely(symbol);
+                if (cached?.history && typeof cached.history === 'object') {
+                    return cached.history as Record<string, number>;
+                }
                 return {};
             } finally {
                 inFlightMap.delete(key);

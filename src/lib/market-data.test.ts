@@ -1900,6 +1900,29 @@ test('MarketDataService singleflight coalescing, canonical FX, upsert & throttle
             cacheRepo.findMany = prevFindMany;
         }
     });
+
+    await t.test('getPrice returns null safely if fallback MarketDataCache query throws (e.g., schema mismatch)', async (t) => {
+        t.mock.method(prisma.marketDataCache, 'findUnique', async () => {
+            throw new Error('The column MarketDataCache.topHoldings does not exist in the current database.');
+        });
+
+        const result = await MarketDataService.getPrice('XEQT.TO');
+        assert.strictEqual(result, null);
+    });
+
+    await t.test('getPrice with forceRefresh still rejects when MarketDataCache throws, and getHistoricalPrices returns {} safely', async (t) => {
+        t.mock.method(prisma.marketDataCache, 'findUnique', async () => {
+            throw new Error('DB read failure');
+        });
+
+        await assert.rejects(
+            () => MarketDataService.getPrice('XEQT.TO', true),
+            /DB read failure/
+        );
+
+        const hist = await MarketDataService.getHistoricalPrices('XEQT.TO');
+        assert.deepStrictEqual(hist, {});
+    });
 });
 
 

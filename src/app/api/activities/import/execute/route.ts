@@ -21,7 +21,12 @@ export async function POST(req: NextRequest) {
 
         // 1. Identify unique symbols and ensure Investments exist
         const uniqueSymbols = new Set<string>();
-        activities.forEach((a: any) => uniqueSymbols.add(a.Symbol));
+        const normalizedActivities = activities.map((a: any) => ({
+            ...a,
+            Symbol: String(a.Symbol ?? '').trim(),
+            Currency: a.Currency ? String(a.Currency).trim().toUpperCase() : a.Currency,
+        }));
+        normalizedActivities.forEach((a: any) => uniqueSymbols.add(a.Symbol));
 
         const existingInvestments = await prisma.investment.findMany({
             where: {
@@ -38,7 +43,7 @@ export async function POST(req: NextRequest) {
 
             newInvestmentPromises.push((async () => {
                 // Find the first activity with this symbol to get metadata
-                const activity = activities.find((a: any) => a.Symbol === symbol);
+                const activity = normalizedActivities.find((a: any) => a.Symbol === symbol);
 
                 let name = activity.Name;
                 let type = activity['Investment Type'];
@@ -116,7 +121,7 @@ export async function POST(req: NextRequest) {
         // Group FX rate requests by currency pair and date to eliminate duplicate API/throttler calls
         const fxRateRequests = new Map<string, { from: string; to: string; date: Date }>();
 
-        for (const activity of activities) {
+        for (const activity of normalizedActivities) {
             const investment = investmentMap.get(activity.Symbol);
             if (!investment) throw new Error(`Investment not found for ${activity.Symbol}`);
 
@@ -147,7 +152,7 @@ export async function POST(req: NextRequest) {
         );
 
         // Synchronously map processed activities using pre-fetched rates
-        const processedActivities = activities.map((activity: any) => {
+        const processedActivities = normalizedActivities.map((activity: any) => {
             const investment = investmentMap.get(activity.Symbol);
             if (!investment) throw new Error(`Investment not found for ${activity.Symbol}`);
 
@@ -180,17 +185,15 @@ export async function POST(req: NextRequest) {
                 fee: finalFee,
                 currency: finalCurrency,
                 investmentId: investment.id,
-                accountId: activity.accountId,
-                platformId: activity.platformId
+                accountId: activity.accountId || null,
+                platformId: activity.platformId || null
             };
         });
 
         // 3. Create Activities
-        const createdActivities = await prisma.$transaction(
-            processedActivities.map((data: any) => {
-                return prisma.activity.create({ data });
-            })
-        );
+        const createdResult = await prisma.activity.createMany({
+            data: processedActivities
+        });
         invalidatePortfolioMutationCaches();
         // 3. Trigger Market Data Refresh
         // Prefetch data so the UI is snappy when the user navigates away
@@ -217,7 +220,7 @@ export async function POST(req: NextRequest) {
 
         return NextResponse.json({
             success: true,
-            count: createdActivities.length
+            count: createdResult.count
         });
 
     } catch (error) {
