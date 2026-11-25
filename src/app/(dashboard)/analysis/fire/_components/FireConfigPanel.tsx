@@ -1,10 +1,11 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
     MdAdd,
     MdDeleteOutline,
+    MdExpandLess,
     MdRestartAlt,
     MdSave
 } from 'react-icons/md';
@@ -42,6 +43,8 @@ interface FireConfigPanelProps {
     onSaveAsNewProfile: (name: string) => void;
     onDeleteProfile: (profileId: string) => void;
     onResetToProfile: () => void;
+    onHide: () => void;
+    openFocusKey?: number;
 }
 
 export default function FireConfigPanel({
@@ -64,10 +67,19 @@ export default function FireConfigPanel({
     onSaveProfile,
     onSaveAsNewProfile,
     onDeleteProfile,
-    onResetToProfile
+    onResetToProfile,
+    onHide,
+    openFocusKey = 0
 }: FireConfigPanelProps) {
     const [isCreatingProfile, setIsCreatingProfile] = useState(false);
     const [newProfileName, setNewProfileName] = useState('');
+    const hideBtnRef = useRef<HTMLButtonElement>(null);
+
+    useEffect(() => {
+        if (openFocusKey > 0 && isOpen) {
+            hideBtnRef.current?.focus();
+        }
+    }, [openFocusKey, isOpen]);
 
     const activeProfile = profiles.find((p) => p.id === activeProfileId);
 
@@ -94,6 +106,7 @@ export default function FireConfigPanel({
                     style={{ overflow: 'hidden' }}
                 >
                     <section
+                        id="fire-config-panel"
                         className={styles.panelCard}
                         aria-label="FIRE simulation parameters and saved profiles"
                     >
@@ -132,6 +145,18 @@ export default function FireConfigPanel({
                                         Reset
                                     </button>
                                 )}
+
+                                <button
+                                    ref={hideBtnRef}
+                                    type="button"
+                                    className={styles.secondaryBtn}
+                                    onClick={onHide}
+                                    aria-expanded={isOpen}
+                                    aria-controls="fire-config-panel"
+                                >
+                                    <MdExpandLess size={18} aria-hidden="true" />
+                                    Hide Parameters
+                                </button>
 
                                 <button
                                     type="button"

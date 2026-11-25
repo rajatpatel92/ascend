@@ -426,11 +426,6 @@
     outline-offset: 2px;
 }
 
-.secondaryBtnActive {
-    border-color: var(--primary);
-    color: var(--primary);
-}
-
 .compactBtn {
     min-height: 36px;
     padding: 0.35rem 0.75rem;
@@ -1323,6 +1318,8 @@
 
     .headerProfileSelect {
         flex: 1 1 auto;
+        min-width: 0;
+        max-width: 100%;
     }
 
     .kpiStrip {

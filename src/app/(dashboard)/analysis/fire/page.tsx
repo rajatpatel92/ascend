@@ -11,10 +11,15 @@ import {
     CartesianGrid,
     ReferenceLine
 } from 'recharts';
-import { MdClose, MdSettings, MdTune } from 'react-icons/md';
+import { MdClose, MdTune } from 'react-icons/md';
 import { useCurrency } from '@/context/CurrencyContext';
 import usePersistentState from '@/hooks/usePersistentState';
 import { useLiveSync } from '@/hooks/useLiveSync';
+import ReportFilters, { type FilterOptions } from '@/components/ReportFilters';
+import {
+    calculateFilteredFireBaseline,
+    type FirePortfolioSnapshot
+} from '@/lib/fire-baseline';
 import {
     buildFireProfileSlugId,
     hasFireProfileChanges,
@@ -59,16 +64,34 @@ export default function FireAnalysisPage() {
     // Theme awareness for chart grid/axis strokes
     const [isDark, setIsDark] = useState(false);
 
-    // Portfolio value fetched in active target currency from /api/portfolio
-    const [currentPortfolioValue, setCurrentPortfolioValue] = useState<number>(0);
+    // Portfolio snapshot fetched in active target currency from /api/portfolio
+    const [portfolioState, setPortfolioState] = useState<{
+        currency: string;
+        snapshot: FirePortfolioSnapshot;
+    } | null>(null);
     const [loadingPortfolio, setLoadingPortfolio] = useState<boolean>(true);
     const [fetchError, setFetchError] = useState<string | null>(null);
     const [syncTick, setSyncTick] = useState<number>(0);
+
+    // Page-level portfolio filters (Account Types & Investment Types)
+    const [globalFilters, setGlobalFilters, isFiltersLoaded] = usePersistentState<FilterOptions | null>(
+        'fire_filters',
+        null
+    );
+
+    const portfolioSnapshot =
+        portfolioState?.currency === currency ? portfolioState.snapshot : null;
+
+    const currentPortfolioValue = useMemo(
+        () => calculateFilteredFireBaseline(portfolioSnapshot, globalFilters),
+        [portfolioSnapshot, globalFilters]
+    );
 
     // Saved FIRE profiles & collapsible simulation studio state
     const [profiles, setProfiles] = useState<FireProfile[]>([]);
     const [activeProfileId, setActiveProfileId] = useState<string>('default');
     const [isParamsOpen, setIsParamsOpen] = usePersistentState<boolean>('fire_params_open', false);
+    const [openFocusKey, setOpenFocusKey] = useState<number>(0);
     const [isSavingProfile, setIsSavingProfile] = useState<boolean>(false);
     const [profileError, setProfileError] = useState<string | null>(null);
     const [successBanner, setSuccessBanner] = useState<string | null>(null);
@@ -92,6 +115,8 @@ export default function FireAnalysisPage() {
 
     const chartTabRef = useRef<HTMLButtonElement>(null);
     const tableTabRef = useRef<HTMLButtonElement>(null);
+    const editParamsBtnRef = useRef<HTMLButtonElement>(null);
+    const shouldRestoreEditFocusRef = useRef<boolean>(false);
     const prevCurrencyRef = useRef<string>(currency);
     const hasHydratedProfilesRef = useRef<boolean>(false);
     const loadedPortfolioCurrencyRef = useRef<string | null>(null);
@@ -99,6 +124,13 @@ export default function FireAnalysisPage() {
     useLiveSync({
         onSync: () => setSyncTick((t) => t + 1),
     });
+
+    useEffect(() => {
+        if (!isParamsOpen && shouldRestoreEditFocusRef.current) {
+            shouldRestoreEditFocusRef.current = false;
+            editParamsBtnRef.current?.focus();
+        }
+    }, [isParamsOpen]);
 
     useEffect(() => {
         const updateTheme = () => {
@@ -135,7 +167,13 @@ export default function FireAnalysisPage() {
                 if (controller.signal.aborted) return;
                 loadedPortfolioCurrencyRef.current = currency;
                 if (typeof data?.totalValue === 'number' && Number.isFinite(data.totalValue)) {
-                    setCurrentPortfolioValue(data.totalValue);
+                    setPortfolioState({
+                        currency,
+                        snapshot: {
+                            totalValue: data.totalValue,
+                            constituents: Array.isArray(data.constituents) ? data.constituents : undefined
+                        }
+                    });
                 }
                 setFetchError(null);
                 setLoadingPortfolio(false);
@@ -697,15 +735,9 @@ export default function FireAnalysisPage() {
                         </span>
                     </div>
 
-                    <button
-                        type="button"
-                        className={`${styles.secondaryBtn} ${isParamsOpen ? styles.secondaryBtnActive : ''}`}
-                        onClick={() => setIsParamsOpen((prev) => !prev)}
-                        aria-expanded={isParamsOpen}
-                    >
-                        <MdSettings size={18} aria-hidden="true" />
-                        <span>{isParamsOpen ? 'Hide Parameters' : 'Simulation Parameters'}</span>
-                    </button>
+                    {isFiltersLoaded && (
+                        <ReportFilters onChange={setGlobalFilters} initialFilters={globalFilters || undefined} />
+                    )}
                 </div>
             </header>
 
@@ -767,6 +799,11 @@ export default function FireAnalysisPage() {
                     onSaveAsNewProfile={handleSaveAsNewProfile}
                     onDeleteProfile={handleDeleteProfile}
                     onResetToProfile={handleResetToProfile}
+                    openFocusKey={openFocusKey}
+                    onHide={() => {
+                        shouldRestoreEditFocusRef.current = true;
+                        setIsParamsOpen(false);
+                    }}
                 />
 
                 {!isParamsOpen && (
@@ -798,9 +835,14 @@ export default function FireAnalysisPage() {
                             </span>
                         </div>
                         <button
+                            ref={editParamsBtnRef}
                             type="button"
                             className={styles.scenarioEditBtn}
-                            onClick={() => setIsParamsOpen(true)}
+                            onClick={() => {
+                                setOpenFocusKey((k) => k + 1);
+                                setIsParamsOpen(true);
+                            }}
+                            aria-expanded={isParamsOpen}
                         >
                             <MdTune size={15} aria-hidden="true" />
                             <span>Edit Parameters</span>
