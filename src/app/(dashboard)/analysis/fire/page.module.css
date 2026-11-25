@@ -653,13 +653,18 @@
     font-weight: 600;
     cursor: pointer;
     white-space: nowrap;
-    transition: background-color 0.15s ease, border-color 0.15s ease;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
-.scenarioEditBtn:hover {
+.scenarioEditBtn:hover:not(:disabled) {
     background: var(--hover-bg);
     border-color: var(--primary);
     color: var(--primary);
+}
+
+.scenarioEditBtn:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
 }
 
 .scenarioEditBtn:focus-visible {
