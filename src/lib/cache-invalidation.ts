@@ -14,6 +14,8 @@ export interface InvalidateMarketCachesOptions {
 interface GlobalCacheStores {
     __ascendCacheVersions?: CacheVersionState;
     _portfolio1DCache?: unknown;
+    _portfolioSummaryCache?: Map<string, unknown>;
+    _portfolioHoldingsCache?: Map<string, unknown>;
     _ownerSnapshotCache?: Map<string, unknown>;
     _marketIntradayCache?: Map<string, unknown>;
     _marketDailyUnadjustedCache?: Map<string, unknown>;
@@ -57,6 +59,12 @@ export function invalidateMarketCaches(options: InvalidateMarketCachesOptions = 
     store.lastMarketWriteAt = new Date();
 
     g._portfolio1DCache = null;
+    if (g._portfolioSummaryCache instanceof Map) {
+        g._portfolioSummaryCache.clear();
+    }
+    if (g._portfolioHoldingsCache instanceof Map) {
+        g._portfolioHoldingsCache.clear();
+    }
     if (g._ownerSnapshotCache instanceof Map) {
         g._ownerSnapshotCache.clear();
     }
@@ -96,6 +104,12 @@ export function invalidatePortfolioMutationCaches(): CacheVersionState {
     store.lastMutationAt = new Date();
 
     g._portfolio1DCache = null;
+    if (g._portfolioSummaryCache instanceof Map) {
+        g._portfolioSummaryCache.clear();
+    }
+    if (g._portfolioHoldingsCache instanceof Map) {
+        g._portfolioHoldingsCache.clear();
+    }
     if (g._ownerSnapshotCache instanceof Map) {
         g._ownerSnapshotCache.clear();
     }
@@ -112,5 +126,7 @@ export function resetCacheVersionsForTests(): void {
         lastMutationAt: null,
     };
     g._portfolio1DCache = null;
+    g._portfolioSummaryCache?.clear();
+    g._portfolioHoldingsCache?.clear();
     g._ownerSnapshotCache?.clear();
 }

@@ -166,6 +166,18 @@
     max-width: 100%;
 }
 
+.tabLoadingFallback {
+    min-height: 280px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    color: var(--text-secondary);
+    font-size: 0.9rem;
+    padding: 2rem 1rem;
+}
+
 /* Interactive Filter Badges */
 .filterBadges {
     display: flex;

@@ -19,6 +19,24 @@ import { getThrottlerSnapshot, isSyncActive } from '@/lib/sync-state';
 
 export const dynamic = 'force-dynamic';
 
+interface PortfolioCacheEntry {
+    timestamp: number;
+    data: unknown;
+}
+
+const PORTFOLIO_SERVER_CACHE_TTL_MS = 60_000;
+const MAX_PORTFOLIO_CACHE_ENTRIES = 16;
+
+function getPortfolioSummaryCache(): Map<string, PortfolioCacheEntry> {
+    const g = globalThis as typeof globalThis & {
+        _portfolioSummaryCache?: Map<string, PortfolioCacheEntry>;
+    };
+    if (!g._portfolioSummaryCache) {
+        g._portfolioSummaryCache = new Map<string, PortfolioCacheEntry>();
+    }
+    return g._portfolioSummaryCache;
+}
+
 export async function GET(request: NextRequest) {
     const authResult = await requireAuth(request, ['ADMIN', 'EDITOR', 'VIEWER'], true);
     if (!authResult.authorized) {
@@ -32,8 +50,8 @@ export async function GET(request: NextRequest) {
         const accountTypes = (searchParams.get('accountTypes') || '').split(',').map(s => s.trim()).filter(Boolean);
         const includeHoldings = searchParams.get('includeHoldings') === 'true';
 
-        // 1. Fetch all activities and activity types
-        const [allActivities, activityTypes] = await Promise.all([
+        // 1. Fetch all activities, activity types, and users in parallel
+        const [allActivities, activityTypes, users] = await Promise.all([
             prisma.activity.findMany({
                 include: {
                     investment: true,
@@ -42,8 +60,42 @@ export async function GET(request: NextRequest) {
                 },
                 orderBy: { date: 'asc' }
             }),
-            prisma.activityType.findMany()
+            prisma.activityType.findMany(),
+            prisma.user.findMany()
         ]);
+
+        const ttlInfo = getEffectivePriceTtlMs();
+        const versions = getCacheVersions();
+        const hasBatchMarketLookup = typeof (MarketDataService as unknown as { getPortfolioBatch?: unknown }).getPortfolioBatch === 'function';
+
+        const latestActTs = allActivities.reduce((max, a) => {
+            const t = Math.max(
+                a.date ? new Date(a.date).getTime() || 0 : 0,
+                (a as any).updatedAt ? new Date((a as any).updatedAt).getTime() || 0 : 0
+            );
+            return t > max ? t : max;
+        }, 0);
+
+        const summaryCacheKey = `${targetCurrency}|${investmentTypes.slice().sort().join(',')}|${accountTypes.slice().sort().join(',')}|${includeHoldings}|v${versions.marketDataVersion}_${versions.portfolioMutationVersion}|${allActivities.length}|${latestActTs}`;
+        if (hasBatchMarketLookup) {
+            const cache = getPortfolioSummaryCache();
+            const cachedEntry = cache.get(summaryCacheKey);
+            const effectiveCacheTtl = Math.min(PORTFOLIO_SERVER_CACHE_TTL_MS, ttlInfo.ttlMs);
+            if (cachedEntry && Date.now() - cachedEntry.timestamp < effectiveCacheTtl) {
+                const throttler = getThrottlerSnapshot();
+                const cachedObj = cachedEntry.data as Record<string, any>;
+                return NextResponse.json({
+                    ...cachedObj,
+                    syncStatus: cachedObj?.syncStatus
+                        ? {
+                            ...cachedObj.syncStatus,
+                            isRefreshing: isSyncActive(),
+                            throttledUntil: throttler.isRateLimited ? throttler.resetTime : null,
+                        }
+                        : cachedObj?.syncStatus,
+                });
+            }
+        }
 
         // Apply Filters
         let activities = allActivities;
@@ -56,8 +108,7 @@ export async function GET(request: NextRequest) {
 
         const behaviorMap = buildBehaviorMap(activityTypes);
 
-        // Fetch Users for Display Name mapping
-        const users = await prisma.user.findMany();
+        // Display Name mapping
         const userMap = new Map<string, string>();
         users.forEach(u => {
             if (u.name) {
@@ -254,6 +305,15 @@ export async function GET(request: NextRequest) {
             return promise;
         };
 
+        const activeSymbols = Array.from(holdingsMap.entries())
+            .filter(([, h]) => h.quantity > ACTIVE_QUANTITY_EPSILON)
+            .map(([sym]) => sym);
+
+        const batchData =
+            hasBatchMarketLookup && activeSymbols.length > 0
+                ? await MarketDataService.getPortfolioBatch(activeSymbols, { includeHoldings })
+                : null;
+
         // ... (Market Data Fetching Loop) ...
         // Process Assets (Batched)
         const processHolding = async ([symbol, data]: [string, any]) => {
@@ -273,12 +333,17 @@ export async function GET(request: NextRequest) {
                     localLifetimeDividends += acc.lifetimeDividends;
                 }
 
-                // 1. Fetch Market Data & History in Parallel ONLY for active positions
+                // 1. Fetch Market Data & History ONLY for active positions (using prefetched batch when available)
                 const [marketData, historicalPrices] = hasActiveHolding
-                    ? await Promise.all([
-                        MarketDataService.getPrice(symbol),
-                        MarketDataService.getHistoricalPrices(symbol)
-                    ])
+                    ? batchData
+                        ? [
+                            batchData.prices.get(symbol) ?? null,
+                            batchData.histories.get(symbol) ?? ({} as Record<string, number>)
+                        ]
+                        : await Promise.all([
+                            MarketDataService.getPrice(symbol),
+                            MarketDataService.getHistoricalPrices(symbol)
+                        ])
                     : [null, {} as Record<string, number>];
 
                 const price = marketData?.price || 0;
@@ -304,10 +369,10 @@ export async function GET(request: NextRequest) {
                     (hasActiveHolding || localLifetimeDividends > 0 || Math.abs(realizedGainNative) > 0.01);
                 const rateToUSD = needsFxConversion ? await getRateToUSD(currency) : 1;
 
-                // 2. Calculate Cost Basis & Cash Flows
+                // 2. Calculate Cost Basis & Cash Flows from already-collected date-sorted rawActivities
                 const symbolCashFlows: Transaction[] = [];
-
-                const symbolActivities = activities.filter((a: any) => a.investment.symbol === symbol);
+                const symbolActivities: PortfolioActivityLike[] = data.rawActivities;
+                let firstBuyDate: Date | null = null;
 
                 // Process Activities for Cash Flows
                 for (const activity of symbolActivities) {
@@ -315,14 +380,18 @@ export async function GET(request: NextRequest) {
                     const amount = absQty * activity.price;
                     const fee = activity.fee || 0;
                     const behavior = behaviorMap.get(activity.type) || 'NEUTRAL';
+                    const actDate = activity.date instanceof Date ? activity.date : new Date(activity.date);
 
                     if (behavior === 'ADD') {
-                        symbolCashFlows.push({ amount: -(amount + fee), date: activity.date });
+                        symbolCashFlows.push({ amount: -(amount + fee), date: actDate });
+                        if (!firstBuyDate || actDate < firstBuyDate) {
+                            firstBuyDate = actDate;
+                        }
                     } else if (behavior === 'REMOVE') {
-                        symbolCashFlows.push({ amount: (amount - fee), date: activity.date });
+                        symbolCashFlows.push({ amount: (amount - fee), date: actDate });
                     } else if (activity.type === 'DIVIDEND') {
                         const netAmount = amount - fee;
-                        symbolCashFlows.push({ amount: netAmount, date: activity.date });
+                        symbolCashFlows.push({ amount: netAmount, date: actDate });
                     }
                 }
 
@@ -344,18 +413,15 @@ export async function GET(request: NextRequest) {
                 const date1Y = new Date(now); date1Y.setFullYear(now.getFullYear() - 1);
                 const dateYTD = new Date(now.getFullYear(), 0, 1);
 
-                const firstBuyActivity = symbolActivities
-                    .filter((a: any) => behaviorMap.get(a.type) === 'ADD')
-                    .sort((a: any, b: any) => new Date(a.date).getTime() - new Date(b.date).getTime())[0];
-                const firstBuyDate = firstBuyActivity ? new Date(firstBuyActivity.date) : new Date();
+                const resolvedFirstBuyDate = firstBuyDate ?? new Date();
 
-                if (firstBuyDate <= date1Y) {
+                if (resolvedFirstBuyDate <= date1Y) {
                     xirr = calculateXIRR(symbolCashFlows);
                 }
 
                 // Historical Changes
                 const calculateChange = (oldPrice: number, periodStartDate: Date) => {
-                    if (!oldPrice || firstBuyDate > periodStartDate) return null;
+                    if (!oldPrice || resolvedFirstBuyDate > periodStartDate) return null;
                     const change = price - oldPrice;
                     return {
                         absolute: change * data.quantity,
@@ -544,7 +610,7 @@ export async function GET(request: NextRequest) {
                         )
                     } : null,
                     upcomingDividend,
-                    firstBuyDate
+                    firstBuyDate: resolvedFirstBuyDate
                 };
 
             } catch (error) {
@@ -793,25 +859,23 @@ export async function GET(request: NextRequest) {
 
         const prevTotalValue = totalValue - totalDayChange;
 
-        const activeSymbols = holdingsEntries
-            .filter(([, h]) => h.quantity > ACTIVE_QUANTITY_EPSILON)
-            .map(([sym]) => sym);
-        const ttlInfo = getEffectivePriceTtlMs();
-        const versions = getCacheVersions();
         const throttler = getThrottlerSnapshot();
         let syncedAt: string | null = null;
         let staleCount = 0;
 
         const prismaAny = prisma as unknown as Record<string, any>;
-        if (activeSymbols.length > 0 && typeof prismaAny.marketDataCache?.findMany === 'function') {
+        if (activeSymbols.length > 0 && (batchData || typeof prismaAny.marketDataCache?.findMany === 'function')) {
             try {
-                const cacheRows = await prismaAny.marketDataCache.findMany({
-                    where: { symbol: { in: activeSymbols } },
-                    select: { symbol: true, price: true, lastUpdated: true },
-                });
-                const cacheMap = new Map<string, { price: number; lastUpdated: Date | string }>(
-                    (cacheRows || []).map((r: any) => [r.symbol, r])
-                );
+                let cacheMap = batchData?.cacheStats;
+                if (!cacheMap) {
+                    const cacheRows = await prismaAny.marketDataCache.findMany({
+                        where: { symbol: { in: activeSymbols } },
+                        select: { symbol: true, price: true, lastUpdated: true },
+                    });
+                    cacheMap = new Map<string, { price: number; lastUpdated: Date | string }>(
+                        (cacheRows || []).map((r: any) => [r.symbol, r])
+                    );
+                }
                 const nowMs = Date.now();
                 let maxUpdatedMs = 0;
 
@@ -838,7 +902,7 @@ export async function GET(request: NextRequest) {
             }
         }
 
-        return NextResponse.json({
+        const responsePayload = {
             totalValue,
             totalCostBasis,
             dayChange: totalDayChange,
@@ -873,7 +937,18 @@ export async function GET(request: NextRequest) {
             dividendsYTD,
             projectedDividends,
             upcomingDividends: upcomingDividends.sort((a, b) => new Date(a.exDate).getTime() - new Date(b.exDate).getTime())
-        });
+        };
+
+        if (hasBatchMarketLookup) {
+            const cache = getPortfolioSummaryCache();
+            if (cache.size >= MAX_PORTFOLIO_CACHE_ENTRIES) {
+                const oldestKey = cache.keys().next().value;
+                if (oldestKey) cache.delete(oldestKey);
+            }
+            cache.set(summaryCacheKey, { timestamp: Date.now(), data: responsePayload });
+        }
+
+        return NextResponse.json(responsePayload);
     } catch (error) {
         console.error('Error calculating portfolio:', error);
         return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });

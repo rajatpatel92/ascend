@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert';
 import {
+    clusterBySecurityIdentity,
     extractYahooTopHoldings,
     mergeAndCapHoldings,
     parseSecurityIdentity,
@@ -105,5 +106,19 @@ test('issuer holdings normalization & deduplication', async (t) => {
 
         const limited = sanitizeStoredHoldings(raw, 250);
         assert.strictEqual(limited.length, 250);
+    });
+
+    await t.test('clusterBySecurityIdentity promotes scalar metadata to Set cleanly and isolates conflicting ISINs', () => {
+        const ids = [
+            parseSecurityIdentity({ name: 'ACME CORP', ticker: 'ACME', isin: 'US0000000001', country: 'United States' }),
+            parseSecurityIdentity({ name: 'Acme Corporation', ticker: 'ACME.TO', isin: 'US0000000001', country: 'Canada' }),
+            parseSecurityIdentity({ name: 'Acme Corporation', ticker: 'ACME', isin: 'US0000000002', country: 'United States' }),
+            parseSecurityIdentity({ name: 'Acme Corporation', ticker: 'ACME', country: 'United States' }),
+        ];
+
+        const roots = clusterBySecurityIdentity(ids);
+        assert.strictEqual(roots[0], roots[1]); // Same ISIN across dual-listed tickers
+        assert.notStrictEqual(roots[0], roots[2]); // Conflicting ISIN must never merge
+        assert.strictEqual(roots[0], roots[3]); // Unlabeled ticker matches first cluster cleanly
     });
 });

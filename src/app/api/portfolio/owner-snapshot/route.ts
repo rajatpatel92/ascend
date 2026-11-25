@@ -137,7 +137,7 @@ export async function GET(request: Request) {
             await Promise.all(
                 Array.from(activeSymbols).map(async (sym) => {
                     try {
-                        const q = await MarketDataService.getPrice(sym);
+                        const q = await MarketDataService.getPrice(sym, { includeHoldings: false });
                         const price = q?.price || 0;
                         let change = q?.regularMarketChange || 0;
                         const quoteCurrency = (q?.currency || symbolCurrencyMap.get(sym) || 'USD').toUpperCase();

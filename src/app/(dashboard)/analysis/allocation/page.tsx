@@ -2,11 +2,11 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 import React, { useEffect, useState, useMemo, useRef } from 'react';
+import dynamic from 'next/dynamic';
 import styles from './page.module.css';
 import { useCurrency } from '@/context/CurrencyContext';
 import ConstituentsGrid from '@/components/ConstituentsGrid';
 import AllocationChart from '@/components/AllocationChart';
-import WorldAllocationMap from '@/components/WorldAllocationMap';
 import AnalysisSkeleton from '@/components/AnalysisSkeleton';
 import ReportFilters, { FilterOptions } from '@/components/ReportFilters';
 import usePersistentState from '@/hooks/usePersistentState';
@@ -20,14 +20,25 @@ import {
     SectorBreakdown,
     CountryBreakdown
 } from '@/lib/look-through';
-import PortfolioHoldingsXRay from '@/components/PortfolioHoldingsXRay';
 import {
     calculatePortfolioHoldingsLookThrough,
     constituentHoldsUnderlyingStock,
-    PortfolioHoldingStock
+    PortfolioHoldingStock,
+    PortfolioHoldingsLookThroughResult
 } from '@/lib/holdings-look-through';
+import type { UnderlyingHoldingEntry } from '@/lib/issuers/types';
 import { buildHoldingsScope } from '@/lib/allocation-scope';
 import { PieChart, Globe, Layers, Landmark, Wallet, Building2 } from 'lucide-react';
+
+const WorldAllocationMap = dynamic(() => import('@/components/WorldAllocationMap'), {
+    ssr: false,
+    loading: () => <div className={styles.tabLoadingFallback}>Loading geography map...</div>,
+});
+
+const PortfolioHoldingsXRay = dynamic(() => import('@/components/PortfolioHoldingsXRay'), {
+    ssr: false,
+    loading: () => <div className={styles.tabLoadingFallback}>Loading holdings X-Ray...</div>,
+});
 
 interface SyncStatusInfo {
     syncedAt: string | null;
@@ -73,6 +84,57 @@ const EMPTY_INTERACTIVE_FILTERS: InteractiveFilters = {
 
 const QUANTITY_EPSILON = 0.00001;
 const VALUE_EPSILON = 0.01;
+const NON_FUND_DIRECT_TYPES = new Set(['EQUITY', 'CASH', 'CRYPTO', 'COMMODITY', 'BOND']);
+const FUND_LIKE_TYPES = new Set(['ETF', 'MUTUALFUND', 'FUND']);
+
+const EMPTY_HOLDINGS_LOOK_THROUGH: PortfolioHoldingsLookThroughResult = {
+    holdings: [],
+    summary: {
+        totalPortfolioValue: 0,
+        directStocksValue: 0,
+        etfLookThroughStocksValue: 0,
+        totalEquityLookThroughValue: 0,
+        fixedIncomeAndCashValue: 0,
+        unattributedFundValue: 0,
+        uniqueStockCount: 0,
+        fundsWithHoldingsCount: 0,
+        fundsTotalCount: 0,
+    },
+};
+
+const holdingsMemoryCache = new Map<string, Record<string, UnderlyingHoldingEntry[]>>();
+let holdingsInFlight: { key: string; promise: Promise<Record<string, UnderlyingHoldingEntry[]>> } | null = null;
+
+function fetchPortfolioHoldings(
+    cacheKey: string,
+    symbols: string[]
+): Promise<Record<string, UnderlyingHoldingEntry[]>> {
+    const cached = holdingsMemoryCache.get(cacheKey);
+    if (cached) return Promise.resolve(cached);
+    if (holdingsInFlight && holdingsInFlight.key === cacheKey) {
+        return holdingsInFlight.promise;
+    }
+
+    const query = symbols.length > 0 ? `?symbols=${encodeURIComponent(symbols.join(','))}` : '';
+    const promise = fetch(`/api/portfolio/holdings${query}`, { cache: 'no-store' })
+        .then(async (res) => {
+            if (!res.ok) {
+                throw new Error(`HTTP ${res.status}`);
+            }
+            const payload = await res.json();
+            const map = (payload?.holdingsBySymbol ?? {}) as Record<string, UnderlyingHoldingEntry[]>;
+            holdingsMemoryCache.set(cacheKey, map);
+            return map;
+        })
+        .finally(() => {
+            if (holdingsInFlight?.key === cacheKey) {
+                holdingsInFlight = null;
+            }
+        });
+
+    holdingsInFlight = { key: cacheKey, promise };
+    return promise;
+}
 
 const DIMENSIONS: ReadonlyArray<{
     id: ActiveDimension;
@@ -169,6 +231,12 @@ export default function AnalysisPage() {
     const [nowMs, setNowMs] = useState(() => Date.now());
     const [activeDimension, setActiveDimension] = useState<ActiveDimension>('sector');
     const [syncTick, setSyncTick] = useState(0);
+    const [holdingsReloadSalt, setHoldingsReloadSalt] = useState(0);
+    const [holdingsState, setHoldingsState] = useState<{
+        key: string;
+        data: Record<string, UnderlyingHoldingEntry[]>;
+    } | null>(null);
+    const [holdingsError, setHoldingsError] = useState<{ key: string; message: string } | null>(null);
     const loadedCurrencyRef = useRef<string | null>(null);
     const tabRefs = useRef<Partial<Record<ActiveDimension, HTMLButtonElement | null>>>({});
 
@@ -179,7 +247,14 @@ export default function AnalysisPage() {
     const [interactiveFilters, setInteractiveFilters] = useState<InteractiveFilters>(EMPTY_INTERACTIVE_FILTERS);
 
     useLiveSync({
-        onSync: () => setSyncTick((t) => t + 1),
+        onSync: (_reason, event) => {
+            if (event?.type === 'MARKET_SYNCED') {
+                holdingsMemoryCache.clear();
+                holdingsInFlight = null;
+                setHoldingsReloadSalt((s) => s + 1);
+            }
+            setSyncTick((t) => t + 1);
+        },
     });
 
     useEffect(() => {
@@ -239,7 +314,7 @@ export default function AnalysisPage() {
 
             try {
                 const res = await fetch(
-                    `/api/portfolio?currency=${encodeURIComponent(currency)}&includeHoldings=true`,
+                    `/api/portfolio?currency=${encodeURIComponent(currency)}`,
                     {
                         signal: controller.signal,
                         cache: 'no-store',
@@ -274,14 +349,7 @@ export default function AnalysisPage() {
                 setFetchError(null);
                 setOfflineCachedAt(null);
                 setNowMs(Date.now());
-                // # Reason: Full ETF look-through can include ~35k+ holdings across funds (~5MB JSON),
-                // exceeding browser localStorage quota; cache summary without topHoldings for fast shell hydration.
-                ClientCache.set(cacheKey, {
-                    ...data,
-                    constituents: data.constituents.map((c: any) =>
-                        c && typeof c === 'object' ? { ...c, topHoldings: undefined } : c
-                    ),
-                });
+                ClientCache.set(cacheKey, data);
 
                 if (data.syncStatus) {
                     ensureMarketSyncConvergence({
@@ -313,6 +381,85 @@ export default function AnalysisPage() {
     }, [currency, syncTick]);
 
     const summary = summaryState?.currency === currency ? summaryState.data : null;
+
+    const fundSymbols = useMemo(() => {
+        if (!summary) return [];
+        const syms: string[] = [];
+        for (const item of summary.constituents) {
+            if (!item || item.quantity < QUANTITY_EPSILON) continue;
+            const upperType = String(item.type || '').toUpperCase();
+            if (FUND_LIKE_TYPES.has(upperType) || !NON_FUND_DIRECT_TYPES.has(upperType)) {
+                syms.push(item.symbol);
+            }
+        }
+        return Array.from(new Set(syms)).sort();
+    }, [summary]);
+
+    const holdingsCacheKey = useMemo(() => {
+        if (!summary || fundSymbols.length === 0) return '';
+        const version = summary.syncStatus?.marketDataVersion ?? '0';
+        return `${version}:${holdingsReloadSalt}:${fundSymbols.join(',')}`;
+    }, [summary, fundSymbols, holdingsReloadSalt]);
+
+    const needsHoldingsLookThrough =
+        activeDimension === 'holdings' || Boolean(interactiveFilters.stockKey);
+
+    useEffect(() => {
+        if (!holdingsCacheKey || fundSymbols.length === 0) return;
+        if (holdingsMemoryCache.has(holdingsCacheKey)) return;
+
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+            return;
+        }
+
+        let cancelled = false;
+        const loadHoldings = () => {
+            void fetchPortfolioHoldings(holdingsCacheKey, fundSymbols)
+                .then((data) => {
+                    if (!cancelled) {
+                        setHoldingsState({ key: holdingsCacheKey, data });
+                        setHoldingsError((prev) => (prev?.key === holdingsCacheKey ? null : prev));
+                    }
+                })
+                .catch((err) => {
+                    if (!cancelled) {
+                        console.error('Failed to prefetch underlying holdings', err);
+                        setHoldingsError({
+                            key: holdingsCacheKey,
+                            message: 'Unable to load underlying ETF look-through holdings.',
+                        });
+                    }
+                });
+        };
+
+        // Load immediately when Holdings X-Ray is active; otherwise defer past initial chart paint
+        if (needsHoldingsLookThrough) {
+            loadHoldings();
+            return () => {
+                cancelled = true;
+            };
+        }
+
+        const timerId = window.setTimeout(loadHoldings, 150);
+        return () => {
+            cancelled = true;
+            window.clearTimeout(timerId);
+        };
+    }, [holdingsCacheKey, fundSymbols, needsHoldingsLookThrough]);
+
+    const memCachedHoldings = holdingsCacheKey ? holdingsMemoryCache.get(holdingsCacheKey) ?? null : null;
+    const holdingsBySymbol =
+        memCachedHoldings ?? (holdingsCacheKey && holdingsState?.key === holdingsCacheKey ? holdingsState.data : null);
+    const activeHoldingsError =
+        holdingsCacheKey && holdingsBySymbol === null && holdingsError?.key === holdingsCacheKey
+            ? holdingsError.message
+            : null;
+    const isLoadingHoldings =
+        Boolean(holdingsCacheKey) &&
+        fundSymbols.length > 0 &&
+        holdingsBySymbol === null &&
+        !activeHoldingsError &&
+        !(typeof navigator !== 'undefined' && navigator.onLine === false);
 
     const handleDimensionSelect = (filterKey: keyof InteractiveFilters, value: string | null, e?: React.MouseEvent) => {
         if (value === null) {
@@ -354,7 +501,8 @@ export default function AnalysisPage() {
 
     // --- Layer 1: Global Filter Processing ---
     const globalConstituents = useMemo(() => {
-        if (!summary || !globalFilters) return [];
+        if (!summary) return [];
+        if (!globalFilters) return summary.constituents;
 
         return summary.constituents
             .map(item => {
@@ -449,15 +597,19 @@ export default function AnalysisPage() {
     }, [summary, globalFilters]);
 
     // --- Dynamic Allocations for Charts (Based on Layer 1 Active Holdings) ---
+    const activeChartConstituents = useMemo(
+        () =>
+            globalConstituents.filter((item: any) => {
+                const targetValue = item.valueTarget ?? (item.value * (item.conversionRate || 1));
+                return item.quantity >= QUANTITY_EPSILON && targetValue >= VALUE_EPSILON;
+            }),
+        [globalConstituents]
+    );
+
     const chartAllocations = useMemo(() => {
         const byType = new Map<string, number>();
         const byAccountType = new Map<string, number>();
         const byAccount = new Map<string, number>();
-
-        const activeChartConstituents = globalConstituents.filter((item: any) => {
-            const targetValue = item.valueTarget ?? (item.value * (item.conversionRate || 1));
-            return item.quantity >= QUANTITY_EPSILON && targetValue >= VALUE_EPSILON;
-        });
 
         activeChartConstituents.forEach((item: any) => {
             const itemTargetValue = item.valueTarget ?? (item.value * (item.conversionRate || 1));
@@ -475,6 +627,36 @@ export default function AnalysisPage() {
             }
         });
 
+        const mapToObj = (map: Map<string, number>) => Array.from(map.entries()).map(([name, value]) => ({ name, value }));
+
+        // Reuse server-computed look-through when no Layer 1 global filter is restricting constituents
+        const canReuseServerLookThrough =
+            Boolean(
+                summary &&
+                globalConstituents === summary.constituents &&
+                Array.isArray(summary.sectorLookThrough) &&
+                Array.isArray(summary.countryLookThrough) &&
+                Array.isArray(summary.allocationBySector) &&
+                Array.isArray(summary.allocationByCountry)
+            );
+
+        if (canReuseServerLookThrough && summary) {
+            const totalValue = activeChartConstituents.reduce(
+                (sum: number, item: any) => sum + (item.valueTarget ?? (item.value * (item.conversionRate || 1))),
+                0
+            );
+            return {
+                allocationByType: mapToObj(byType),
+                allocationByAccountType: mapToObj(byAccountType),
+                allocationByAccount: mapToObj(byAccount),
+                allocationBySector: summary.allocationBySector!,
+                allocationByCountry: summary.allocationByCountry!,
+                sectorLookThrough: summary.sectorLookThrough!,
+                countryLookThrough: summary.countryLookThrough!,
+                totalValue
+            };
+        }
+
         const lookThroughConstituents = activeChartConstituents.map((item: any) => ({
             symbol: item.symbol,
             name: item.name,
@@ -485,12 +667,9 @@ export default function AnalysisPage() {
             country: item.country,
             sectorAllocations: item.sectorAllocations,
             countryAllocations: item.countryAllocations,
-            topHoldings: item.topHoldings
         }));
 
         const lookThrough = calculateLookThrough(lookThroughConstituents);
-        const holdingsLookThrough = calculatePortfolioHoldingsLookThrough(lookThroughConstituents);
-        const mapToObj = (map: Map<string, number>) => Array.from(map.entries()).map(([name, value]) => ({ name, value }));
 
         return {
             allocationByType: mapToObj(byType),
@@ -500,10 +679,27 @@ export default function AnalysisPage() {
             allocationByCountry: lookThrough.byCountry,
             sectorLookThrough: lookThrough.sectorDetails,
             countryLookThrough: lookThrough.countryDetails,
-            holdingsLookThrough,
             totalValue: lookThrough.totalValue
         };
-    }, [globalConstituents]);
+    }, [activeChartConstituents, globalConstituents, summary]);
+
+    // Compute full 35k+ underlying holdings clustering lazily ONLY when Holdings tab or stock filter is active
+    const holdingsLookThrough = useMemo(() => {
+        if (!needsHoldingsLookThrough) {
+            return EMPTY_HOLDINGS_LOOK_THROUGH;
+        }
+        const lookThroughInput = activeChartConstituents.map((item: any) => ({
+            symbol: item.symbol,
+            name: item.name,
+            type: item.type,
+            value: item.valueTarget ?? (item.value * (item.conversionRate || 1)),
+            currency: item.currency,
+            sector: item.sector,
+            country: item.country,
+            topHoldings: item.topHoldings ?? holdingsBySymbol?.[item.symbol] ?? null,
+        }));
+        return calculatePortfolioHoldingsLookThrough(lookThroughInput);
+    }, [needsHoldingsLookThrough, activeChartConstituents, holdingsBySymbol]);
 
     // On-demand X-Ray breakdowns (only resolved when user selects a Sector, Country, or Underlying Stock)
     const activeSectorBreakdown = useMemo(() => {
@@ -518,8 +714,8 @@ export default function AnalysisPage() {
 
     const selectedStock = useMemo<PortfolioHoldingStock | null>(() => {
         if (!interactiveFilters.stockKey) return null;
-        return chartAllocations.holdingsLookThrough.holdings.find(h => h.key === interactiveFilters.stockKey) || null;
-    }, [interactiveFilters.stockKey, chartAllocations.holdingsLookThrough.holdings]);
+        return holdingsLookThrough.holdings.find(h => h.key === interactiveFilters.stockKey) || null;
+    }, [interactiveFilters.stockKey, holdingsLookThrough.holdings]);
 
     // --- Layer 2: Interactive Filter Processing (For Table) ---
     const finalConstituents = useMemo(() => {
@@ -809,14 +1005,35 @@ export default function AnalysisPage() {
                                 isPreConverted={true}
                             />
                         ) : activeDimension === 'holdings' ? (
-                            <PortfolioHoldingsXRay
-                                result={chartAllocations.holdingsLookThrough}
-                                selectedStockKey={interactiveFilters.stockKey}
-                                onSelectStock={(stock, e) =>
-                                    handleDimensionSelect('stockKey', stock ? stock.key : null, e)
-                                }
-                                format={format}
-                            />
+                            isLoadingHoldings ? (
+                                <div className={styles.tabLoadingFallback} role="status">
+                                    Loading underlying ETF look-through holdings...
+                                </div>
+                            ) : activeHoldingsError ? (
+                                <div className={styles.tabLoadingFallback} role="alert">
+                                    <span>{activeHoldingsError}</span>
+                                    <button
+                                        type="button"
+                                        className={styles.clearBtn}
+                                        onClick={() => {
+                                            holdingsMemoryCache.delete(holdingsCacheKey);
+                                            setHoldingsError(null);
+                                            setHoldingsReloadSalt((s) => s + 1);
+                                        }}
+                                    >
+                                        Retry
+                                    </button>
+                                </div>
+                            ) : (
+                                <PortfolioHoldingsXRay
+                                    result={holdingsLookThrough}
+                                    selectedStockKey={interactiveFilters.stockKey}
+                                    onSelectStock={(stock, e) =>
+                                        handleDimensionSelect('stockKey', stock ? stock.key : null, e)
+                                    }
+                                    format={format}
+                                />
+                            )
                         ) : (
                             <AllocationChart
                                 key={activeDimension}
