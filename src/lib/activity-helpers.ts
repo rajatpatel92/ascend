@@ -58,6 +58,14 @@ export function isDripAlias(rawType: unknown): boolean {
 }
 
 /**
+ * Returns true when a raw type string normalizes to a stock split activity type.
+ */
+export function isSplitActivityType(rawType: unknown): boolean {
+    const normalized = normalizeActivityType(rawType);
+    return normalized === 'STOCK_SPLIT' || normalized === 'SPLIT';
+}
+
+/**
  * Builds a complete activity-type-to-behavior map with standard defaults.
  */
 export function buildBehaviorMap(activityTypes: Array<{ name: string; behavior: string }> = []): Map<string, string> {

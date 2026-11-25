@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert';
-import { buildBehaviorMap, isDripAlias, normalizeActivityType } from './activity-helpers.ts';
+import { buildBehaviorMap, isDripAlias, isSplitActivityType, normalizeActivityType } from './activity-helpers.ts';
 
 test('buildBehaviorMap maps DRIP to ADD by default', () => {
     const map = buildBehaviorMap([
@@ -41,4 +41,15 @@ test('normalizeActivityType handles standard aliases and preserves unknown/empty
     assert.strictEqual(normalizeActivityType('CUSTOM_TYPE'), 'CUSTOM_TYPE');
     assert.strictEqual(normalizeActivityType(''), '');
     assert.strictEqual(normalizeActivityType(null), '');
+});
+
+test('isSplitActivityType identifies SPLIT and STOCK_SPLIT variants safely', () => {
+    assert.strictEqual(isSplitActivityType('STOCK_SPLIT'), true);
+    assert.strictEqual(isSplitActivityType('SPLIT'), true);
+    assert.strictEqual(isSplitActivityType('stock split'), true);
+    assert.strictEqual(isSplitActivityType('stock-split'), true);
+    assert.strictEqual(isSplitActivityType('BUY'), false);
+    assert.strictEqual(isSplitActivityType(''), false);
+    assert.strictEqual(isSplitActivityType(null), false);
+    assert.strictEqual(isSplitActivityType(undefined), false);
 });
