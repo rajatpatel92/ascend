@@ -3,6 +3,7 @@ import { NextResponse, NextRequest } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { MarketDataService } from '@/lib/market-data';
 import { calculateXIRR, Transaction } from '@/lib/xirr';
+import { calculatePortfolioCAGR } from '@/lib/cagr';
 import { calculateLookThrough } from '@/lib/look-through';
 import {
     analyzeDividendHistory,
@@ -778,9 +779,17 @@ export async function GET(request: NextRequest) {
             value
         })).sort((a, b) => b.value - a.value);
 
-        // Calculate Total Growth Percent
+        // Calculate Total Growth Percent & Portfolio CAGR
         let totalGrowth = (totalValue - totalCostBasis) + totalLifetimeDividends + totalRealizedGain;
         const totalGrowthPercent = totalCostBasis > 0 ? (totalGrowth / totalCostBasis) * 100 : 0;
+        const portfolioCAGR = isPortfolioYoungerThan1Y
+            ? null
+            : calculatePortfolioCAGR({
+                totalCostBasis,
+                totalGrowth,
+                firstBuyDate: globalFirstBuyDate,
+                now: nowGlobal,
+            });
 
         // Convert to Target Currency
         let finalRate = 1;
@@ -923,6 +932,7 @@ export async function GET(request: NextRequest) {
             totalLifetimeDividends,
             totalRealizedGain,
             xirr: portfolioXIRR,
+            cagr: portfolioCAGR,
             isPortfolioYoungerThan1Y,
             lastUpdated: latestDataTimestamp,
             syncStatus: {

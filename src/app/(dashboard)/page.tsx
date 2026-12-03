@@ -49,6 +49,7 @@ interface PortfolioSummary {
   totalLifetimeDividends?: number;
   totalRealizedGain?: number;
   xirr: number | null;
+  cagr?: number | null;
   isPortfolioYoungerThan1Y?: boolean;
   allocationByType: AllocationItem[];
   allocationByAsset: AllocationItem[];
@@ -717,6 +718,15 @@ export default function Dashboard() {
             <div className={styles.kpiFooter}>
               <div className={styles.kpiFootDivider} />
               <div className={styles.kpiSubRow}>
+                <span>
+                  CAGR: <strong>
+                    {summary.isPortfolioYoungerThan1Y
+                      ? 'N/A (<1Y)'
+                      : summary.cagr !== null && summary.cagr !== undefined
+                        ? `${summary.cagr >= 0 ? '+' : ''}${(summary.cagr * 100).toFixed(2)}%`
+                        : 'N/A'}
+                  </strong>
+                </span>
                 <span>
                   Unrealized ROI: <strong>{metrics.unrealizedGainPercent >= 0 ? '+' : ''}{metrics.unrealizedGainPercent.toFixed(2)}%</strong>
                 </span>
