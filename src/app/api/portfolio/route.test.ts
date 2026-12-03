@@ -1002,4 +1002,70 @@ test('GET /api/portfolio', async (t) => {
             subT.mock.timers.reset();
         }
     });
+
+    await t.test('computes portfolio CAGR for portfolios older than 1 year and returns null when younger than 1 year', async (subT) => {
+        const fixedNow = new Date('2026-12-03T18:30:00.000Z');
+        const twoYearsAgo = new Date(fixedNow.getTime() - 2 * 365.25 * 24 * 60 * 60 * 1000);
+        subT.mock.timers.enable({ apis: ['Date'], now: fixedNow });
+
+        try {
+            mockGlobals.__mockPrisma.activityType.findMany = async () => [
+                { name: 'BUY', behavior: 'ADD' }
+            ];
+            mockGlobals.__mockPrisma.activity.findMany = async () => [
+                {
+                    id: 'long-term-buy',
+                    type: 'BUY',
+                    date: twoYearsAgo,
+                    quantity: 100,
+                    price: 100, // cost basis = 10,000
+                    fee: 0,
+                    currency: 'USD',
+                    investment: { symbol: 'VOO', name: 'Vanguard S&P 500 ETF', type: 'ETF', currencyCode: 'USD' },
+                    platform: { name: 'Questrade' },
+                    account: { id: 'acc-1', name: 'Rajat', type: 'RRSP' }
+                }
+            ];
+            mockGlobals.__mockMarketDataService.getPrice = async () => ({
+                price: 121, // value = 12,100 => +21% over 2 years => CAGR = 10% (0.10)
+                currency: 'USD',
+                regularMarketTime: fixedNow.toISOString(),
+                regularMarketChange: 0,
+                regularMarketChangePercent: 0
+            });
+
+            const res = await GET(new Request('http://localhost/api/portfolio?currency=USD') as Parameters<typeof GET>[0]);
+            assert.strictEqual(res.status, 200);
+            const data = await res.json();
+
+            assert.strictEqual(data.isPortfolioYoungerThan1Y, false);
+            assert.ok(typeof data.cagr === 'number');
+            assert.ok(Math.abs(data.cagr - 0.1) < 1e-6);
+
+            // Now test a <1Y portfolio
+            mockGlobals.__mockPrisma.activity.findMany = async () => [
+                {
+                    id: 'recent-buy',
+                    type: 'BUY',
+                    date: new Date('2026-09-01T00:00:00.000Z'),
+                    quantity: 100,
+                    price: 100,
+                    fee: 0,
+                    currency: 'USD',
+                    investment: { symbol: 'VOO', name: 'Vanguard S&P 500 ETF', type: 'ETF', currencyCode: 'USD' },
+                    platform: { name: 'Questrade' },
+                    account: { id: 'acc-1', name: 'Rajat', type: 'RRSP' }
+                }
+            ];
+
+            const youngRes = await GET(new Request('http://localhost/api/portfolio?currency=USD') as Parameters<typeof GET>[0]);
+            assert.strictEqual(youngRes.status, 200);
+            const youngData = await youngRes.json();
+
+            assert.strictEqual(youngData.isPortfolioYoungerThan1Y, true);
+            assert.strictEqual(youngData.cagr, null);
+        } finally {
+            subT.mock.timers.reset();
+        }
+    });
 });
