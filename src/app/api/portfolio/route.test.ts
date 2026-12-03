@@ -915,4 +915,91 @@ test('GET /api/portfolio', async (t) => {
         assert.strictEqual(withHoldingsData.constituents[0].topHoldings.length, 1);
         assert.strictEqual(withHoldingsData.constituents[0].topHoldings[0].ticker, 'NVDA');
     });
+
+    await t.test('calculates true 1D portfolio impact for symbols purchased today within day movement', async (subT) => {
+        const fixedNow = new Date('2026-12-03T18:30:00.000Z');
+        subT.mock.timers.enable({ apis: ['Date'], now: fixedNow });
+
+        try {
+            mockGlobals.__mockPrisma.activityType.findMany = async () => [
+                { name: 'BUY', behavior: 'ADD' },
+                { name: 'SELL', behavior: 'REMOVE' }
+            ];
+            mockGlobals.__mockPrisma.activity.findMany = async () => [
+                {
+                    id: 'new-today',
+                    type: 'BUY',
+                    date: new Date('2026-12-03T00:00:00.000Z'),
+                    quantity: 100,
+                    price: 108, // Bought today within [100, 110]
+                    fee: 0,
+                    currency: 'USD',
+                    investment: { symbol: 'NVDA', name: 'NVIDIA Corp', type: 'EQUITY', currencyCode: 'USD' },
+                    platform: { name: 'Questrade' },
+                    account: { id: 'acc-1', name: 'Rajat', type: 'TFSA' }
+                },
+                {
+                    id: 'held-prior',
+                    type: 'BUY',
+                    date: new Date('2026-10-01T00:00:00.000Z'),
+                    quantity: 50,
+                    price: 180,
+                    fee: 0,
+                    currency: 'USD',
+                    investment: { symbol: 'AAPL', name: 'Apple Inc.', type: 'EQUITY', currencyCode: 'USD' },
+                    platform: { name: 'Questrade' },
+                    account: { id: 'acc-1', name: 'Rajat', type: 'TFSA' }
+                }
+            ];
+
+            mockGlobals.__mockMarketDataService.getPrice = async (symbol: string) => {
+                if (symbol === 'NVDA') {
+                    return {
+                        price: 110,
+                        currency: 'USD',
+                        regularMarketTime: fixedNow.toISOString(),
+                        regularMarketChange: 10,
+                        regularMarketChangePercent: 10
+                    };
+                }
+                if (symbol === 'AAPL') {
+                    return {
+                        price: 200,
+                        currency: 'USD',
+                        regularMarketTime: fixedNow.toISOString(),
+                        regularMarketChange: 5,
+                        regularMarketChangePercent: 2.56
+                    };
+                }
+                return null;
+            };
+
+            const res = await GET(new Request('http://localhost/api/portfolio?currency=USD') as Parameters<typeof GET>[0]);
+            assert.strictEqual(res.status, 200);
+            const data = await res.json();
+
+            const nvda = data.constituents.find((c: { symbol: string }) => c.symbol === 'NVDA');
+            const aapl = data.constituents.find((c: { symbol: string }) => c.symbol === 'AAPL');
+
+            // NVDA bought today at 108, now 110 => 100 * (110 - 108) = 200 (not 100 * 10 = 1000)
+            assert.strictEqual(nvda.dayChange.absolute, 200);
+            assert.strictEqual(nvda.dayChange.absoluteTarget, 200);
+            assert.strictEqual(nvda.dayChange.percent, 10);
+
+            // AAPL held prior to today => 50 * 5 = 250
+            assert.strictEqual(aapl.dayChange.absolute, 250);
+            assert.strictEqual(aapl.dayChange.absoluteTarget, 250);
+
+            // Total portfolio dayChange matches sum of true constituent impacts (200 + 250 = 450)
+            assert.strictEqual(data.dayChange, 450);
+
+            // Top Movers ranks AAPL (impact 250) ahead of NVDA (impact 200)
+            assert.strictEqual(data.topMovers[0].symbol, 'AAPL');
+            assert.strictEqual(data.topMovers[0].dayChange.absolute, 250);
+            assert.strictEqual(data.topMovers[1].symbol, 'NVDA');
+            assert.strictEqual(data.topMovers[1].dayChange.absolute, 200);
+        } finally {
+            subT.mock.timers.reset();
+        }
+    });
 });

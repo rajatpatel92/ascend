@@ -10,6 +10,7 @@ import {
     type PortfolioActivityLike
 } from '@/lib/dividend-estimator';
 import { ACTIVE_QUANTITY_EPSILON, buildBehaviorMap } from '@/lib/activity-helpers';
+import { calculateHoldingDayChange } from '@/lib/day-change';
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 import { auth } from '@/auth';
 import { requireAuth } from '@/lib/api-auth';
@@ -397,7 +398,17 @@ export async function GET(request: NextRequest) {
 
                 const avgBuyPrice = hasActiveHolding ? costBasis / data.quantity : 0;
                 const value = hasActiveHolding ? data.quantity * price : 0;
-                const dayChange = hasActiveHolding ? data.quantity * regularMarketChange : 0;
+                const dayChange = hasActiveHolding
+                    ? calculateHoldingDayChange({
+                        quantity: data.quantity,
+                        price,
+                        regularMarketChange,
+                        regularMarketTime: marketData?.regularMarketTime,
+                        activities: symbolActivities,
+                        behaviorMap,
+                        now: nowGlobal,
+                    })
+                    : 0;
 
                 // Add Current Value as "Inflow" for XIRR
                 if (hasActiveHolding) {
