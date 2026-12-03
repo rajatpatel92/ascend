@@ -99,8 +99,8 @@ export default function TopMovers({ constituents, portfolioTotalValue, portfolio
         );
     }
 
-    const renderMoverRow = (c: any, isGain: boolean) => {
-        const badgeClass = isGain ? styles.positive : styles.negative;
+    const renderMoverRow = (c: any) => {
+        const badgeClass = c.changePercent >= 0 ? styles.positive : styles.negative;
         const absSign = c.impactAbsTarget > 0 ? '+' : '';
         const pctSign = c.changePercent > 0 ? '+' : '';
         const impactSign = c.impactPercent > 0 ? '+' : '';
@@ -185,7 +185,7 @@ export default function TopMovers({ constituents, portfolioTotalValue, portfolio
                         {gainers.length > 0 ? (
                             <ul className={styles.list}>
                                 <AnimatePresence initial={false}>
-                                    {gainers.map(c => renderMoverRow(c, true))}
+                                    {gainers.map(c => renderMoverRow(c))}
                                 </AnimatePresence>
                             </ul>
                         ) : (
@@ -197,7 +197,7 @@ export default function TopMovers({ constituents, portfolioTotalValue, portfolio
                         {losers.length > 0 ? (
                             <ul className={styles.list}>
                                 <AnimatePresence initial={false}>
-                                    {losers.map(c => renderMoverRow(c, false))}
+                                    {losers.map(c => renderMoverRow(c))}
                                 </AnimatePresence>
                             </ul>
                         ) : (
