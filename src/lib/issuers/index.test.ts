@@ -3,6 +3,11 @@ import assert from 'node:assert';
 import { deflateRawSync } from 'node:zlib';
 import { calculateLookThrough } from '../look-through.ts';
 import { prepareCountryMapData } from '../world-map.ts';
+import {
+    CIBC_MORNINGSTAR_TOKEN_URL,
+    MORNINGSTAR_MULTI_SECURITIES_URL,
+    resetCibcCachesForTests,
+} from './cibc.ts';
 import { resetHostCircuitBreakersForTests } from './http.ts';
 import { REGISTERED_ISSUER_ADAPTERS, resolveIssuerAllocations } from './index.ts';
 
@@ -89,12 +94,13 @@ function buildMinimalXlsx(rows: Array<Array<string | number>>): Buffer {
 describe('REGISTERED_ISSUER_ADAPTERS multi-issuer integration', () => {
     beforeEach(() => {
         resetHostCircuitBreakersForTests();
+        resetCibcCachesForTests();
     });
 
-    test('exports all four issuer adapters and dispatches Vanguard, BMO, TD into look-through and world map', async () => {
+    test('exports all five issuer adapters and dispatches Vanguard, BMO, TD, CIBC into look-through and world map', async () => {
         assert.deepStrictEqual(
             REGISTERED_ISSUER_ADAPTERS.map((a) => a.id),
-            ['ishares', 'vanguard', 'bmo', 'td']
+            ['ishares', 'vanguard', 'bmo', 'td', 'cibc']
         );
 
         const mockZea = buildMinimalXlsx([
@@ -130,10 +136,72 @@ describe('REGISTERED_ISSUER_ADAPTERS multi-issuer integration', () => {
                     { status: 200 }
                 );
             }
+            if (url === CIBC_MORNINGSTAR_TOKEN_URL) {
+                const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
+                const payload = Buffer.from(
+                    JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 600 })
+                ).toString('base64url');
+                return new Response(
+                    JSON.stringify({ access_token: `${header}.${payload}.fakesig` }),
+                    { status: 200, headers: { 'content-type': 'application/json' } }
+                );
+            }
+            if (url.startsWith(MORNINGSTAR_MULTI_SECURITIES_URL)) {
+                return new Response(
+                    JSON.stringify([
+                        {
+                            Id: '0P0001M12L',
+                            Portfolios: [
+                                {
+                                    Date: '2026-11-15',
+                                    AssetAllocations: [
+                                        {
+                                            Type: 'MorningstarUSA5',
+                                            SalePosition: 'N',
+                                            BreakdownValues: [
+                                                { Type: '1', Value: 100 },
+                                                { Type: '3', Value: 0 },
+                                                { Type: '4', Value: 0 },
+                                            ],
+                                        },
+                                    ],
+                                    CountryExposure: [
+                                        {
+                                            Type: 'Equity',
+                                            SalePosition: 'N',
+                                            BreakdownValues: [{ Type: 'USA', Value: 100 }],
+                                        },
+                                    ],
+                                    GlobalStockSectorBreakdown: [
+                                        {
+                                            Type: 'Equity',
+                                            SalePosition: 'N',
+                                            BreakdownValues: [{ Type: '311', Value: 100 }],
+                                        },
+                                    ],
+                                    HoldingAggregates: [{ SalePosition: 'N', NumberOfHoldings: 1 }],
+                                    Holdings: [
+                                        {
+                                            SecurityName: 'Apple Inc',
+                                            HoldingType: 'E',
+                                            Weighting: 100,
+                                            Ticker: 'AAPL',
+                                            ISIN: 'US0378331005',
+                                            Country: 'USA',
+                                            Sector: '311',
+                                        },
+                                    ],
+                                },
+                            ],
+                        },
+                    ]),
+                    { status: 200, headers: { 'content-type': 'application/json' } }
+                );
+            }
             return new Response('Not Found', { status: 404 });
         };
 
-        const [vfv, zea, tec, quu] = await Promise.all([
+        const [vfv, zea, tec, cuei, quu] = await Promise.all([
             resolveIssuerAllocations({
                 symbol: 'VFV.TO',
                 quoteType: 'ETF',
@@ -153,6 +221,12 @@ describe('REGISTERED_ISSUER_ADAPTERS multi-issuer integration', () => {
                 fetchFn: mockFetch,
             }),
             resolveIssuerAllocations({
+                symbol: 'CUEI.TO',
+                quoteType: 'ETF',
+                fundName: 'CIBC U.S. Equity Index ETF',
+                fetchFn: mockFetch,
+            }),
+            resolveIssuerAllocations({
                 symbol: 'QUU.TO',
                 quoteType: 'ETF',
                 fundName: 'Mackenzie US Large Cap Equity Index ETF',
@@ -163,6 +237,7 @@ describe('REGISTERED_ISSUER_ADAPTERS multi-issuer integration', () => {
         assert.strictEqual(vfv?.providerId, 'vanguard');
         assert.strictEqual(zea?.providerId, 'bmo');
         assert.strictEqual(tec?.providerId, 'td');
+        assert.strictEqual(cuei?.providerId, 'cibc');
         assert.strictEqual(quu, null);
 
         const lookThrough = calculateLookThrough([
@@ -187,16 +262,23 @@ describe('REGISTERED_ISSUER_ADAPTERS multi-issuer integration', () => {
                 countryAllocations: tec?.countryAllocations,
                 sectorAllocations: tec?.sectorAllocations,
             },
+            {
+                symbol: 'CUEI.TO',
+                type: 'ETF',
+                value: 1000,
+                countryAllocations: cuei?.countryAllocations,
+                sectorAllocations: cuei?.sectorAllocations,
+            },
         ]);
 
         const countryMap = Object.fromEntries(lookThrough.byCountry.map((c) => [c.name, c.value]));
-        assert.strictEqual(countryMap['United States'], 1900);
+        assert.strictEqual(countryMap['United States'], 2900);
         assert.strictEqual(countryMap['Japan'], 600);
         assert.strictEqual(countryMap['Denmark'], 500);
 
         const mapData = prepareCountryMapData(lookThrough.countryDetails);
         assert.strictEqual(mapData.items.length, 3);
         assert.strictEqual(mapData.byCanonicalName.size, 3);
-        assert.strictEqual(mapData.totalValue, 3000);
+        assert.strictEqual(mapData.totalValue, 4000);
     });
 });

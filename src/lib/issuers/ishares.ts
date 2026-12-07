@@ -1,4 +1,5 @@
 import { normalizeCountryName, normalizeSectorName } from '../look-through.ts';
+import { KNOWN_CIBC_ETF_SEC_IDS, resolveCibcTickerCandidates } from './cibc.ts';
 import {
     emitIssuerDiagnostic,
     fetchViaNodeHttp,
@@ -686,7 +687,17 @@ export const isharesAdapter: EtfIssuerAdapter = {
             );
         }
 
-        if (regionInfo.searchTerms.some((t) => NON_ISHARES_TICKER_EXCLUSIONS.has(t) || /^Z[A-Z0-9.-]*$/.test(t))) {
+        if (
+            regionInfo.searchTerms.some(
+                (t) =>
+                    NON_ISHARES_TICKER_EXCLUSIONS.has(t) ||
+                    /^Z[A-Z0-9.-]*$/.test(t) ||
+                    Boolean(KNOWN_CIBC_ETF_SEC_IDS[t])
+            ) ||
+            (resolveCibcTickerCandidates(ctx.symbol) ?? []).some((c) =>
+                Boolean(KNOWN_CIBC_ETF_SEC_IDS[c])
+            )
+        ) {
             return false;
         }
 

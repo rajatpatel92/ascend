@@ -243,6 +243,22 @@ describe('iShares direct-issuer adapter', () => {
                 isharesAdapter.canHandle({ symbol: 'ZEA.TO', quoteType: 'ETF' }),
                 false
             );
+            assert.strictEqual(
+                isharesAdapter.canHandle({ symbol: 'CUEI.TO', quoteType: 'ETF' }),
+                false
+            );
+            assert.strictEqual(
+                isharesAdapter.canHandle({ symbol: 'CUDC-F.TO', quoteType: 'ETF' }),
+                false
+            );
+            assert.strictEqual(
+                isharesAdapter.canHandle({ symbol: 'CTUE-U.TO', quoteType: 'ETF' }),
+                false
+            );
+            assert.strictEqual(
+                isharesAdapter.canHandle({ symbol: 'CDZ.TO', quoteType: 'ETF' }),
+                true
+            );
         });
     });
 

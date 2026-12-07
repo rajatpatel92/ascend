@@ -924,7 +924,7 @@ function AnalysisContent() {
                                     })}
                                 </ul>
                             </section>
-                        ) : (sectorAllocations.length > 0 || /\b(etf|ishares|vanguard|bmo|index|fund|trust)\b/i.test(data.name || '')) && (
+                        ) : (sectorAllocations.length > 0 || /\b(etf|ishares|vanguard|bmo|td|cibc|index|fund|trust)\b/i.test(data.name || '')) && (
                             <section className={styles.detailCard}>
                                 <div className={styles.detailCardHeader}>
                                     <h2 className={styles.detailCardTitle}>Geographic Exposure</h2>
@@ -942,7 +942,7 @@ function AnalysisContent() {
                         {(normalizedTopHoldings.length > 0 ||
                             sectorAllocations.length > 0 ||
                             countryAllocations.length > 0 ||
-                            /\b(etf|ishares|vanguard|bmo|index|fund|trust)\b/i.test(data.name || '')) && (() => {
+                            /\b(etf|ishares|vanguard|bmo|td|cibc|index|fund|trust)\b/i.test(data.name || '')) && (() => {
                             const isYahooSource =
                                 normalizedTopHoldings.length > 0 &&
                                 normalizedTopHoldings.every(({ entry }) => entry.source === 'yahoo');

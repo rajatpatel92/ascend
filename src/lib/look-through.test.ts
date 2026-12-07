@@ -5,6 +5,7 @@ import {
     normalizeSectorName,
     normalizeCountryName,
     resolveIso2CountryName,
+    resolveIso3CountryName,
     constituentHasSectorExposure,
     constituentHasCountryExposure
 } from './look-through.ts';
@@ -78,6 +79,11 @@ describe('look-through utility', () => {
             assert.strictEqual(resolveIso2CountryName('US'), 'United States');
             assert.strictEqual(resolveIso2CountryName('ca'), 'Canada');
             assert.strictEqual(resolveIso2CountryName('tw'), 'Taiwan');
+            assert.strictEqual(resolveIso2CountryName('CI'), 'Ivory Coast');
+            assert.strictEqual(resolveIso2CountryName('cd'), 'Democratic Republic of the Congo');
+            assert.strictEqual(resolveIso2CountryName('rs'), 'Serbia');
+            assert.strictEqual(resolveIso2CountryName('mc'), 'Monaco');
+            assert.strictEqual(resolveIso2CountryName('zw'), 'Zimbabwe');
             assert.strictEqual(resolveIso2CountryName('KY'), null);
             assert.strictEqual(resolveIso2CountryName('BM'), null);
             assert.strictEqual(resolveIso2CountryName('XS'), null);
@@ -85,6 +91,47 @@ describe('look-through utility', () => {
             assert.strictEqual(resolveIso2CountryName('ZZ'), null);
             assert.strictEqual(resolveIso2CountryName('USA'), null);
             assert.strictEqual(resolveIso2CountryName(null), null);
+        });
+
+        test('resolves sovereign ISO3 codes with trimming and case-insensitivity and rejects offshore/supranational/invalid codes', () => {
+            assert.strictEqual(resolveIso3CountryName('USA'), 'United States');
+            assert.strictEqual(resolveIso3CountryName('gbr'), 'United Kingdom');
+            assert.strictEqual(resolveIso3CountryName('  Che\t'), 'Switzerland');
+            assert.strictEqual(resolveIso3CountryName('JPN'), 'Japan');
+            assert.strictEqual(resolveIso3CountryName('kor'), 'South Korea');
+            assert.strictEqual(resolveIso3CountryName('twn'), 'Taiwan');
+            assert.strictEqual(resolveIso3CountryName('IND'), 'India');
+            assert.strictEqual(resolveIso3CountryName('BRA'), 'Brazil');
+            assert.strictEqual(resolveIso3CountryName('ARE'), 'United Arab Emirates');
+            assert.strictEqual(resolveIso3CountryName('FRO'), 'Faroe Islands');
+            assert.strictEqual(resolveIso3CountryName('AGO'), 'Angola');
+            assert.strictEqual(resolveIso3CountryName('civ'), 'Ivory Coast');
+            assert.strictEqual(resolveIso3CountryName('COD'), 'Democratic Republic of the Congo');
+            assert.strictEqual(resolveIso3CountryName('COG'), 'Congo');
+            assert.strictEqual(resolveIso3CountryName('SRB'), 'Serbia');
+            assert.strictEqual(resolveIso3CountryName('mac'), 'Macau');
+            assert.strictEqual(resolveIso3CountryName('MCO'), 'Monaco');
+            assert.strictEqual(resolveIso3CountryName('TTO'), 'Trinidad and Tobago');
+            assert.strictEqual(resolveIso3CountryName('zwe'), 'Zimbabwe');
+
+            assert.strictEqual(resolveIso3CountryName('BMU'), null);
+            assert.strictEqual(resolveIso3CountryName('CYM'), null);
+            assert.strictEqual(resolveIso3CountryName('JEY'), null);
+            assert.strictEqual(resolveIso3CountryName('MHL'), null);
+            assert.strictEqual(resolveIso3CountryName('VGB'), null);
+            assert.strictEqual(resolveIso3CountryName('GGY'), null);
+            assert.strictEqual(resolveIso3CountryName('IMN'), null);
+            assert.strictEqual(resolveIso3CountryName('XSN'), null);
+            assert.strictEqual(resolveIso3CountryName('ZZZ'), null);
+            assert.strictEqual(resolveIso3CountryName('EUU'), null);
+
+            assert.strictEqual(resolveIso3CountryName(null), null);
+            assert.strictEqual(resolveIso3CountryName(undefined), null);
+            assert.strictEqual(resolveIso3CountryName(''), null);
+            assert.strictEqual(resolveIso3CountryName('   '), null);
+            assert.strictEqual(resolveIso3CountryName('US'), null);
+            assert.strictEqual(resolveIso3CountryName('123'), null);
+            assert.strictEqual(resolveIso3CountryName('USAA'), null);
         });
 
         test('handles empty or null country', () => {
