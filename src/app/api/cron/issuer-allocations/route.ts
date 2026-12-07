@@ -25,7 +25,7 @@ interface PushAllocationItem {
 }
 
 const FUND_NAME_HINT_PATTERN =
-    /\b(etf|ishares|vanguard|bmo|invesco|spdr|schwab|fidelity|purpose|global x|horizons|td |rbc |index|fund|trust|portfolio)\b/i;
+    /\b(etf|ishares|vanguard|bmo|invesco|spdr|schwab|fidelity|purpose|global x|horizons|td |rbc |cibc|avantis|index|fund|trust|portfolio)\b/i;
 
 async function isAuthorizedRequest(request: Request): Promise<boolean> {
     const url = new URL(request.url);

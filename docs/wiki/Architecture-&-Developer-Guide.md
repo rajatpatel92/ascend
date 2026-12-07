@@ -109,7 +109,7 @@ Groups portfolio history and intraday valuation points by account owner (`1D` / 
 
 ### G. Direct-Issuer ETF Adapters (`src/lib/issuers/*`)
 Retrieves official fund fact-sheet allocations (sectors, countries, and up to `MAX_UNDERLYING_HOLDINGS = 15,000` underlying holdings) directly from ETF issuers:
-* **Supported Issuers**: **iShares / BlackRock** (`ishares.ts`, US & CA), **Vanguard** (`vanguard.ts`, US JSON/API + Canada GraphQL with CA-to-US wrapper fallback such as `VFV.TO → VOO` and FX-hedge exclusion), **BMO** (`bmo.ts`, XLSX/CSV & JSON), and **TD Asset Management** (`td.ts`, SSR HTML `fundcard`).
+* **Supported Issuers**: **iShares / BlackRock** (`ishares.ts`, US & CA), **Vanguard** (`vanguard.ts`, US JSON/API + Canada GraphQL with CA-to-US wrapper fallback such as `VFV.TO → VOO` and FX-hedge exclusion), **BMO** (`bmo.ts`, XLSX/CSV & JSON), **TD Asset Management** (`td.ts`, SSR HTML `fundcard`), and **CIBC Asset Management** (`cibc.ts`, Morningstar snapshot + daily XLSX full-holdings backstop).
 * **Hardened Transport (`http.ts`)**: Includes session cookie persistence, automatic IPv4 `node:https` retry on transient DNS/socket failures, and a fail-fast per-host circuit breaker. Yahoo Finance refreshes preserve richer direct-issuer `countryAllocations` and `topHoldings` already stored in `MarketDataCache`.
 
 ### H. FIRE Profiles (`src/lib/fire-profiles.ts`) & Settings Navigation (`src/lib/settings-nav.ts`)

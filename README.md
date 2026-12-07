@@ -31,7 +31,7 @@ A comprehensive, self-hosted, multi-currency portfolio management platform desig
   - **Benchmark Comparison & Wealth Evolution**: Normalized index comparisons (custom benchmarks supported) plus net contribution and dividend growth charts.
   - **Asset Deep-Dive (`/analysis/[symbol]`)**: Cost-basis average price overlay (`avgPriceHistory`), account distribution, side-by-side ETF **Geographic Exposure** and **Underlying Holdings** cards (both `$` and `%`), DRIP reinvestment stats, and per-symbol CSV export.
 - **Direct-Issuer ETF Look-Through Engine**:
-  - Dedicated adapters for **iShares**, **Vanguard** (with CA-to-US wrapper fallback), **BMO**, and **TD Asset Management** fetch fund sector, country, and full constituent holdings (up to `15,000` positions per fund, keeping dual-class shares separate).
+  - Dedicated adapters for **iShares**, **Vanguard** (with CA-to-US wrapper fallback), **BMO**, **TD Asset Management**, and **CIBC Asset Management** (Morningstar snapshot + daily XLSX full-holdings backstop) fetch fund sector, country, and full constituent holdings (up to `15,000` positions per fund, keeping dual-class shares separate).
   - Supports external gzip-batched ingestion via `/api/cron/issuer-allocations`, `scripts/push-issuer-allocations.ts`, and `deploy/k8s/issuer-allocations-cronjob.yaml`.
 - **FIRE Independence Planner**:
   - Dual mathematical simulation modes (`FIXED_RATE` & `FIXED_HORIZON`), monthly compound inflation, lifestyle sustainability checks, **Saved FIRE Profiles**, and collapsible simulation studio.

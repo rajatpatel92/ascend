@@ -117,5 +117,5 @@ MANUAL_REFRESH_COOLDOWN_MS=15000
 INCREMENTAL_SYNC_BATCH_SIZE=20
 ```
 
-* **External Direct-Issuer Cron (`scripts/push-issuer-allocations.ts` & `deploy/k8s/issuer-allocations-cronjob.yaml`)**: Runs direct-issuer ETF adapters (**iShares**, **Vanguard**, **BMO**, **TD**) from a residential/cluster job and pushes gzip-batched fund exposures & underlying holdings to `/api/cron/issuer-allocations` using `ASCEND_URL` and `CRON_SECRET`.
+* **External Direct-Issuer Cron (`scripts/push-issuer-allocations.ts` & `deploy/k8s/issuer-allocations-cronjob.yaml`)**: Runs direct-issuer ETF adapters (**iShares**, **Vanguard**, **BMO**, **TD**, **CIBC Asset Management**) from a residential/cluster job and pushes gzip-batched fund exposures & underlying holdings to `/api/cron/issuer-allocations` using `ASCEND_URL` and `CRON_SECRET`.
 * **Timing-Safe Validation**: `MCP_API_KEY` and `CRON_SECRET` are verified with `crypto.timingSafeEqual` (`src/lib/api-auth.ts`) to prevent timing side-channel leaks.
