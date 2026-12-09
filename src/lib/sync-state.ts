@@ -11,7 +11,22 @@ export interface SyncStatsSnapshot {
     total: number;
     success: number;
     failed: number;
+    skipped?: number;
 }
+
+export interface SyncRunLogSnapshot {
+    runType: 'full' | 'incremental';
+    startedAt: string;
+    finishedAt: string | null;
+    status: 'running' | 'completed' | 'failed';
+    stats: SyncStatsSnapshot | null;
+    error: string | null;
+    lines: string[];
+    truncated: boolean;
+}
+
+export const MAX_SYNC_RUN_LOG_LINES = 5_000;
+export const MAX_SYNC_LOG_LINE_LENGTH = 2_000;
 
 export type BackgroundPriceRunner = (symbols: string[]) => Promise<number>;
 
@@ -23,6 +38,7 @@ export interface GlobalSyncState {
     lastSyncError: string | null;
     lastIncrementalStats: SyncStatsSnapshot | null;
     lastFullSyncStats: SyncStatsSnapshot | null;
+    lastFullSyncLog: SyncRunLogSnapshot | null;
     incrementalScopeCooldowns: Map<string, { syncedAt: Date; stats: SyncStatsSnapshot }>;
     throttlerStatus: ThrottlerStatusSnapshot;
     pendingBackgroundSymbols: Set<string>;
@@ -48,6 +64,7 @@ export function getSyncState(): GlobalSyncState {
             lastSyncError: null,
             lastIncrementalStats: null,
             lastFullSyncStats: null,
+            lastFullSyncLog: null,
             incrementalScopeCooldowns: new Map(),
             throttlerStatus: {
                 isRateLimited: false,
@@ -177,6 +194,99 @@ export function enqueueBackgroundPriceSync(symbols: string[]): void {
     state.backgroundBatchTimer = timer;
 }
 
+export function beginFullSyncRunLog(
+    startedAt: Date = new Date(),
+    options: { publishImmediately?: boolean } = {}
+): SyncRunLogSnapshot {
+    const state = getSyncState();
+    const run: SyncRunLogSnapshot = {
+        runType: 'full',
+        startedAt: startedAt.toISOString(),
+        finishedAt: null,
+        status: 'running',
+        stats: null,
+        error: null,
+        lines: [],
+        truncated: false,
+    };
+    if (options.publishImmediately !== false) {
+        state.lastFullSyncLog = run;
+    }
+    return run;
+}
+
+export function publishFullSyncRunLog(run: SyncRunLogSnapshot): void {
+    getSyncState().lastFullSyncLog = run;
+}
+
+export function appendFullSyncRunLogLine(run: SyncRunLogSnapshot, message: string, now: Date = new Date()): void {
+    if (run.lines.length >= MAX_SYNC_RUN_LOG_LINES) {
+        run.truncated = true;
+        return;
+    }
+    let clean = typeof message === 'string' ? message.replace(/[\r\n]+/g, ' ').trim() : String(message);
+    if (!clean) return;
+    if (clean.length > MAX_SYNC_LOG_LINE_LENGTH) {
+        clean = `${clean.slice(0, MAX_SYNC_LOG_LINE_LENGTH)}... [truncated]`;
+    }
+    run.lines.push(`[${now.toISOString()}] ${clean}`);
+}
+
+export function finishFullSyncRunLog(
+    run: SyncRunLogSnapshot,
+    outcome: {
+        status: 'completed' | 'failed';
+        stats?: SyncStatsSnapshot | null;
+        error?: string | null;
+        finishedAt?: Date;
+    }
+): void {
+    run.status = outcome.status;
+    run.finishedAt = (outcome.finishedAt ?? new Date()).toISOString();
+    if (outcome.stats !== undefined) {
+        run.stats = outcome.stats ? { ...outcome.stats } : null;
+    }
+    if (outcome.error !== undefined) {
+        run.error = outcome.error
+            ? outcome.error.replace(/[\r\n]+/g, ' ').trim().slice(0, MAX_SYNC_LOG_LINE_LENGTH)
+            : null;
+    }
+}
+
+export function getLastFullSyncLogSnapshot(): SyncRunLogSnapshot | null {
+    const log = getSyncState().lastFullSyncLog;
+    if (!log) return null;
+    return {
+        ...log,
+        stats: log.stats ? { ...log.stats } : null,
+        lines: [...log.lines],
+    };
+}
+
+export function formatSyncRunLogText(snapshot: SyncRunLogSnapshot): string {
+    const statsSummary = snapshot.stats
+        ? `total=${snapshot.stats.total}, success=${snapshot.stats.success}, failed=${snapshot.stats.failed}${
+              typeof snapshot.stats.skipped === 'number' ? `, skipped=${snapshot.stats.skipped}` : ''
+          }`
+        : 'n/a';
+    const sanitizedError = snapshot.error
+        ? snapshot.error.replace(/[\r\n]+/g, ' ').trim()
+        : null;
+    const headerLines = [
+        '=== Ascend Market Data Sync Log ===',
+        `Run Type: ${snapshot.runType}`,
+        `Status: ${snapshot.status}`,
+        `Started At: ${snapshot.startedAt}`,
+        `Finished At: ${snapshot.finishedAt ?? '(in progress)'}`,
+        `Summary: ${statsSummary}`,
+        ...(sanitizedError ? [`Last Error: ${sanitizedError}`] : []),
+        `Log Lines: ${snapshot.lines.length}${snapshot.truncated ? ` (truncated at ${MAX_SYNC_RUN_LOG_LINES})` : ''}`,
+        '===================================',
+        '',
+    ];
+    return `${headerLines.join('\n')}${snapshot.lines.join('\n')}\n`;
+}
+
 export function resetSyncStateForTests(): void {
     const state = getSyncState();
     if (state.backgroundBatchTimer) {
@@ -190,6 +300,7 @@ export function resetSyncStateForTests(): void {
     state.lastSyncError = null;
     state.lastIncrementalStats = null;
     state.lastFullSyncStats = null;
+    state.lastFullSyncLog = null;
     if (state.incrementalScopeCooldowns instanceof Map) {
         state.incrementalScopeCooldowns.clear();
     } else {

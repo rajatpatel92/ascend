@@ -1,11 +1,12 @@
 import { beforeEach, describe, test } from 'node:test';
 import assert from 'node:assert';
 import { resetHostCircuitBreakersForTests } from './http.ts';
-import { parseTdFundCardHtml, resolveTdTickerCandidates, tdAdapter } from './td.ts';
+import { resetTdCachesForTests, parseTdFundCardHtml, resolveTdTickerCandidates, tdAdapter } from './td.ts';
 
 describe('TD Asset Management Canada direct-issuer adapter', () => {
     beforeEach(() => {
         resetHostCircuitBreakersForTests();
+        resetTdCachesForTests();
     });
 
     test('canHandle filters out TD Bank common stock, QUU.TO, and non-CA symbols', () => {
@@ -248,5 +249,139 @@ describe('TD Asset Management Canada direct-issuer adapter', () => {
         assert.deepStrictEqual(inferredRes.countryAllocations, [{ 'United States': 1 }]);
         assert.ok(inferredRes.sectorAllocations && inferredRes.sectorAllocations.length === 2);
         assert.strictEqual(inferredRes.topHoldings?.length, 1);
+    });
+
+    test('drills down TD fund-of-funds (TEQT.TO) into underlying child TD ETF stocks', async () => {
+        const teqtHtml = `
+            <html>
+                <head><title>TD All-Equity ETF Portfolio (TEQT) | TDAM</title></head>
+                <body>
+                    <h3>Fund Geography</h3>
+                    <div>United States</div><div>60.00%</div>
+                    <div>Canada</div><div>40.00%</div>
+                    <h3>Top Ten Holdings</h3>
+                    <div>TD U.S. Equity Index ETF (TPU)</div><div>60.00%</div>
+                    <div>TD Canadian Equity Index ETF (TTP)</div><div>40.00%</div>
+                </body>
+            </html>
+        `;
+        const tpuHtml = `
+            <html>
+                <head><title>TD U.S. Equity Index ETF (TPU) | TDAM</title></head>
+                <body>
+                    <h3>Fund Geography</h3>
+                    <div>United States</div><div>100.00%</div>
+                    <h3>Top Ten Holdings</h3>
+                    <div>Apple Inc</div><div>10.00%</div>
+                    <div>Microsoft Corp</div><div>8.00%</div>
+                </body>
+            </html>
+        `;
+        const ttpHtml = `
+            <html>
+                <head><title>TD Canadian Equity Index ETF (TTP) | TDAM</title></head>
+                <body>
+                    <h3>Fund Geography</h3>
+                    <div>Canada</div><div>100.00%</div>
+                    <h3>Top Ten Holdings</h3>
+                    <div>Royal Bank of Canada</div><div>7.50%</div>
+                </body>
+            </html>
+        `;
+
+        const mockFetch: typeof fetch = async (input) => {
+            const url = String(input);
+            if (url.includes('fundId=7418')) return new Response(teqtHtml, { status: 200 });
+            if (url.includes('fundId=6902')) return new Response(tpuHtml, { status: 200 });
+            if (url.includes('fundId=6901')) return new Response(ttpHtml, { status: 200 });
+            return new Response('Not Found', { status: 404 });
+        };
+
+        const res = await tdAdapter.fetchAllocations({
+            symbol: 'TEQT.TO',
+            quoteType: 'ETF',
+            fundName: 'TD All-Equity ETF Portfolio',
+            fetchFn: mockFetch,
+        });
+
+        assert.ok(res);
+        assert.ok(res.topHoldings && res.topHoldings.length === 3);
+        const byName = new Map(res.topHoldings.map((h) => [h.name, h.weight]));
+        assert.ok(Math.abs((byName.get('Apple Inc') ?? 0) - 0.06) < 1e-6);
+        assert.ok(Math.abs((byName.get('Microsoft Corp') ?? 0) - 0.048) < 1e-6);
+        assert.ok(Math.abs((byName.get('Royal Bank of Canada') ?? 0) - 0.03) < 1e-6);
+    });
+
+    test('handles TD FOF self-cycles, child HTTP errors with diagnostics, balanced bond-child filtering, and lowercase suffixes', async () => {
+        const tgroHtml = `
+            <html>
+                <head><title>TD Growth ETF Portfolio (TGRO) | TDAM</title></head>
+                <body>
+                    <h3>Fund Geography</h3>
+                    <div>United States</div><div>50.00%</div>
+                    <div>Canada</div><div>50.00%</div>
+                    <h3>Sector Mix</h3>
+                    <div>Technology</div><div>25.00%</div>
+                    <div>Financial Services</div><div>25.00%</div>
+                    <h3>Top Ten Holdings</h3>
+                    <div>TD Growth ETF Portfolio (TGRO)</div><div>5.00%</div>
+                    <div>TD U.S. Equity Index ETF (tpu.to)</div><div>50.00%</div>
+                    <div>TD Canadian Aggregate Bond Index ETF (TDB)</div><div>30.00%</div>
+                    <div>TD Canadian Equity Index ETF (TTP)</div><div>15.00%</div>
+                </body>
+            </html>
+        `;
+        const tpuHtml = `
+            <html>
+                <head><title>TD U.S. Equity Index ETF (TPU) | TDAM</title></head>
+                <body>
+                    <h3>Top Ten Holdings</h3>
+                    <div>NVIDIA Corp</div><div>10.00%</div>
+                </body>
+            </html>
+        `;
+        const tdbHtml = `
+            <html>
+                <head><title>TD Canadian Aggregate Bond Index ETF (TDB) | TDAM</title></head>
+                <body>
+                    <h3>Sector Mix</h3>
+                    <div>Government</div><div>80.00%</div>
+                    <div>Corporate</div><div>20.00%</div>
+                    <h3>Top Ten Holdings</h3>
+                    <div>Canada Govt 3.5%</div><div>10.00%</div>
+                </body>
+            </html>
+        `;
+
+        const diags: string[] = [];
+        const mockFetch: typeof fetch = async (input) => {
+            const url = String(input);
+            if (url.includes('fundId=7151')) return new Response(tgroHtml, { status: 200 });
+            if (url.includes('fundId=6902')) return new Response(tpuHtml, { status: 200 });
+            if (url.includes('fundId=6900')) return new Response(tdbHtml, { status: 200 });
+            if (url.includes('fundId=6901')) return new Response('Server Error', { status: 500 });
+            return new Response('Not Found', { status: 404 });
+        };
+
+        const res = await tdAdapter.fetchAllocations({
+            symbol: 'TGRO.TO',
+            quoteType: 'ETF',
+            fundName: 'TD Growth ETF Portfolio',
+            fetchFn: mockFetch,
+            onDiagnostic: (m) => diags.push(m),
+        });
+
+        assert.ok(res);
+        assert.ok(diags.some((d) => d.includes('FundCard HTTP 500 for TTP')));
+        const names = (res.topHoldings ?? []).map((h) => h.name);
+        assert.ok(names.includes('NVIDIA Corp'), 'Case-insensitive (tpu.to) child should expand');
+        assert.ok(
+            names.includes('TD Canadian Equity Index ETF (TTP)'),
+            'Failed child TTP should remain unexpanded wrapper row'
+        );
+        assert.ok(
+            !names.includes('Canada Govt 3.5%'),
+            'Balanced equity FOF should not mix child bond holdings into equity topHoldings'
+        );
     });
 });

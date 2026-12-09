@@ -12,6 +12,7 @@ import {
     MdBolt,
     MdCategory,
     MdClose,
+    MdDownload,
     MdPlayArrow,
     MdReceiptLong,
     MdRefresh,
@@ -79,6 +80,9 @@ interface MarketSyncStatusResponse {
     staleSymbolCount: number;
     oldestSyncAt: string | null;
     newestSyncAt: string | null;
+    hasLastRunLog?: boolean;
+    lastRunLogLineCount?: number;
+    lastRunLogAt?: string | null;
 }
 
 interface SessionUser {
@@ -131,6 +135,7 @@ export default function MasterDataSettingsPage() {
     const [logs, setLogs] = useState<string[]>([]);
     const [isQuickSyncing, setIsQuickSyncing] = useState(false);
     const [isRunning, setIsRunning] = useState(false);
+    const [isDownloadingLog, setIsDownloadingLog] = useState(false);
     const [errorBanner, setErrorBanner] = useState<string | null>(null);
     const [successBanner, setSuccessBanner] = useState<string | null>(null);
 
@@ -543,6 +548,77 @@ export default function MasterDataSettingsPage() {
         }
     };
 
+    const triggerTextFileDownload = (content: string, filename: string) => {
+        const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+        const blobUrl = URL.createObjectURL(blob);
+        try {
+            const link = document.createElement('a');
+            link.href = blobUrl;
+            link.download = filename;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+        } finally {
+            // Defer revoke past the click turn so Safari/WebKit initiates the download cleanly.
+            window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1_000);
+        }
+    };
+
+    const formatBrowserConsoleLog = (lines: string[]): string =>
+        [
+            '=== Ascend Market Data Sync Log (Browser Console Export) ===',
+            `Exported At: ${new Date().toISOString()}`,
+            `Log Lines: ${lines.length}`,
+            '============================================================',
+            '',
+            ...lines,
+            '',
+        ].join('\n');
+
+    const downloadLastRunLog = async () => {
+        if (isDownloadingLog) return;
+        setIsDownloadingLog(true);
+        setErrorBanner(null);
+
+        const buildFallbackFilename = () => {
+            const now = new Date();
+            const pad = (n: number) => String(n).padStart(2, '0');
+            return `ascend-market-sync-log-${now.getUTCFullYear()}${pad(now.getUTCMonth() + 1)}${pad(now.getUTCDate())}-${pad(now.getUTCHours())}${pad(now.getUTCMinutes())}${pad(now.getUTCSeconds())}.txt`;
+        };
+
+        try {
+            const res = await fetch('/api/market-data/logs', { cache: 'no-store' });
+            if (res.ok) {
+                const text = await res.text();
+                const disposition = res.headers.get('content-disposition') || '';
+                const filenameMatch = disposition.match(/filename="?([^";]+)"?/i);
+                const filename = filenameMatch?.[1] || buildFallbackFilename();
+                triggerTextFileDownload(text, filename);
+                return;
+            }
+
+            // Fall back to local streamed console output only when the server buffer is empty (404).
+            if (res.status === 404 && logs.length > 0) {
+                triggerTextFileDownload(formatBrowserConsoleLog(logs), buildFallbackFilename());
+                return;
+            }
+
+            const body = await res.json().catch(() => ({}));
+            setErrorBanner(
+                body?.error || `Failed to download market sync log (HTTP ${res.status}).`
+            );
+        } catch (err) {
+            if (logs.length > 0) {
+                triggerTextFileDownload(formatBrowserConsoleLog(logs), buildFallbackFilename());
+            } else {
+                const msg = err instanceof Error ? err.message : 'Failed to download sync log.';
+                setErrorBanner(msg);
+            }
+        } finally {
+            setIsDownloadingLog(false);
+        }
+    };
+
     if (role !== 'ADMIN') {
         return (
             <section className={styles.card}>
@@ -564,6 +640,7 @@ export default function MasterDataSettingsPage() {
 
     const isSyncBusy = isRunning || isQuickSyncing || Boolean(syncStatus?.isRefreshing);
     const isRateLimited = Boolean(syncStatus?.throttler?.isRateLimited);
+    const hasDownloadableLog = Boolean(syncStatus?.hasLastRunLog) || logs.length > 0;
 
     return (
         <div className={styles.stack}>
@@ -745,6 +822,21 @@ export default function MasterDataSettingsPage() {
                     </div>
 
                     <div className={styles.diagActions}>
+                        <button
+                            type="button"
+                            className={`${styles.secondaryBtn} ${styles.compactBtn}`}
+                            onClick={() => void downloadLastRunLog()}
+                            disabled={!hasDownloadableLog || isDownloadingLog}
+                            title={
+                                hasDownloadableLog
+                                    ? 'Download the last market sync run log as a .txt file for troubleshooting'
+                                    : 'Run a full metadata & history sync first to capture a log'
+                            }
+                        >
+                            <MdDownload size={16} aria-hidden="true" />
+                            {isDownloadingLog ? 'Downloading Log...' : 'Download Last Run Log'}
+                        </button>
+
                         <button
                             type="button"
                             className={`${styles.secondaryBtn} ${styles.compactBtn}`}

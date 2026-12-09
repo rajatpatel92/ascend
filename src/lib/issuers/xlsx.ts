@@ -64,11 +64,14 @@ function colRefToIndex(ref: string): number {
     const lettersMatch = ref.match(/^[A-Za-z]+/);
     if (!lettersMatch) return -1;
     const letters = lettersMatch[0].toUpperCase();
+    // Excel sheets cap columns at XFD (3 letters, index 16383); guard against unbounded padding.
+    if (letters.length > 3) return -1;
     let col = 0;
     for (let i = 0; i < letters.length; i++) {
         col = col * 26 + (letters.charCodeAt(i) - 64);
     }
-    return col - 1;
+    const idx = col - 1;
+    return idx >= 0 && idx <= 16_383 ? idx : -1;
 }
 
 function findEocdOffset(buf: Buffer): number {
@@ -454,6 +457,7 @@ function createWorkbookContext(buffer: Buffer | Uint8Array) {
 export function openXlsxWorkbook(buffer: Buffer | Uint8Array): XlsxWorkbook {
     const { sheets, readEntryUtf8, getSharedStrings } = createWorkbookContext(buffer);
     const sheetNames = sheets.map(sheet => sheet.name);
+    const parsedSheetCache = new Map<string, string[][]>();
 
     return {
         sheetNames,
@@ -466,9 +470,16 @@ export function openXlsxWorkbook(buffer: Buffer | Uint8Array): XlsxWorkbook {
                 sheets.find(sheet => sheet.name.toUpperCase() === upper);
             if (!targetSheet || !targetSheet.path) return null;
 
+            const cached = parsedSheetCache.get(targetSheet.path);
+            if (cached) {
+                return cached;
+            }
+
             const sheetXml = readEntryUtf8(targetSheet.path);
             if (!sheetXml) return null;
-            return parseWorksheetRows(sheetXml, getSharedStrings());
+            const rows = parseWorksheetRows(sheetXml, getSharedStrings());
+            parsedSheetCache.set(targetSheet.path, rows);
+            return rows;
         },
     };
 }
