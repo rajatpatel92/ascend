@@ -66,7 +66,21 @@ export function formatErrorDetails(error: unknown, maxDepth = 4): string {
     return formatNode(error, 0);
 }
 
-function decodeBodyBuffer(raw: Buffer, contentEncodingHeader: string | string[] | undefined): Buffer {
+const DEFAULT_MAX_RESPONSE_BYTES = 32 * 1024 * 1024;
+
+function deleteHeaderCaseInsensitive(headers: Record<string, string>, targetLower: string): void {
+    for (const key of Object.keys(headers)) {
+        if (key.toLowerCase() === targetLower) {
+            delete headers[key];
+        }
+    }
+}
+
+function decodeBodyBuffer(
+    raw: Buffer,
+    contentEncodingHeader: string | string[] | undefined,
+    maxOutputLength: number
+): Buffer {
     const encoding = (Array.isArray(contentEncodingHeader)
         ? contentEncodingHeader[0]
         : contentEncodingHeader || ''
@@ -76,13 +90,13 @@ function decodeBodyBuffer(raw: Buffer, contentEncodingHeader: string | string[] 
         return raw;
     }
     if (encoding === 'gzip' || encoding === 'x-gzip') {
-        return gunzipSync(raw);
+        return gunzipSync(raw, { maxOutputLength });
     }
     if (encoding === 'deflate') {
-        return inflateSync(raw);
+        return inflateSync(raw, { maxOutputLength });
     }
     if (encoding === 'br') {
-        return brotliDecompressSync(raw);
+        return brotliDecompressSync(raw, { maxOutputLength });
     }
     return raw;
 }
@@ -128,6 +142,7 @@ export interface NodeHttpsFetchOptions {
     timeoutMs?: number;
     connectTimeoutMs?: number;
     family?: 0 | 4 | 6;
+    maxResponseBytes?: number;
 }
 
 const UNREACHABLE_ERROR_CODES = new Set([
@@ -302,6 +317,10 @@ export async function fetchViaNodeHttp(
     const timeoutMs = options.timeoutMs ?? 8_000;
     const connectTimeoutMs = Math.min(timeoutMs, options.connectTimeoutMs ?? 5_000);
     const family = options.family ?? 4;
+    const maxResponseBytes =
+        typeof options.maxResponseBytes === 'number' && options.maxResponseBytes > 0
+            ? options.maxResponseBytes
+            : DEFAULT_MAX_RESPONSE_BYTES;
     const accumulatedSetCookies: string[] = [];
     let currentUrl = initialUrl;
     let method: 'GET' | 'POST' = options.method ?? 'GET';
@@ -314,14 +333,18 @@ export async function fetchViaNodeHttp(
 
     for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
         const parsed = new URL(currentUrl);
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+            throw new Error(`Unsupported protocol "${parsed.protocol}" in fetchViaNodeHttp`);
+        }
         const transport = parsed.protocol === 'http:' ? http : https;
         const hopHeaders: Record<string, string> = { ...requestHeaders };
-        if (requestBody !== undefined) {
+        if (requestBody !== undefined || method === 'POST') {
             const hasContentLength = Object.keys(hopHeaders).some(
                 (k) => k.toLowerCase() === 'content-length'
             );
             if (!hasContentLength) {
-                hopHeaders['Content-Length'] = String(Buffer.byteLength(requestBody, 'utf8'));
+                hopHeaders['Content-Length'] =
+                    requestBody !== undefined ? String(Buffer.byteLength(requestBody, 'utf8')) : '0';
             }
         }
 
@@ -361,8 +384,23 @@ export async function fetchViaNodeHttp(
                 },
                 (res) => {
                     const chunks: Buffer[] = [];
+                    let totalBytes = 0;
                     res.on('data', (chunk: Buffer | string) => {
-                        chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
+                        const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
+                        totalBytes += buf.byteLength;
+                        if (totalBytes > maxResponseBytes) {
+                            const err = Object.assign(
+                                new Error(
+                                    `Response body exceeded maximum limit of ${maxResponseBytes} bytes`
+                                ),
+                                { code: 'ERR_RESPONSE_TOO_LARGE' }
+                            );
+                            res.destroy();
+                            req.destroy(err);
+                            finishError(err);
+                            return;
+                        }
+                        chunks.push(buf);
                     });
                     res.on('end', () => {
                         if (settled) return;
@@ -441,21 +479,30 @@ export async function fetchViaNodeHttp(
                 throw new Error(`Exceeded maximum redirects (${MAX_REDIRECTS}) for ${initialUrl}`);
             }
             const nextUrl = new URL(location, currentUrl);
-            if (nextUrl.hostname === parsed.hostname) {
+            if (nextUrl.protocol !== 'http:' && nextUrl.protocol !== 'https:') {
+                throw new Error(`Unsupported redirect protocol "${nextUrl.protocol}" in fetchViaNodeHttp`);
+            }
+            if (nextUrl.origin === parsed.origin) {
                 mergeSetCookiesIntoHeaderMap(requestHeaders, hopCookies);
             } else {
-                delete requestHeaders.Cookie;
-                delete requestHeaders.cookie;
+                deleteHeaderCaseInsensitive(requestHeaders, 'cookie');
+                deleteHeaderCaseInsensitive(requestHeaders, 'authorization');
             }
             if (hopResult.statusCode !== 307 && hopResult.statusCode !== 308) {
                 method = 'GET';
                 requestBody = undefined;
+                deleteHeaderCaseInsensitive(requestHeaders, 'content-length');
+                deleteHeaderCaseInsensitive(requestHeaders, 'content-type');
             }
             currentUrl = nextUrl.toString();
             continue;
         }
 
-        const decodedBody = decodeBodyBuffer(hopResult.body, hopResult.headers['content-encoding']);
+        const decodedBody = decodeBodyBuffer(
+            hopResult.body,
+            hopResult.headers['content-encoding'],
+            maxResponseBytes
+        );
         const responseHeaders = new Headers();
         for (const [key, value] of Object.entries(hopResult.headers)) {
             if (value === undefined) continue;

@@ -113,7 +113,19 @@ const SECTION_STOP_HEADINGS = new Set([
     'risk rating',
 ]);
 
+const MAX_TD_FOF_DEPTH = 2;
+const TD_CHILD_CACHE_TTL_MS = 15 * 60 * 1000;
+
 let cachedTdCatalogueMap: Map<string, string> | null = null;
+const cachedTdFundCards = new Map<string, { parsed: ParsedTdFundCard; expiresAtMs: number }>();
+
+/**
+ * Clears module-level TD catalogue and child FundCard caches (for unit tests).
+ */
+export function resetTdCachesForTests(): void {
+    cachedTdCatalogueMap = null;
+    cachedTdFundCards.clear();
+}
 
 function warnDiagnostic(ctx: IssuerLookupContext, msg: string): void {
     emitIssuerDiagnostic(ctx, msg);
@@ -492,20 +504,23 @@ function extractTdFundTitle(html: string): {
     };
 }
 
-/**
- * Parses TD ETF FundCard HTML extracting Fund Geography, Sector Mix, and Holdings tables
- * from either structured JSON `data-*` attributes or SSR text tables.
- */
-export function parseTdFundCardHtml(html: string): {
+export interface ParsedTdFundCard {
     countryAllocations: AllocationWeightEntry[];
     sectorAllocations: AllocationWeightEntry[];
     topHoldings: UnderlyingHoldingEntry[];
     rawHoldingsCount: number;
+    isPredominantlyFixedIncome: boolean;
     asOfDate?: string;
     fundTitle?: string;
     pageTicker?: string;
     isDirectoryRedirect: boolean;
-} {
+}
+
+/**
+ * Parses TD ETF FundCard HTML extracting Fund Geography, Sector Mix, and Holdings tables
+ * from either structured JSON `data-*` attributes or SSR text tables.
+ */
+export function parseTdFundCardHtml(html: string): ParsedTdFundCard {
     const titleInfo = extractTdFundTitle(html);
     if (titleInfo.isDirectoryRedirect) {
         return {
@@ -513,6 +528,7 @@ export function parseTdFundCardHtml(html: string): {
             sectorAllocations: [],
             topHoldings: [],
             rawHoldingsCount: 0,
+            isPredominantlyFixedIncome: false,
             fundTitle: titleInfo.fundTitle,
             isDirectoryRedirect: true,
         };
@@ -588,6 +604,7 @@ export function parseTdFundCardHtml(html: string): {
         sectorAllocations,
         topHoldings,
         rawHoldingsCount: rawHoldings.length,
+        isPredominantlyFixedIncome,
         asOfDate,
         fundTitle: titleInfo.fundTitle,
         pageTicker: titleInfo.pageTicker,
@@ -661,6 +678,179 @@ async function discoverTdCatalogue(
     return discovered;
 }
 
+function detectUnderlyingTdTicker(holdingName: string): string | null {
+    const trimmed = holdingName.trim();
+    if (!trimmed) return null;
+    const parenMatch = trimmed.match(/\(([A-Za-z0-9.-]{2,12})\)\s*$/);
+    if (parenMatch) {
+        const ticker = parenMatch[1].trim().toUpperCase().replace(/\.(TO|NE|V|CN)$/, '');
+        if (Object.hasOwn(TD_ETF_FUND_IDS, ticker)) {
+            return ticker;
+        }
+    }
+    return null;
+}
+
+async function fetchAndParseTdFundCard(
+    ctx: IssuerLookupContext,
+    requester: RequesterFn,
+    fundId: string,
+    expectedTickers: string[]
+): Promise<ParsedTdFundCard | null> {
+    if (!ctx.fetchFn) {
+        const cached = cachedTdFundCards.get(fundId);
+        if (cached && Date.now() < cached.expiresAtMs) {
+            return cached.parsed;
+        }
+    }
+
+    const fundCardUrl = `${TD_FUND_CARD_BASE_URL}?fundId=${encodeURIComponent(fundId)}`;
+    const res = await requester(fundCardUrl, { headers: DEFAULT_HEADERS });
+    if (!res.ok) {
+        warnDiagnostic(
+            ctx,
+            `[IssuerAdapter:td] FundCard HTTP ${res.status} for ${expectedTickers[0] ?? ctx.symbol} (fundId=${fundId})`
+        );
+        await res.body?.cancel().catch(() => {});
+        return null;
+    }
+
+    const html = await res.text();
+    if (!html) {
+        return null;
+    }
+
+    const parsed = parseTdFundCardHtml(html);
+    if (parsed.isDirectoryRedirect) {
+        warnDiagnostic(
+            ctx,
+            `[IssuerAdapter:td] FundCard redirected to directory page for ${expectedTickers[0] ?? ctx.symbol} (fundId=${fundId})`
+        );
+        return null;
+    }
+
+    if (
+        parsed.pageTicker &&
+        !expectedTickers.some(
+            (c) => c === parsed.pageTicker || c.replace(/\.U$/, '') === parsed.pageTicker
+        )
+    ) {
+        warnDiagnostic(
+            ctx,
+            `[IssuerAdapter:td] FundCard ticker mismatch for ${expectedTickers[0] ?? ctx.symbol} (fundId=${fundId}, pageTicker=${parsed.pageTicker})`
+        );
+        return null;
+    }
+
+    if (!ctx.fetchFn) {
+        cachedTdFundCards.set(fundId, {
+            parsed,
+            expiresAtMs: Date.now() + TD_CHILD_CACHE_TTL_MS,
+        });
+    }
+    return parsed;
+}
+
+async function expandTdFofHoldings(
+    ctx: IssuerLookupContext,
+    parentHoldings: UnderlyingHoldingEntry[],
+    parentIsPredominantlyFixedIncome: boolean,
+    parentFundId: string,
+    requester: RequesterFn,
+    depth: number,
+    visitedFundIds: Set<string>,
+    inRunChildCache: Map<string, Promise<UnderlyingHoldingEntry[] | null>>
+): Promise<{ holdings: UnderlyingHoldingEntry[]; rawCount: number }> {
+    const childTickers = new Set<string>();
+    for (const h of parentHoldings) {
+        const childTicker = detectUnderlyingTdTicker(h.name);
+        if (!childTicker) continue;
+        const childFundId = TD_ETF_FUND_IDS[childTicker];
+        if (!childFundId || childFundId === parentFundId || visitedFundIds.has(childFundId)) {
+            continue;
+        }
+        childTickers.add(childTicker);
+    }
+
+    if (childTickers.size === 0 || depth >= MAX_TD_FOF_DEPTH) {
+        return { holdings: parentHoldings, rawCount: parentHoldings.length };
+    }
+
+    const resolveChildHoldings = (ticker: string): Promise<UnderlyingHoldingEntry[] | null> => {
+        const childFundId = TD_ETF_FUND_IDS[ticker];
+        if (!childFundId || visitedFundIds.has(childFundId)) {
+            return Promise.resolve(null);
+        }
+
+        const cacheKey = `${childFundId}:${depth}`;
+        const existing = inRunChildCache.get(cacheKey);
+        if (existing) return existing;
+
+        const promise = (async (): Promise<UnderlyingHoldingEntry[] | null> => {
+            try {
+                const childParsed = await fetchAndParseTdFundCard(ctx, requester, childFundId, [ticker]);
+                if (!childParsed || childParsed.topHoldings.length === 0) {
+                    return null;
+                }
+                const nextVisited = new Set(visitedFundIds);
+                nextVisited.add(childFundId);
+                const nested = await expandTdFofHoldings(
+                    ctx,
+                    childParsed.topHoldings,
+                    childParsed.isPredominantlyFixedIncome,
+                    childFundId,
+                    requester,
+                    depth + 1,
+                    nextVisited,
+                    inRunChildCache
+                );
+                return nested.holdings;
+            } catch (error) {
+                const msg = error instanceof Error ? error.message : String(error);
+                warnDiagnostic(
+                    ctx,
+                    `[IssuerAdapter:td] Failed fetching child FundCard ${ticker} (fundId=${childFundId}): ${msg}`
+                );
+                return null;
+            }
+        })();
+
+        inRunChildCache.set(cacheKey, promise);
+        return promise;
+    };
+
+    const childHoldingsMap = new Map<string, UnderlyingHoldingEntry[] | null>();
+    await Promise.all(
+        Array.from(childTickers).map(async (ticker) => {
+            childHoldingsMap.set(ticker, await resolveChildHoldings(ticker));
+        })
+    );
+
+    const expanded: UnderlyingHoldingEntry[] = [];
+    for (const h of parentHoldings) {
+        const childTicker = detectUnderlyingTdTicker(h.name);
+        const childHoldings = childTicker ? childHoldingsMap.get(childTicker) : null;
+        if (childHoldings && childHoldings.length > 0) {
+            for (const sub of childHoldings) {
+                // Keep balanced/equity FOF topHoldings equity-only (matching iShares/Vanguard/CIBC behavior)
+                if (!parentIsPredominantlyFixedIncome && sub.assetClass === 'BOND') {
+                    continue;
+                }
+                expanded.push({
+                    ...sub,
+                    weight: h.weight * sub.weight,
+                    source: 'td',
+                });
+            }
+        } else {
+            expanded.push(h);
+        }
+    }
+
+    const merged = mergeAndCapHoldings(expanded, MAX_UNDERLYING_HOLDINGS);
+    return { holdings: merged, rawCount: expanded.length };
+}
+
 export const tdAdapter: EtfIssuerAdapter = {
     id: 'td',
 
@@ -719,40 +909,8 @@ export const tdAdapter: EtfIssuerAdapter = {
             return null;
         }
 
-        const fundCardUrl = `${TD_FUND_CARD_BASE_URL}?fundId=${encodeURIComponent(fundId)}`;
-        const res = await requester(fundCardUrl, { headers: DEFAULT_HEADERS });
-        if (!res.ok) {
-            warnDiagnostic(
-                ctx,
-                `[IssuerAdapter:td] FundCard HTTP ${res.status} for ${ctx.symbol} (fundId=${fundId})`
-            );
-            await res.body?.cancel().catch(() => {});
-            return null;
-        }
-
-        const html = await res.text();
-        if (!html) {
-            return null;
-        }
-
-        const parsed = parseTdFundCardHtml(html);
-        if (parsed.isDirectoryRedirect) {
-            warnDiagnostic(
-                ctx,
-                `[IssuerAdapter:td] FundCard redirected to directory page for ${ctx.symbol} (fundId=${fundId})`
-            );
-            return null;
-        }
-        if (
-            parsed.pageTicker &&
-            !candidates.some(
-                (c) => c === parsed.pageTicker || c.replace(/\.U$/, '') === parsed.pageTicker
-            )
-        ) {
-            warnDiagnostic(
-                ctx,
-                `[IssuerAdapter:td] FundCard ticker mismatch for ${ctx.symbol} (fundId=${fundId}, pageTicker=${parsed.pageTicker})`
-            );
+        const parsed = await fetchAndParseTdFundCard(ctx, requester, fundId, candidates);
+        if (!parsed) {
             return null;
         }
 
@@ -779,15 +937,34 @@ export const tdAdapter: EtfIssuerAdapter = {
             return null;
         }
 
+        let topHoldings = parsed.topHoldings;
+        let rawHoldingsCount = parsed.rawHoldingsCount;
+        if (topHoldings.length > 0 && topHoldings.some((h) => detectUnderlyingTdTicker(h.name) !== null)) {
+            const expanded = await expandTdFofHoldings(
+                ctx,
+                topHoldings,
+                parsed.isPredominantlyFixedIncome,
+                fundId,
+                requester,
+                0,
+                new Set([fundId]),
+                new Map()
+            );
+            if (expanded.holdings.length > 0) {
+                topHoldings = expanded.holdings;
+                rawHoldingsCount = Math.max(rawHoldingsCount, expanded.rawCount);
+            }
+        }
+
         return {
             providerId: this.id,
             productId: fundId,
             countryAllocations,
             sectorAllocations:
                 parsed.sectorAllocations.length > 0 ? parsed.sectorAllocations : undefined,
-            topHoldings: parsed.topHoldings.length > 0 ? parsed.topHoldings : undefined,
+            topHoldings: topHoldings.length > 0 ? topHoldings : undefined,
             holdingsCount:
-                parsed.rawHoldingsCount > 0 ? parsed.rawHoldingsCount : countryAllocations.length,
+                rawHoldingsCount > 0 ? rawHoldingsCount : countryAllocations.length,
             asOfDate: parsed.asOfDate,
         };
     },

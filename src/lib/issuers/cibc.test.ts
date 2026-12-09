@@ -1947,5 +1947,127 @@ describe('CIBC Asset Management direct-issuer adapter', () => {
             assert.ok(mandateRes);
             assert.deepStrictEqual(mandateRes.countryAllocations, [{ 'United States': 1 }]);
         });
+
+        test('falls back to CIBC daily XLSX with recursive FOF stock-level expansion when Morningstar token fails', async () => {
+            const xlsxBuf = buildMultiSheetXlsxBuffer([
+                {
+                    name: 'CAGE',
+                    rows: [
+                        ['As of date:', '2026-12-08'],
+                        ['Security Name', 'Weight %'],
+                        ['CIBC ASSET AVANTIS CIBC U S ALL CAP', 50],
+                        ['CIBC ASSET AVANTIS CIBC CDN EQUITY', 30],
+                        ['CIBC ASSET AVANTIS CIBC INTL EQTY E', 20],
+                    ],
+                },
+                {
+                    name: 'CAUS',
+                    rows: [
+                        ['As of date:', '2026-12-08'],
+                        ['Security Name', 'Weight %'],
+                        ['APPLE INC USD 0.00001', 60],
+                        ['ALPHABET INC CL A NPV', 40],
+                    ],
+                },
+                {
+                    name: 'CACE',
+                    rows: [
+                        ['As of date:', '2026-12-08'],
+                        ['Security Name', 'Weight %'],
+                        ['ROYAL BK CDA MONTREAL QUE NPV', 100],
+                    ],
+                },
+                {
+                    name: 'CADE',
+                    rows: [
+                        ['As of date:', '2026-12-08'],
+                        ['Security Name', 'Weight %'],
+                        ['ASML HOLDING NV EUR 0.09 ADR', 50],
+                        ['NESTLE SA CHF 0.1', 50],
+                    ],
+                },
+            ]);
+
+            const mockFetch: typeof fetch = async (input) => {
+                const url = String(input);
+                if (url === CIBC_MORNINGSTAR_TOKEN_URL) {
+                    return new Response('Forbidden', { status: 403 });
+                }
+                if (url === CIBC_DAILY_HOLDINGS_XLSX_URL) {
+                    return binaryResponse(xlsxBuf);
+                }
+                return new Response('Not Found', { status: 404 });
+            };
+
+            const res = await cibcAdapter.fetchAllocations({
+                symbol: 'CAGE.TO',
+                quoteType: 'ETF',
+                fundName: 'AVANTIS CIBC ALL EQTY ASSET ALL',
+                fetchFn: mockFetch,
+            });
+
+            assert.ok(res);
+            assert.strictEqual(res.providerId, 'cibc');
+            assert.strictEqual(res.asOfDate, '2026-12-08');
+            const countryMap = Object.assign({}, ...res.countryAllocations);
+            assert.ok(Math.abs(countryMap['United States'] - 0.5) < 1e-4);
+            assert.ok(Math.abs(countryMap['Canada'] - 0.3) < 1e-4);
+            assert.ok(Math.abs(countryMap['European Union'] - 0.1) < 1e-4);
+            assert.ok(Math.abs(countryMap['Switzerland'] - 0.1) < 1e-4);
+
+            assert.ok(res.topHoldings && res.topHoldings.length === 5);
+            const names = res.topHoldings.map((h) => h.name);
+            assert.ok(names.includes('APPLE INC'));
+            assert.ok(names.includes('ROYAL BK CDA MONTREAL QUE'));
+            assert.ok(names.includes('ASML HOLDING NV'));
+            assert.ok(names.includes('NESTLE SA'));
+        });
+
+        test('keeps Canadian equities containing "Canada" in name as EQUITY in XLSX fallback & falls back when Morningstar snapshot lacks Portfolios', async () => {
+            const xlsxBuf = buildMultiSheetXlsxBuffer([
+                {
+                    name: 'CACE',
+                    rows: [
+                        ['As of date:', '2026-12-08'],
+                        ['Security Name', 'Weight %'],
+                        ['ROYAL BANK OF CANADA 0.25', 40],
+                        ['NATIONAL BANK OF CANADA NPV', 35],
+                        ['AIR CANADA COM', 25],
+                    ],
+                },
+            ]);
+
+            const token = makeFakeJwt(Math.floor(Date.now() / 1000) + 3600);
+            const mockFetch: typeof fetch = async (input) => {
+                const url = String(input);
+                if (url === CIBC_MORNINGSTAR_TOKEN_URL) {
+                    return jsonResponse({ access_token: token });
+                }
+                if (url.startsWith(MORNINGSTAR_MULTI_SECURITIES_URL)) {
+                    return jsonResponse([{ Id: '0P0001YKI3', Portfolios: [] }]);
+                }
+                if (url === CIBC_DAILY_HOLDINGS_XLSX_URL) {
+                    return binaryResponse(xlsxBuf);
+                }
+                return new Response('Not Found', { status: 404 });
+            };
+
+            const res = await cibcAdapter.fetchAllocations({
+                symbol: 'CACE.TO',
+                quoteType: 'ETF',
+                fundName: 'Avantis CIBC Canadian Equity ETF',
+                fetchFn: mockFetch,
+            });
+
+            assert.ok(res);
+            assert.deepStrictEqual(res.countryAllocations, [{ Canada: 1 }]);
+            assert.ok(res.topHoldings && res.topHoldings.length === 3);
+            assert.strictEqual(res.topHoldings[0].name, 'ROYAL BANK OF CANADA');
+            assert.strictEqual(res.topHoldings[0].assetClass, 'EQUITY');
+            assert.strictEqual(res.topHoldings[1].name, 'NATIONAL BANK OF CANADA');
+            assert.strictEqual(res.topHoldings[1].assetClass, 'EQUITY');
+            assert.strictEqual(res.topHoldings[2].name, 'AIR CANADA');
+            assert.strictEqual(res.topHoldings[2].assetClass, 'EQUITY');
+        });
     });
 });

@@ -391,14 +391,19 @@ const COUNTRY_NAME_MAP: Record<string, string> = {
     viet_nam: 'Vietnam',
 };
 
+function lookupOwnRecord(map: Record<string, string>, key: string): string | undefined {
+    return Object.hasOwn(map, key) ? map[key] : undefined;
+}
+
 /**
  * Normalizes Yahoo Finance snake_case or raw sector names into standard GICS title-case.
  */
 export function normalizeSectorName(rawSector?: string | null): string {
     if (!rawSector || !rawSector.trim()) return 'Other / Unclassified';
     const cleaned = rawSector.trim().toLowerCase().replace(/[\s-]+/g, '_');
-    if (SECTOR_NAME_MAP[cleaned]) {
-        return SECTOR_NAME_MAP[cleaned];
+    const mapped = lookupOwnRecord(SECTOR_NAME_MAP, cleaned);
+    if (mapped) {
+        return mapped;
     }
     // Title case fallback
     return rawSector
@@ -418,7 +423,7 @@ export function resolveIso2CountryName(code?: string | null): string | null {
     if (!code) return null;
     const cleaned = code.trim().toLowerCase();
     if (!/^[a-z]{2}$/.test(cleaned)) return null;
-    return ISO2_COUNTRY_NAMES[cleaned] ?? null;
+    return lookupOwnRecord(ISO2_COUNTRY_NAMES, cleaned) ?? null;
 }
 
 /**
@@ -430,7 +435,7 @@ export function resolveIso3CountryName(code?: string | null): string | null {
     if (!code) return null;
     const cleaned = code.trim().toLowerCase();
     if (!/^[a-z]{3}$/.test(cleaned)) return null;
-    const iso2 = ISO3_TO_ISO2_COUNTRY[cleaned];
+    const iso2 = lookupOwnRecord(ISO3_TO_ISO2_COUNTRY, cleaned);
     return iso2 ? resolveIso2CountryName(iso2) : null;
 }
 
@@ -440,8 +445,9 @@ export function resolveIso3CountryName(code?: string | null): string | null {
 export function normalizeCountryName(rawCountry?: string | null): string {
     if (!rawCountry || !rawCountry.trim()) return 'Unspecified';
     const cleaned = rawCountry.trim().toLowerCase().replace(/[\s-]+/g, '_');
-    if (COUNTRY_NAME_MAP[cleaned]) {
-        return COUNTRY_NAME_MAP[cleaned];
+    const mapped = lookupOwnRecord(COUNTRY_NAME_MAP, cleaned);
+    if (mapped) {
+        return mapped;
     }
     return rawCountry.trim();
 }
@@ -468,7 +474,12 @@ const CASH_EQUIVALENT_FUND_PATTERN =
 // single-country inference so funds like "FTSE Global All Cap ex Canada" or "MSCI EAFE" never
 // falsely resolve to a single country. Negative lookbehind protects "South Africa".
 const MULTI_COUNTRY_OR_REGIONAL_FUND_PATTERN =
-    /\b(global|world|all[- ]world|international|intl|eafe|emerging\s+markets?|developed\s+markets?|all[- ]country|acwi|all[- ]equity|foreign|overseas|north\s+america|north\s+american|europe|european|eurozone|euro\s+stoxx|asia|asian|pacific|latin\s+america|middle\s+east|nordic|brics|g7|oecd|greater\s+china)\b|\bex[- ]+(?:u\.?s\.?a?\.?|united\s+states|canada|canadian|north\s+america|japan|china|u\.?k\.?)\b|(?<!south\s+)\bafrica\b/i;
+    /\b(global|world|all[- ]world|international|intl|eafe|emerging\s+markets?|developed\s+markets?|all[- ]country|acwi|foreign|overseas|north\s+america|north\s+american|europe|european|eurozone|euro\s+stoxx|asia|asian|pacific|latin\s+america|middle\s+east|nordic|brics|g7|oecd|greater\s+china)\b|\bex[- ]+(?:u\.?s\.?a?\.?|united\s+states|canada|canadian|north\s+america|japan|china|u\.?k\.?)\b|(?<!south\s+)\bafrica\b/i;
+
+// # Reason: Portfolio allocation phrases ("All-Equity", "Asset Allocation", "Balanced Growth")
+// indicate multi-region FOFs like CAGE.TO / VEQT.TO / TEQT.TO when no single target country is named.
+const MULTI_ASSET_ALLOCATION_FUND_PATTERN =
+    /\b(all[- ]equity|all[- ]eqty|asset\s+alloc(?:ation)?|asset\s+all)\b/i;
 
 const SINGLE_COUNTRY_FUND_PATTERNS: Array<{ country: string; pattern: RegExp }> = [
     {
@@ -668,19 +679,16 @@ function stripCurrencyAndIssuerCountryNoise(rawName: string): string {
         .trim();
 }
 
-/**
- * Infers a canonical sovereign country name when an ETF/fund name unambiguously targets
- * a single-country market (e.g. "Avantis CIBC U.S. All-Cap Equity ETF" -> "United States",
- * "Global X S&P 500 Corporate Class ETF" -> "United States", "TD Canadian Bank Dividend Index ETF" -> "Canada").
- * Returns null for global, international, regional, ex-country, multi-country, or non-geographic funds.
- */
-export function inferSingleCountryFromFundName(rawName?: string | null): string | null {
-    if (!rawName || !rawName.trim()) return null;
+function classifyFundNameGeography(rawName?: string | null): {
+    singleCountry: string | null;
+    isMultiCountry: boolean;
+} {
+    if (!rawName || !rawName.trim()) {
+        return { singleCountry: null, isMultiCountry: false };
+    }
     const stripped = stripCurrencyAndIssuerCountryNoise(rawName);
-    if (!stripped) return null;
-
-    if (NON_GEOGRAPHIC_FUND_PATTERN.test(stripped)) {
-        return null;
+    if (!stripped || NON_GEOGRAPHIC_FUND_PATTERN.test(stripped)) {
+        return { singleCountry: null, isMultiCountry: false };
     }
 
     // Strip issuer brand names containing "Global" (e.g. "Global X S&P 500 Corporate Class ETF"
@@ -689,8 +697,12 @@ export function inferSingleCountryFromFundName(rawName?: string | null): string 
         .replace(/\b(?:global\s+x|counterpoint\s+global)\b/gi, ' ')
         .replace(/\s+/g, ' ')
         .trim();
-    if (!withoutGlobalBrand || MULTI_COUNTRY_OR_REGIONAL_FUND_PATTERN.test(withoutGlobalBrand)) {
-        return null;
+    if (!withoutGlobalBrand) {
+        return { singleCountry: null, isMultiCountry: false };
+    }
+
+    if (MULTI_COUNTRY_OR_REGIONAL_FUND_PATTERN.test(withoutGlobalBrand)) {
+        return { singleCountry: null, isMultiCountry: true };
     }
 
     const matchedCountries = new Set<string>();
@@ -698,39 +710,29 @@ export function inferSingleCountryFromFundName(rawName?: string | null): string 
         if (pattern.test(withoutGlobalBrand)) {
             matchedCountries.add(country);
             if (matchedCountries.size > 1) {
-                return null;
+                return { singleCountry: null, isMultiCountry: true };
             }
         }
     }
 
     if (matchedCountries.size === 1) {
-        return Array.from(matchedCountries)[0];
+        return { singleCountry: Array.from(matchedCountries)[0], isMultiCountry: false };
     }
-    return null;
+
+    return {
+        singleCountry: null,
+        isMultiCountry: MULTI_ASSET_ALLOCATION_FUND_PATTERN.test(withoutGlobalBrand),
+    };
 }
 
-function isMultiCountryFundName(rawName?: string | null): boolean {
-    if (!rawName || !rawName.trim()) return false;
-    const stripped = stripCurrencyAndIssuerCountryNoise(rawName);
-    if (!stripped || NON_GEOGRAPHIC_FUND_PATTERN.test(stripped)) return false;
-
-    const withoutGlobalBrand = stripped
-        .replace(/\b(?:global\s+x|counterpoint\s+global)\b/gi, ' ')
-        .replace(/\s+/g, ' ')
-        .trim();
-    if (!withoutGlobalBrand) return false;
-    if (MULTI_COUNTRY_OR_REGIONAL_FUND_PATTERN.test(withoutGlobalBrand)) {
-        return true;
-    }
-
-    let matchCount = 0;
-    for (const { pattern } of SINGLE_COUNTRY_FUND_PATTERNS) {
-        if (pattern.test(withoutGlobalBrand)) {
-            matchCount++;
-            if (matchCount >= 2) return true;
-        }
-    }
-    return false;
+/**
+ * Infers a canonical sovereign country name when an ETF/fund name unambiguously targets
+ * a single-country market (e.g. "Avantis CIBC U.S. All-Cap Equity ETF" -> "United States",
+ * "Global X S&P 500 Corporate Class ETF" -> "United States", "TD Canadian Bank Dividend Index ETF" -> "Canada").
+ * Returns null for global, international, regional, ex-country, multi-country, or non-geographic funds.
+ */
+export function inferSingleCountryFromFundName(rawName?: string | null): string | null {
+    return classifyFundNameGeography(rawName).singleCountry;
 }
 
 interface DimensionContribution {
@@ -879,26 +881,27 @@ function getConstituentCountryContributions(c: LookThroughConstituent): Dimensio
                 // First infer single-country target markets from the fund name, classify
                 // multi-country funds as Global / Other, and only allow currency fallback for
                 // domestic cash/money-market/T-bill funds.
-                const inferredCountry = inferSingleCountryFromFundName(c.name);
-                if (inferredCountry) {
-                    return inferredCountry;
+                const { singleCountry, isMultiCountry } = classifyFundNameGeography(c.name);
+                if (singleCountry) {
+                    return singleCountry;
                 }
-                if (isMultiCountryFundName(c.name)) {
+                if (isMultiCountry) {
                     return 'Global / Other';
                 }
-                if (
-                    c.name &&
-                    CASH_EQUIVALENT_FUND_PATTERN.test(c.name) &&
-                    c.currency &&
-                    CURRENCY_COUNTRY_MAP[c.currency]
-                ) {
-                    return CURRENCY_COUNTRY_MAP[c.currency];
+                const currencyCountry = c.currency
+                    ? lookupOwnRecord(CURRENCY_COUNTRY_MAP, c.currency)
+                    : undefined;
+                if (c.name && CASH_EQUIVALENT_FUND_PATTERN.test(c.name) && currencyCountry) {
+                    return currencyCountry;
                 }
                 return 'Unspecified';
             }
 
-            if (c.currency && CURRENCY_COUNTRY_MAP[c.currency]) {
-                return CURRENCY_COUNTRY_MAP[c.currency];
+            const currencyCountry = c.currency
+                ? lookupOwnRecord(CURRENCY_COUNTRY_MAP, c.currency)
+                : undefined;
+            if (currencyCountry) {
+                return currencyCountry;
             }
             return 'Unspecified';
         }

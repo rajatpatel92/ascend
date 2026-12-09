@@ -630,8 +630,70 @@ test('market-sync orchestrator', async (t) => {
             assert.strictEqual(status.oldestSyncAt, staleTime.toISOString());
             assert.strictEqual(status.newestSyncAt, freshTime.toISOString());
             assert.strictEqual(status.marketDataVersion, getCacheVersions().marketDataVersion);
+            assert.strictEqual(status.hasLastRunLog, false);
+            assert.strictEqual(status.lastRunLogLineCount, 0);
         } finally {
             subT.mock.timers.reset();
         }
+    });
+
+    await t.test('persists full sync run log on server state for download via formatSyncRunLogText and status endpoint', async () => {
+        const { formatSyncRunLogText, getLastFullSyncLogSnapshot } = await import('./sync-state.ts');
+
+        g.__mockSyncPrisma.investment.findMany = async () => [{ symbol: 'CAGE.TO', currencyCode: 'CAD' }];
+        g.__mockSyncPrisma.activityType.findMany = async () => [{ name: 'BUY', behavior: 'ADD' }];
+        g.__mockSyncPrisma.activity.findMany = async () => [
+            { type: 'BUY', quantity: 10, date: '2026-01-01T00:00:00Z', accountId: 'a1', investment: { symbol: 'CAGE.TO' } },
+        ];
+        g.__mockSyncMarketData = {
+            refreshPriceOnly: async () => 1,
+            getPrice: async (sym: string, opts: any) => {
+                opts?.onDiagnostic?.(`[IssuerAdapter:cibc] Diagnostic trace for ${sym}`);
+                return {
+                    price: 22.23,
+                    countryAllocations: [{ 'United States': 0.45 }, { Canada: 0.29 }],
+                    sectorAllocations: [{ Technology: 0.2 }],
+                    topHoldings: [{ name: 'Apple Inc', weight: 0.03, assetClass: 'EQUITY', source: 'cibc' }],
+                };
+            },
+            getDailyHistory: async () => ({}),
+            getHistoricalPrices: async () => ({}),
+        };
+
+        await runFullMarketSync({ force: true }, () => {});
+
+        const snapshot = getLastFullSyncLogSnapshot();
+        assert.ok(snapshot, 'Expected full sync log snapshot to be captured');
+        assert.strictEqual(snapshot.status, 'completed');
+        assert.ok(snapshot.lines.some((l) => l.includes('[Look-Through] [IssuerAdapter:cibc] Diagnostic trace for CAGE.TO')));
+        assert.ok(snapshot.lines.some((l) => l.includes('(2 countries, 1 sectors, 1 holdings)')));
+
+        const formatted = formatSyncRunLogText(snapshot);
+        assert.ok(formatted.includes('=== Ascend Market Data Sync Log ==='));
+        assert.ok(formatted.includes('Status: completed'));
+        assert.ok(formatted.includes('CAGE.TO'));
+
+        const status = await getMarketSyncStatus();
+        assert.strictEqual(status.hasLastRunLog, true);
+        assert.strictEqual(status.lastRunLogLineCount, snapshot.lines.length);
+        assert.ok(status.lastRunLogAt);
+
+        // Subsequent scoped run or all-skipped staleOnly boot check must NOT clobber full run log
+        await runFullMarketSync({ force: true, symbols: ['CAGE.TO'] }, () => {});
+        const nowFresh = new Date();
+        g.__mockSyncPrisma.marketDataCache.findMany = async ({ where }: any) => {
+            const syms: string[] = where?.symbol?.in || ['CAGE.TO'];
+            return syms.map((symbol) => ({
+                symbol,
+                metadataUpdatedAt: nowFresh,
+                historyUpdatedAt: nowFresh,
+                history: { '2026-12-08': 22.23 },
+            }));
+        };
+        await runFullMarketSync({ force: false, onlyStaleMetadata: true }, () => {});
+        const preserved = getLastFullSyncLogSnapshot();
+        assert.ok(preserved);
+        assert.strictEqual(preserved.lines.length, snapshot.lines.length);
+        assert.ok(preserved.lines.some((l) => l.includes('(2 countries, 1 sectors, 1 holdings)')));
     });
 });

@@ -45,6 +45,9 @@ describe('look-through utility', () => {
         test('title cases unrecognized sector names', () => {
             assert.strictEqual(normalizeSectorName('biotechnology_research'), 'Biotechnology Research');
             assert.strictEqual(normalizeSectorName('SPACE EXPLORATION'), 'Space Exploration');
+            // Prototype keys must never return Object.prototype methods
+            assert.strictEqual(normalizeSectorName('constructor'), 'Constructor');
+            assert.strictEqual(normalizeSectorName('toString'), 'Tostring');
         });
     });
 
@@ -135,9 +138,12 @@ describe('look-through utility', () => {
             assert.strictEqual(resolveIso3CountryName('USAA'), null);
         });
 
-        test('handles empty or null country', () => {
+        test('handles empty or null country and avoids prototype pollution keys', () => {
             assert.strictEqual(normalizeCountryName(''), 'Unspecified');
             assert.strictEqual(normalizeCountryName(null), 'Unspecified');
+            assert.strictEqual(normalizeCountryName('constructor'), 'constructor');
+            assert.strictEqual(resolveIso2CountryName('toString'), null);
+            assert.strictEqual(resolveIso3CountryName('hasOwnProperty'), null);
         });
     });
 
@@ -484,6 +490,7 @@ describe('look-through utility', () => {
             assert.strictEqual(inferSingleCountryFromFundName('iShares MSCI India ETF'), 'India');
             assert.strictEqual(inferSingleCountryFromFundName('iShares MSCI South Africa ETF'), 'South Africa');
             assert.strictEqual(inferSingleCountryFromFundName('BMO MSCI China Selection Equity Index ETF'), 'China');
+            assert.strictEqual(inferSingleCountryFromFundName('U.S. Asset Allocation ETF'), 'United States');
         });
 
         test('returns null for global, regional, ex-country, multi-country, and non-geographic funds', () => {
@@ -526,6 +533,13 @@ describe('look-through utility', () => {
                     currency: 'CAD',
                 },
                 {
+                    symbol: 'CAGE.TO',
+                    name: 'AVANTIS CIBC ALL EQTY ASSET ALL',
+                    type: 'ETF',
+                    value: 3000,
+                    currency: 'CAD',
+                },
+                {
                     symbol: 'CCAD.TO',
                     name: 'CIBC Premium Cash Management ETF',
                     type: 'ETF',
@@ -550,8 +564,12 @@ describe('look-through utility', () => {
             );
 
             const globalOther = result.countryDetails.find((c) => c.name === 'Global / Other');
-            assert.ok(globalOther, 'Multi-country ETF HXDM.TO should map to Global / Other, not Canada');
-            assert.strictEqual(globalOther.value, 4000);
+            assert.ok(globalOther, 'Multi-country ETFs HXDM.TO and abbreviated CAGE.TO should map to Global / Other, not Canada');
+            assert.strictEqual(globalOther.value, 7000);
+            assert.deepStrictEqual(
+                globalOther.contributors.map((c) => c.symbol).sort(),
+                ['CAGE.TO', 'HXDM.TO']
+            );
 
             const canada = result.countryDetails.find((c) => c.name === 'Canada');
             assert.ok(canada, 'Cash management ETF CCAD.TO should retain CAD domestic currency fallback');

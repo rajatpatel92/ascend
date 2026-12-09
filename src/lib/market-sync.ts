@@ -6,9 +6,14 @@ import { ACTIVE_QUANTITY_EPSILON, buildBehaviorMap } from '@/lib/activity-helper
 import { getEffectivePriceTtlMs, getMarketConfig } from '@/lib/market-hours';
 import { getCacheVersions, invalidateMarketCaches } from '@/lib/cache-invalidation';
 import {
+    appendFullSyncRunLogLine,
+    beginFullSyncRunLog,
+    finishFullSyncRunLog,
+    getLastFullSyncLogSnapshot,
     getSyncState,
     getThrottlerSnapshot,
     isSyncActive,
+    publishFullSyncRunLog,
     type SyncStatsSnapshot,
 } from '@/lib/sync-state';
 
@@ -76,6 +81,9 @@ export interface MarketSyncStatusResponse {
     staleSymbolCount: number;
     oldestSyncAt: string | null;
     newestSyncAt: string | null;
+    hasLastRunLog: boolean;
+    lastRunLogLineCount: number;
+    lastRunLogAt: string | null;
 }
 
 interface IncrementalFlightEntry {
@@ -563,14 +571,24 @@ export async function runFullMarketSync(
     const promise = (async (): Promise<FullSyncResult> => {
         state.isFullSyncRunning = true;
         state.lastSyncError = null;
+        const isScopedRun = Boolean(customSymbols && customSymbols.length > 0);
+        // # Reason: Do not overwrite an existing full diagnostic run log during a narrow scoped
+        // sync or an all-skipped startup staleOnly check unless no prior full log exists yet.
+        const publishEagerly =
+            !isScopedRun && (!options.onlyStaleMetadata || !state.lastFullSyncLog);
+        const runLog = beginFullSyncRunLog(new Date(), { publishImmediately: publishEagerly });
+        const emitLog = (msg: string) => {
+            appendFullSyncRunLogLine(runLog, msg);
+            log(msg);
+        };
 
         try {
-            log('[Cron] Starting Market Data Refresh...');
+            emitLog('[Cron] Starting Market Data Refresh...');
             const symbols = customSymbols && customSymbols.length > 0
                 ? customSymbols
                 : (await collectSyncSymbols()).allSymbols;
 
-            log(`[Cron] Found ${symbols.length} unique symbols to process.`);
+            emitLog(`[Cron] Found ${symbols.length} unique symbols to process.`);
 
             const stats = { total: symbols.length, success: 0, failed: 0, skipped: 0 };
             let phaseAUpdatedCount = 0;
@@ -649,7 +667,7 @@ export async function runFullMarketSync(
                         if (metadataDue) {
                             refreshedData = await MarketDataService.getPrice(symbol, {
                                 forceRefresh: true,
-                                onDiagnostic: (msg) => log(`[Look-Through] ${msg}`),
+                                onDiagnostic: (msg) => emitLog(`[Look-Through] ${msg}`),
                             });
                         }
                         if (historyDue) {
@@ -670,24 +688,27 @@ export async function runFullMarketSync(
                         const sectorCount = Array.isArray(refreshedData?.sectorAllocations)
                             ? refreshedData.sectorAllocations.length
                             : 0;
-                        const allocSummary = metadataDue && (countryCount > 0 || sectorCount > 0)
-                            ? ` (${countryCount} countries, ${sectorCount} sectors)`
+                        const holdingsCount = Array.isArray(refreshedData?.topHoldings)
+                            ? refreshedData.topHoldings.length
+                            : 0;
+                        const allocSummary = metadataDue && (countryCount > 0 || sectorCount > 0 || holdingsCount > 0)
+                            ? ` (${countryCount} countries, ${sectorCount} sectors${holdingsCount > 0 ? `, ${holdingsCount} holdings` : ''})`
                             : '';
-                        log(`[Context] ${symbol} updated successfully.${allocSummary}`);
+                        emitLog(`[Context] ${symbol} updated successfully.${allocSummary}`);
                         await new Promise((r) => setTimeout(r, 200));
                     } catch (e: unknown) {
                         const msg = e instanceof Error ? e.message : String(e || '');
                         if (msg.includes('Rate limit') || msg.includes('429')) {
-                            log(`[Warn] Rate limit for ${symbol}. Pausing...`);
+                            emitLog(`[Warn] Rate limit for ${symbol}. Pausing...`);
                             let waitTime = 60;
                             const match = msg.match(/Cooling down for (\d+)s/);
                             if (match && match[1]) waitTime = parseInt(match[1], 10) + 5;
 
-                            log(`[Wait] Sleeping ${waitTime}s...`);
+                            emitLog(`[Wait] Sleeping ${waitTime}s...`);
                             await new Promise((r) => setTimeout(r, waitTime * 1000));
                             retryCount++;
                         } else {
-                            log(`[Error] Failed ${symbol}: ${msg}`);
+                            emitLog(`[Error] Failed ${symbol}: ${msg}`);
                             state.lastSyncError = msg;
                             stats.failed++;
                             break;
@@ -718,7 +739,19 @@ export async function runFullMarketSync(
                 });
             }
 
-            log(`[Done] Refresh Complete. Success: ${stats.success}, Failed: ${stats.failed}${stats.skipped ? `, Skipped fresh: ${stats.skipped}` : ''}`);
+            emitLog(`[Done] Refresh Complete. Success: ${stats.success}, Failed: ${stats.failed}${stats.skipped ? `, Skipped fresh: ${stats.skipped}` : ''}`);
+            finishFullSyncRunLog(runLog, {
+                status: 'completed',
+                stats: { ...stats },
+                error: state.lastSyncError,
+                finishedAt,
+            });
+            if (!publishEagerly) {
+                const didMutateWork = updatedPhaseBSymbols.length > 0 || stats.failed > 0;
+                if (!state.lastFullSyncLog || (!isScopedRun && didMutateWork)) {
+                    publishFullSyncRunLog(runLog);
+                }
+            }
             return {
                 coalesced: false,
                 stats,
@@ -727,7 +760,14 @@ export async function runFullMarketSync(
         } catch (error: unknown) {
             const msg = error instanceof Error ? error.message : String(error || 'Unknown error');
             state.lastSyncError = msg;
-            log(`[Critical] Failure: ${msg}`);
+            emitLog(`[Critical] Failure: ${msg}`);
+            finishFullSyncRunLog(runLog, {
+                status: 'failed',
+                error: msg,
+            });
+            if (!publishEagerly && !isScopedRun) {
+                publishFullSyncRunLog(runLog);
+            }
             throw error;
         } finally {
             inFlightMap.delete(flightKey);
@@ -797,6 +837,8 @@ export async function getMarketSyncStatus(): Promise<MarketSyncStatusResponse> {
         }
     }
 
+    const lastRunLog = getLastFullSyncLogSnapshot();
+
     return {
         marketDataVersion: versions.marketDataVersion,
         portfolioMutationVersion: versions.portfolioMutationVersion,
@@ -824,5 +866,8 @@ export async function getMarketSyncStatus(): Promise<MarketSyncStatusResponse> {
         staleSymbolCount,
         oldestSyncAt,
         newestSyncAt,
+        hasLastRunLog: Boolean(lastRunLog && lastRunLog.lines.length > 0),
+        lastRunLogLineCount: lastRunLog?.lines.length ?? 0,
+        lastRunLogAt: lastRunLog?.finishedAt ?? lastRunLog?.startedAt ?? null,
     };
 }

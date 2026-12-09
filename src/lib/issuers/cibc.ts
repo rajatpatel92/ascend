@@ -54,6 +54,7 @@ const DEFAULT_USER_AGENT =
 
 const CIBC_BROWSER_HEADERS: Record<string, string> = {
     Accept: 'application/json, text/plain, */*',
+    'Accept-Language': 'en-CA,en-US;q=0.9,en;q=0.8',
     Origin: 'https://www.cibc.com',
     Referer: 'https://www.cibc.com/',
     'User-Agent': DEFAULT_USER_AGENT,
@@ -427,7 +428,11 @@ async function fetchCibcMorningstarToken(
         try {
             const res = await requester(CIBC_MORNINGSTAR_TOKEN_URL, {
                 method: 'POST',
-                headers: { ...CIBC_BROWSER_HEADERS },
+                body: '',
+                headers: {
+                    ...CIBC_BROWSER_HEADERS,
+                    'Content-Length': '0',
+                },
             });
             if (!res.ok) {
                 await res.body?.cancel().catch(() => {});
@@ -810,13 +815,16 @@ function resolveMorningstarSectorName(rawSector: unknown, rawSectorCode?: unknow
     const candidates = [rawSectorCode, rawSector];
     for (const candidate of candidates) {
         if (typeof candidate === 'number' && Number.isFinite(candidate)) {
-            const mapped = MORNINGSTAR_SECTOR_NAMES[String(candidate)];
+            const key = String(candidate);
+            const mapped = Object.hasOwn(MORNINGSTAR_SECTOR_NAMES, key)
+                ? MORNINGSTAR_SECTOR_NAMES[key]
+                : undefined;
             if (mapped) return mapped;
         }
         if (typeof candidate === 'string') {
             const trimmed = candidate.trim();
             if (!trimmed) continue;
-            if (MORNINGSTAR_SECTOR_NAMES[trimmed]) {
+            if (Object.hasOwn(MORNINGSTAR_SECTOR_NAMES, trimmed)) {
                 return MORNINGSTAR_SECTOR_NAMES[trimmed];
             }
             const lower = trimmed.toLowerCase();
@@ -1072,7 +1080,10 @@ function computeSectorAllocations(
             for (const bv of bvs) {
                 const val = parseFiniteNumber(bv?.Value);
                 if (val === undefined || val <= 0) continue;
-                const sectorName = MORNINGSTAR_SECTOR_NAMES[String(bv.Type)];
+                const typeKey = String(bv.Type);
+                const sectorName = Object.hasOwn(MORNINGSTAR_SECTOR_NAMES, typeKey)
+                    ? MORNINGSTAR_SECTOR_NAMES[typeKey]
+                    : undefined;
                 if (!sectorName) continue;
 
                 const weighted = equitySleeveWeight * (val / sectorNormDenom);
@@ -1255,11 +1266,124 @@ export function parseCibcMorningstarSnapshot(
 const CURRENCY_PAR_VALUE_SUFFIX_PATTERN =
     /\s+(?:USD|CAD|EUR|GBP|JPY|HKD|TWD|KRW|INR|CNY|CNH|CHF|AUD|NZD|SEK|NOK|DKK|SGD|BRL|MXN|ZAR|PLN|TRY|IDR|MYR|THB|PHP|AED|SAR|QAR|KWD|CLP|COP|PEN|ILS|HUF|CZK)\s*\d*(?:\.\d+)?$/i;
 
+const XLSX_CURRENCY_TOKEN_PATTERN =
+    /\b(USD|CAD|EUR|GBP|JPY|HKD|TWD|KRW|INR|CNY|CNH|CHF|AUD|NZD|SEK|NOK|DKK|SGD|BRL|MXN|ZAR|PLN|TRY|IDR|MYR|THB|PHP|AED|SAR|QAR|KWD|CLP|COP|PEN|ILS|HUF|CZK)(?=\s*\d*(?:\.\d+)?(?:\s|$))/i;
+
+const XLSX_CURRENCY_TO_COUNTRY: Record<string, string> = {
+    USD: 'United States',
+    CAD: 'Canada',
+    EUR: 'European Union',
+    GBP: 'United Kingdom',
+    JPY: 'Japan',
+    HKD: 'Hong Kong',
+    TWD: 'Taiwan',
+    KRW: 'South Korea',
+    INR: 'India',
+    CNY: 'China',
+    CNH: 'China',
+    CHF: 'Switzerland',
+    AUD: 'Australia',
+    NZD: 'New Zealand',
+    SEK: 'Sweden',
+    NOK: 'Norway',
+    DKK: 'Denmark',
+    SGD: 'Singapore',
+    BRL: 'Brazil',
+    MXN: 'Mexico',
+    ZAR: 'South Africa',
+    PLN: 'Poland',
+    TRY: 'Turkey',
+    IDR: 'Indonesia',
+    MYR: 'Malaysia',
+    THB: 'Thailand',
+    PHP: 'Philippines',
+    AED: 'United Arab Emirates',
+    SAR: 'Saudi Arabia',
+    QAR: 'Qatar',
+    KWD: 'Kuwait',
+    CLP: 'Chile',
+    COP: 'Colombia',
+    PEN: 'Peru',
+    ILS: 'Israel',
+    HUF: 'Hungary',
+    CZK: 'Czech Republic',
+};
+
+// Known CIBC Daily XLSX wrapper names -> child CIBC ETF sheet ticker for Morningstar-outage FOF fallback
+const CIBC_XLSX_WRAPPER_NAME_TO_TICKER: Array<[RegExp, string]> = [
+    [/\bavantis\s+cibc\s+u\.?\s*s\.?\s+all\s+cap\b/i, 'CAUS'],
+    [/\bavantis\s+cibc\s+(?:cdn|canadian)\s+equity\b/i, 'CACE'],
+    [/\bavantis\s+cibc\s+(?:intl|international)\s+(?:eqty|equity)\b/i, 'CADE'],
+    [/\bavantis\s+cibc\s+emerging\s+ma/i, 'CAEM'],
+    [/\bavantis\s+cibc\s+global\s+smal/i, 'CASV'],
+    [/\bavantis\s+cibc\s+u\.?\s*s\.?\s+large\b/i, 'CALV'],
+    [/\bavantis\s+cibc\s+u\.?\s*s\.?\s+small\b/i, 'CAUV'],
+    [/\bcibc\s+(?:msci\s+)?(?:usa|u\.?\s*s\.?)\s+eq/i, 'CUEI'],
+    [/\bcibc\s+(?:msci\s+)?(?:cad|canadian)\s+eq/i, 'CCEI'],
+    [/\bcibc\s+(?:msci\s+)?(?:eafe|intl|international)\s+eq/i, 'CIEI'],
+    [/\bcibc\s+(?:msci\s+)?(?:em|emerging\s+markets?)\s+eq/i, 'CEMI'],
+    [/\bcibc\s+canadian\s+short[- ]term\s+bond\s+index\b/i, 'CSBI'],
+    [/\bcibc\s+canadian\s+bond\s+index\b/i, 'CCBI'],
+    [/\bcibc\s+global\s+bond\s+ex[- ]cda\b/i, 'CGBI'],
+    [/\bcibc\s+asset\s+active\s+invt\s+grade\s+corpor/i, 'CACB'],
+    [/\bcibc\s+active\s+invt\s+fltg\b/i, 'CFRN'],
+];
+
+const CIBC_XLSX_SINGLE_COUNTRY_SHEETS: Record<string, string> = {
+    CAUS: 'United States',
+    CALV: 'United States',
+    CAUV: 'United States',
+    CUEI: 'United States',
+    CUEH: 'United States',
+    CQLU: 'United States',
+    CUDC: 'United States',
+    'CUDC.F': 'United States',
+    CCUL: 'United States',
+    CCUS: 'United States',
+    'CTUE.U': 'United States',
+    'CTUF.U': 'United States',
+    'CTUG.U': 'United States',
+    'CTUH.U': 'United States',
+    'CTUI.U': 'United States',
+    CACE: 'Canada',
+    CCEI: 'Canada',
+    CQLC: 'Canada',
+    CCCB: 'Canada',
+    CCDC: 'Canada',
+    CCBI: 'Canada',
+    CSBI: 'Canada',
+    CALB: 'Canada',
+    CSTB: 'Canada',
+    CTBC: 'Canada',
+    CTBD: 'Canada',
+    CTBE: 'Canada',
+    CTBF: 'Canada',
+    CTBG: 'Canada',
+};
+
+function inferCountryFromXlsxSecurityName(rawName: string): string | undefined {
+    const match = rawName.match(XLSX_CURRENCY_TOKEN_PATTERN);
+    if (!match) return undefined;
+    return XLSX_CURRENCY_TO_COUNTRY[match[1].toUpperCase()];
+}
+
+function detectCibcXlsxChildTicker(rawName: string): string | null {
+    for (const [pattern, ticker] of CIBC_XLSX_WRAPPER_NAME_TO_TICKER) {
+        if (pattern.test(rawName)) {
+            return ticker;
+        }
+    }
+    return null;
+}
+
 const TRAILING_CUSTODIAN_TOKEN_PATTERN =
     /\s+(?:COM|COMMON\s+STOCK|COMMON|ORD|ORDINARY|SHS|SHARES|STK|NPV|REG|REGISTERED|SPON|SPONSORED|ADR|ADS|GDR|144A|REGS|REG\s+S|NVDR)$/i;
 
+// # Reason: Exclude bare "canada" so Canadian equities like ROYAL BANK OF CANADA
+// or NATIONAL BANK OF CANADA are never misclassified as bonds; match Canadian sovereign
+// / agency bond phrasing explicitly instead.
 const BOND_NAME_HINT_PATTERN =
-    /\b(?:bond|note|notes|debenture|treasury|govt|government|province|provincial|canada|due)\b|%/i;
+    /\b(?:bond|note|notes|debenture|treasury|t-?bill|govt|government|province|provincial|due)\b|\b(?:canada\s+(?:govt?|government|housing\s+trust|t-?bill|treasury)|government\s+of\s+canada)\b|%/i;
 
 /**
  * Strips CIBC Mellon / custodian trailing descriptors (par values, currency codes,
@@ -1340,12 +1464,20 @@ export interface ParsedCibcXlsxHoldingRow {
     weightPct: number;
 }
 
+export interface ParsedCibcXlsxChildRef {
+    rawName: string;
+    ticker: string;
+    weightPct: number;
+}
+
 /**
  * Parses a single worksheet from CIBC's daily ETF holdings workbook into cleaned equity/bond rows,
- * filtering out cash, FX forwards, custodian expenses, and wrapper ETF positions.
+ * filtering out cash, FX forwards, custodian expenses, and wrapper ETF positions (while surfacing
+ * recognized CIBC child ETF wrappers separately for recursive FOF fallback).
  */
 export function parseCibcDailyXlsxSheet(rows: string[][]): {
     holdings: ParsedCibcXlsxHoldingRow[];
+    childWrappers: ParsedCibcXlsxChildRef[];
     asOfDate?: string;
 } {
     let headerIdx = -1;
@@ -1385,7 +1517,7 @@ export function parseCibcDailyXlsxSheet(rows: string[][]): {
     }
 
     if (headerIdx < 0) {
-        return { holdings: [], asOfDate };
+        return { holdings: [], childWrappers: [], asOfDate };
     }
 
     const headersLower = rows[headerIdx].map((h) => h.trim().toLowerCase());
@@ -1428,14 +1560,21 @@ export function parseCibcDailyXlsxSheet(rows: string[][]): {
         rawWeight: number;
     }
 
+    interface RawChildCandidate {
+        rawName: string;
+        ticker: string;
+        rawWeight: number;
+    }
+
     const candidates: RawRowCandidate[] = [];
+    const rawChildren: RawChildCandidate[] = [];
     let rawWeightSum = 0;
     let maxRawWeight = 0;
 
     for (let r = headerIdx + 1; r < rows.length; r++) {
         const cells = rows[r];
         if (!cells || cells.every((c) => !c)) {
-            if (candidates.length > 0) break;
+            if (candidates.length > 0 || rawChildren.length > 0) break;
             continue;
         }
 
@@ -1462,6 +1601,15 @@ export function parseCibcDailyXlsxSheet(rows: string[][]): {
         const cleanName = cleanCibcXlsxSecurityName(rawName);
         if (!cleanName) continue;
         if (isIgnoredHoldingName(rawName) || isIgnoredHoldingName(cleanName)) continue;
+
+        const childTicker = detectCibcXlsxChildTicker(rawName);
+        if (childTicker) {
+            rawWeightSum += rawWeight;
+            if (rawWeight > maxRawWeight) maxRawWeight = rawWeight;
+            rawChildren.push({ rawName, ticker: childTicker, rawWeight });
+            continue;
+        }
+
         if (isWrapperEtfName(rawName) || isWrapperEtfName(cleanName)) continue;
         if (rawAssetClass && /\b(etf|fund|mutual\s+fund)\b/i.test(rawAssetClass)) continue;
 
@@ -1502,11 +1650,12 @@ export function parseCibcDailyXlsxSheet(rows: string[][]): {
 
     // # Reason: Excel often stores fractional weights (e.g. 0.0525 formatted as 5.25%) under a `Weight %`
     // header; scale multi-row unit-sum portfolios by 100 regardless of header text.
+    const totalCandidateRows = candidates.length + rawChildren.length;
     const isFractionalUnitWeights =
         rawWeightSum > 0 &&
         rawWeightSum <= 1.5 &&
         maxRawWeight <= 1.0 &&
-        (candidates.length >= 2 || !headerExplicitlyPercent);
+        (totalCandidateRows >= 2 || !headerExplicitlyPercent);
     const scaleToPercent = isFractionalUnitWeights ? 100 : 1;
 
     const holdings: ParsedCibcXlsxHoldingRow[] = candidates.map((c) => ({
@@ -1520,7 +1669,13 @@ export function parseCibcDailyXlsxSheet(rows: string[][]): {
         weightPct: c.rawWeight * scaleToPercent,
     }));
 
-    return { holdings, asOfDate };
+    const childWrappers: ParsedCibcXlsxChildRef[] = rawChildren.map((child) => ({
+        rawName: child.rawName,
+        ticker: child.ticker,
+        weightPct: child.rawWeight * scaleToPercent,
+    }));
+
+    return { holdings, childWrappers, asOfDate };
 }
 
 async function fetchCibcDailyXlsxWorkbook(
@@ -1711,7 +1866,10 @@ function getSnapshotTicker(
     snapshot: MorningstarSecuritySnapshot,
     catalogue?: CibcCatalogue | null
 ): string | undefined {
-    const known = KNOWN_CIBC_SEC_ID_TO_TICKER[secId] ?? catalogue?.secIdToTicker.get(secId);
+    const known =
+        (Object.hasOwn(KNOWN_CIBC_SEC_ID_TO_TICKER, secId)
+            ? KNOWN_CIBC_SEC_ID_TO_TICKER[secId]
+            : undefined) ?? catalogue?.secIdToTicker.get(secId);
     if (known) return known;
     const raw =
         typeof snapshot.Ticker === 'string'
@@ -1947,6 +2105,167 @@ async function resolveSnapshotRecursive(
     };
 }
 
+function resolveCibcDailyXlsxRecursive(
+    workbook: XlsxWorkbook,
+    ticker: string,
+    depth: number,
+    visited: Set<string>
+): {
+    equityHoldings: UnderlyingHoldingEntry[];
+    bondHoldings: UnderlyingHoldingEntry[];
+    countryTotals: Map<string, number>;
+    asOfDate?: string;
+} | null {
+    const cleanTicker = ticker.trim().toUpperCase();
+    if (!cleanTicker || visited.has(cleanTicker)) return null;
+
+    const sheetRows =
+        workbook.parseSheet(cleanTicker) ??
+        (cleanTicker.includes('.') ? workbook.parseSheet(cleanTicker.replace(/\./g, '-')) : null);
+    if (!sheetRows || sheetRows.length === 0) return null;
+
+    const parsedSheet = parseCibcDailyXlsxSheet(sheetRows);
+    if (parsedSheet.holdings.length === 0 && parsedSheet.childWrappers.length === 0) {
+        return null;
+    }
+
+    const nextVisited = new Set(visited);
+    nextVisited.add(cleanTicker);
+
+    const equityHoldings: UnderlyingHoldingEntry[] = [];
+    const bondHoldings: UnderlyingHoldingEntry[] = [];
+    const countryTotals = new Map<string, number>();
+
+    const sheetDefaultCountry = Object.hasOwn(CIBC_XLSX_SINGLE_COUNTRY_SHEETS, cleanTicker)
+        ? CIBC_XLSX_SINGLE_COUNTRY_SHEETS[cleanTicker]
+        : undefined;
+
+    for (const row of parsedSheet.holdings) {
+        const isBond =
+            row.assetClass === 'BOND' ||
+            (!row.assetClass &&
+                (BOND_NAME_HINT_PATTERN.test(row.rawName) ||
+                    /\d{2,4}\/\d{2}\/\d{2,4}/.test(row.rawName)));
+        const effectiveAssetClass: UnderlyingHoldingAssetClass = isBond ? 'BOND' : 'EQUITY';
+        const country =
+            row.country ?? inferCountryFromXlsxSecurityName(row.rawName) ?? sheetDefaultCountry;
+        const weight = row.weightPct / 100;
+        if (weight <= 0) continue;
+
+        if (country) {
+            countryTotals.set(country, (countryTotals.get(country) ?? 0) + weight);
+        }
+
+        const entry: UnderlyingHoldingEntry = {
+            name: row.cleanName,
+            weight,
+            assetClass: effectiveAssetClass,
+            source: 'cibc',
+        };
+        if (row.ticker) entry.ticker = row.ticker;
+        if (row.isin) entry.isin = row.isin;
+        if (country) entry.country = country;
+        if (!isBond && row.sector) entry.sector = row.sector;
+
+        if (isBond) {
+            bondHoldings.push(entry);
+        } else {
+            equityHoldings.push(entry);
+        }
+    }
+
+    if (parsedSheet.childWrappers.length > 0 && depth < MAX_FOF_DEPTH) {
+        for (const child of parsedSheet.childWrappers) {
+            const scale = child.weightPct / 100;
+            if (scale <= 0) continue;
+
+            const sub = resolveCibcDailyXlsxRecursive(
+                workbook,
+                child.ticker,
+                depth + 1,
+                nextVisited
+            );
+            if (!sub) {
+                const inferredChildCountry = inferSingleCountryFromFundName(child.rawName);
+                if (inferredChildCountry) {
+                    countryTotals.set(
+                        inferredChildCountry,
+                        (countryTotals.get(inferredChildCountry) ?? 0) + scale
+                    );
+                }
+                continue;
+            }
+
+            for (const h of sub.equityHoldings) {
+                equityHoldings.push({ ...h, weight: h.weight * scale });
+            }
+            for (const h of sub.bondHoldings) {
+                bondHoldings.push({ ...h, weight: h.weight * scale });
+            }
+            const subCountrySum = Array.from(sub.countryTotals.values()).reduce((a, b) => a + b, 0);
+            const subDenom = subCountrySum >= 0.98 ? subCountrySum : 1;
+            for (const [country, w] of sub.countryTotals.entries()) {
+                countryTotals.set(country, (countryTotals.get(country) ?? 0) + scale * (w / subDenom));
+            }
+        }
+    }
+
+    if (equityHoldings.length === 0 && bondHoldings.length === 0 && countryTotals.size === 0) {
+        return null;
+    }
+
+    return {
+        equityHoldings,
+        bondHoldings,
+        countryTotals,
+        asOfDate: parsedSheet.asOfDate,
+    };
+}
+
+async function resolveFromDailyXlsxFallback(
+    ctx: IssuerLookupContext,
+    requester: RequesterFn,
+    tickerCandidates: string[],
+    productId: string,
+    lookupCache: { workbookPromise?: Promise<XlsxWorkbook | null> }
+): Promise<IssuerAllocationResult | null> {
+    const workbook = await fetchCibcDailyXlsxWorkbook(ctx, requester, lookupCache);
+    if (!workbook) return null;
+
+    let resolved: ReturnType<typeof resolveCibcDailyXlsxRecursive> = null;
+    for (const candidate of tickerCandidates) {
+        resolved = resolveCibcDailyXlsxRecursive(workbook, candidate, 0, new Set());
+        if (resolved) break;
+    }
+    if (!resolved) return null;
+
+    let countryAllocations = normalizeFallbackAllocationMap(resolved.countryTotals);
+    if (countryAllocations.length === 0) {
+        const inferredCountry = inferSingleCountryFromFundName(ctx.fundName);
+        if (inferredCountry) {
+            countryAllocations = [{ [inferredCountry]: 1 }];
+        }
+    }
+    if (countryAllocations.length === 0) return null;
+
+    const equitySum = resolved.equityHoldings.reduce((acc, h) => acc + h.weight, 0);
+    const bondSum = resolved.bondHoldings.reduce((acc, h) => acc + h.weight, 0);
+    const isPredominantlyFixedIncome = bondSum > equitySum && equitySum < 0.1;
+    const selectedHoldings = isPredominantlyFixedIncome
+        ? resolved.bondHoldings
+        : resolved.equityHoldings;
+    const topHoldings = mergeAndCapHoldings(selectedHoldings, MAX_UNDERLYING_HOLDINGS);
+
+    return {
+        providerId: 'cibc',
+        productId,
+        countryAllocations,
+        topHoldings: topHoldings.length > 0 ? topHoldings : undefined,
+        holdingsCount: topHoldings.length || countryAllocations.length,
+        asOfDate: resolved.asOfDate,
+    };
+}
+
 function normalizeFallbackAllocationMap(totals: Map<string, number>): AllocationWeightEntry[] {
     if (totals.size === 0) return [];
     const sum = Array.from(totals.values()).reduce((acc, v) => acc + v, 0);
@@ -2039,14 +2358,27 @@ export const cibcAdapter: EtfIssuerAdapter = {
             return null;
         }
 
+        const tryDailyXlsx = async () => {
+            const xlsxTickerCandidates = resolvedTicker
+                ? Array.from(new Set([resolvedTicker, ...candidates]))
+                : candidates;
+            return resolveFromDailyXlsxFallback(
+                ctx,
+                requester,
+                xlsxTickerCandidates,
+                secId!,
+                lookupCache
+            );
+        };
+
         const snapshots = await fetchMorningstarSnapshots(ctx, requester, [secId], tokenState);
         const rootSnapshot = snapshots.get(secId);
         if (!rootSnapshot) {
             warnDiagnostic(
                 ctx,
-                `[IssuerAdapter:cibc] No Morningstar snapshot returned for ${ctx.symbol} (secId=${secId})`
+                `[IssuerAdapter:cibc] No Morningstar snapshot returned for ${ctx.symbol} (secId=${secId}); attempting CIBC daily XLSX fallback`
             );
-            return null;
+            return tryDailyXlsx();
         }
 
         const resolved = await resolveSnapshotRecursive(
@@ -2063,9 +2395,9 @@ export const cibcAdapter: EtfIssuerAdapter = {
         if (!resolved) {
             warnDiagnostic(
                 ctx,
-                `[IssuerAdapter:cibc] Snapshot missing Portfolio payload for ${ctx.symbol} (secId=${secId})`
+                `[IssuerAdapter:cibc] Snapshot missing Portfolio payload for ${ctx.symbol} (secId=${secId}); attempting CIBC daily XLSX fallback`
             );
-            return null;
+            return tryDailyXlsx();
         }
 
         let countryAllocations =
@@ -2073,6 +2405,10 @@ export const cibcAdapter: EtfIssuerAdapter = {
                 ? resolved.parsed.countryAllocations
                 : normalizeFallbackAllocationMap(resolved.fallbackCountries);
         if (countryAllocations.length === 0) {
+            const xlsxFallback = await tryDailyXlsx();
+            if (xlsxFallback) {
+                return xlsxFallback;
+            }
             const snapshotName =
                 typeof rootSnapshot.Name === 'string' ? rootSnapshot.Name : undefined;
             const inferredCountry = inferSingleCountryFromFundName(snapshotName ?? ctx.fundName);
