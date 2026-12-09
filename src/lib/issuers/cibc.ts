@@ -465,6 +465,12 @@ async function fetchCibcMorningstarToken(
                 tokenState.cached = { token: accessToken, expiresAtMs };
             }
             return accessToken;
+        } catch (error) {
+            warnDiagnostic(
+                ctx,
+                `[IssuerAdapter:cibc] Morningstar token request failed for ${ctx.symbol}: ${error instanceof Error ? error.message : String(error)}`
+            );
+            return null;
         } finally {
             if (tokenState.activeAttempt === attemptId) {
                 tokenState.inFlight = null;
@@ -489,25 +495,33 @@ async function sendAuthorizedMorningstarRequest(
     const token = await fetchCibcMorningstarToken(ctx, requester, false, tokenState);
     if (!token) return null;
 
-    let res = await requester(url, {
-        method: 'GET',
-        headers: {
-            ...CIBC_BROWSER_HEADERS,
-            Authorization: `Bearer ${token}`,
-        },
-    });
+    const sendWithToken = async (bearerToken: string): Promise<Response | null> => {
+        try {
+            return await requester(url, {
+                method: 'GET',
+                headers: {
+                    ...CIBC_BROWSER_HEADERS,
+                    Authorization: `Bearer ${bearerToken}`,
+                },
+            });
+        } catch (error) {
+            warnDiagnostic(
+                ctx,
+                `[IssuerAdapter:cibc] Morningstar API request failed for ${ctx.symbol}: ${error instanceof Error ? error.message : String(error)}`
+            );
+            return null;
+        }
+    };
+
+    let res = await sendWithToken(token);
+    if (!res) return null;
     if (res.status === 401) {
         await res.body?.cancel().catch(() => {});
         const refreshedToken = await fetchCibcMorningstarToken(ctx, requester, true, tokenState);
         if (!refreshedToken) return null;
 
-        res = await requester(url, {
-            method: 'GET',
-            headers: {
-                ...CIBC_BROWSER_HEADERS,
-                Authorization: `Bearer ${refreshedToken}`,
-            },
-        });
+        res = await sendWithToken(refreshedToken);
+        if (!res) return null;
     }
 
     // # Reason: Morningstar's ecint edge intermittently returns transient 5xx on cold security pods;
@@ -519,13 +533,8 @@ async function sendAuthorizedMorningstarRequest(
         }
         const activeToken = await fetchCibcMorningstarToken(ctx, requester, false, tokenState);
         if (!activeToken) return null;
-        res = await requester(url, {
-            method: 'GET',
-            headers: {
-                ...CIBC_BROWSER_HEADERS,
-                Authorization: `Bearer ${activeToken}`,
-            },
-        });
+        res = await sendWithToken(activeToken);
+        if (!res) return null;
     }
 
     return res;
@@ -2353,12 +2362,7 @@ export const cibcAdapter: EtfIssuerAdapter = {
             }
         }
 
-        if (!secId) {
-            warnDiagnostic(ctx, `[IssuerAdapter:cibc] No Morningstar secId found for ${ctx.symbol}`);
-            return null;
-        }
-
-        const tryDailyXlsx = async () => {
+        const tryDailyXlsx = async (productIdHint?: string) => {
             const xlsxTickerCandidates = resolvedTicker
                 ? Array.from(new Set([resolvedTicker, ...candidates]))
                 : candidates;
@@ -2366,10 +2370,19 @@ export const cibcAdapter: EtfIssuerAdapter = {
                 ctx,
                 requester,
                 xlsxTickerCandidates,
-                secId!,
+                productIdHint ?? candidates[0],
                 lookupCache
             );
         };
+
+        if (!secId) {
+            const xlsxFallback = await tryDailyXlsx();
+            if (xlsxFallback) {
+                return xlsxFallback;
+            }
+            warnDiagnostic(ctx, `[IssuerAdapter:cibc] No Morningstar secId found for ${ctx.symbol}`);
+            return null;
+        }
 
         const snapshots = await fetchMorningstarSnapshots(ctx, requester, [secId], tokenState);
         const rootSnapshot = snapshots.get(secId);
@@ -2378,7 +2391,7 @@ export const cibcAdapter: EtfIssuerAdapter = {
                 ctx,
                 `[IssuerAdapter:cibc] No Morningstar snapshot returned for ${ctx.symbol} (secId=${secId}); attempting CIBC daily XLSX fallback`
             );
-            return tryDailyXlsx();
+            return tryDailyXlsx(secId);
         }
 
         const resolved = await resolveSnapshotRecursive(
@@ -2397,7 +2410,7 @@ export const cibcAdapter: EtfIssuerAdapter = {
                 ctx,
                 `[IssuerAdapter:cibc] Snapshot missing Portfolio payload for ${ctx.symbol} (secId=${secId}); attempting CIBC daily XLSX fallback`
             );
-            return tryDailyXlsx();
+            return tryDailyXlsx(secId);
         }
 
         let countryAllocations =
@@ -2405,7 +2418,7 @@ export const cibcAdapter: EtfIssuerAdapter = {
                 ? resolved.parsed.countryAllocations
                 : normalizeFallbackAllocationMap(resolved.fallbackCountries);
         if (countryAllocations.length === 0) {
-            const xlsxFallback = await tryDailyXlsx();
+            const xlsxFallback = await tryDailyXlsx(secId);
             if (xlsxFallback) {
                 return xlsxFallback;
             }
