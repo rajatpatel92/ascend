@@ -1,4 +1,5 @@
 import {
+    inferSingleCountryFromFundName,
     normalizeSectorName,
     resolveIso2CountryName,
 } from '../look-through.ts';
@@ -33,12 +34,16 @@ const DEFAULT_HEADERS: Record<string, string> = {
         'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
 };
 
-// Known BMO Canada ETF ISIN -> base ticker for recursive fund-of-funds look-through (e.g. ZBAL, ZGRO, ZEQT)
+// Known BMO Canada ETF ISIN -> base ticker for recursive fund-of-funds look-through (e.g. ZBAL, ZGRO, ZEQT, ZHY, ZMU, ZUD)
 export const BMO_ETF_ISIN_TO_TICKER: Record<string, string> = {
     CA05574G1090: 'ZCN',
     CA05575T1003: 'ZSP',
+    CA05575X1197: 'ZDY',
     CA05576Y1088: 'ZEM',
+    CA05577D1033: 'ZLU',
+    CA05577M1032: 'ZIC',
     CA05579E1097: 'ZEA',
+    CA05579F1062: 'ZWH',
     CA05579H1029: 'ZUE',
     CA05579W1005: 'ZQQ',
     CA05580A1030: 'ZFL',
@@ -48,8 +53,11 @@ export const BMO_ETF_ISIN_TO_TICKER: Record<string, string> = {
     CA05581Y1079: 'ZHY',
     CA05582Y1025: 'ZCB',
     CA05583M1086: 'ZAG',
+    CA05584J1012: 'ZJK',
+    CA05585L1058: 'ZWP',
     CA05589W2067: 'ZSML',
     CA05589X1050: 'ZMID',
+    CA05590D1069: 'ZUT',
     CA05590X1024: 'ZDB',
     CA05591A1012: 'ZMP',
     CA05591B1094: 'ZGB',
@@ -60,6 +68,7 @@ export const BMO_ETF_ISIN_TO_TICKER: Record<string, string> = {
     CA05592P1027: 'ZFM',
     CA05592U1140: 'ZUAG',
     CA05593P1071: 'ZST',
+    CA09658Q1081: 'ZDI',
 };
 
 const BMO_FUND_NAME_TO_TICKER: Array<[string, string]> = [
@@ -84,13 +93,20 @@ const BMO_FUND_NAME_TO_TICKER: Array<[string, string]> = [
     ['bmo short corporate bond index etf', 'ZCS'],
     ['bmo mid provincial bond index etf', 'ZMP'],
     ['bmo short provincial bond index etf', 'ZPS'],
-    ['bmo high yield us corporate bond', 'ZHY'],
-    ['bmo mid-term us ig corporate bond', 'ZMU'],
+    ['bmo high yield us corporate bond hedged', 'ZHY'],
+    ['bmo high yield us corporate bond', 'ZJK'],
+    ['bmo mid-term us ig corporate bond hedged', 'ZMU'],
+    ['bmo mid-term us ig corporate bond', 'ZIC'],
     ['bmo ultra short-term bond etf', 'ZST'],
     ['bmo ultra short-term us bond etf', 'ZUS'],
     ['bmo low volatility canadian equity', 'ZLB'],
     ['bmo low volatility us equity', 'ZLU'],
     ['bmo low volatility international equity', 'ZLI'],
+    ['bmo us high dividend covered call etf', 'ZWH'],
+    ['bmo europe high dividend covered call etf', 'ZWP'],
+    ['bmo us dividend etf', 'ZDY'],
+    ['bmo international dividend etf', 'ZDI'],
+    ['bmo equal weight utilities index etf', 'ZUT'],
 ];
 
 const IGNORED_SECTORS = new Set([
@@ -283,6 +299,10 @@ function detectUnderlyingBmoTicker(row: ParsedBmoHoldingRow): string | null {
     return null;
 }
 
+function isLikelyUnderlyingEtfRow(name: string): boolean {
+    return /\b(etf|index\s+fund|mutual\s+fund)\b/i.test(name);
+}
+
 function isDerivativeRow(assetClassLower: string, nameLower: string): boolean {
     return (
         assetClassLower === 'fx' ||
@@ -410,7 +430,12 @@ export async function aggregateBmoHoldings(
         }
 
         const isinPrefix = row.isin?.trim().slice(0, 2);
-        const country = resolveIso2CountryName(isinPrefix);
+        // # Reason: If a row is an unwrapped underlying ETF (e.g. a Canadian-domiciled wrapper
+        // holding US/European equities), never fall back to its CA domicile ISIN — infer its
+        // target single-country market from its fund name or leave unattributed.
+        const country = isLikelyUnderlyingEtfRow(row.name)
+            ? inferSingleCountryFromFundName(row.name)
+            : resolveIso2CountryName(isinPrefix);
         if (country) {
             countryTotals.set(country, (countryTotals.get(country) ?? 0) + rawWeight);
             countryAllocatedSum += rawWeight;
@@ -615,12 +640,20 @@ async function resolveBmoRecursive(
                     : undefined,
         });
 
-        if (aggregated.countryAllocations.length === 0) {
+        let countryAllocations = aggregated.countryAllocations;
+        if (countryAllocations.length === 0 && depth === 0) {
+            const inferredCountry = inferSingleCountryFromFundName(ctx.fundName);
+            if (inferredCountry) {
+                countryAllocations = [{ [inferredCountry]: 1 }];
+            }
+        }
+
+        if (countryAllocations.length === 0) {
             return null;
         }
 
         return {
-            countryAllocations: aggregated.countryAllocations,
+            countryAllocations,
             sectorAllocations: aggregated.sectorAllocations,
             topHoldings: aggregated.topHoldings,
             isPredominantlyFixedIncome: aggregated.isPredominantlyFixedIncome,

@@ -315,4 +315,58 @@ describe('BMO GAM Canada direct-issuer adapter', () => {
 
         assert.deepStrictEqual(parseBmoHoldingsSheet([['Empty']]).holdings, []);
     });
+
+    test('unwraps CAD-hedged wrapper ETFs (ZHY->ZJK, ZUD->ZDY) and never attributes unwrapped foreign ETF CA ISINs to Canada', async () => {
+        const zhyXlsx = buildBmoXlsxBuffer([
+            ['Name', 'ISIN', 'Asset Class', 'Sector', 'Weight (%)', 'Base Market Value'],
+            ['BMO High Yield US Corporate Bond Index ETF', 'CA05584J1012', 'Fixed Income', '-', 99.9, 999000],
+            ['Cash', '', 'Cash', '-', 0.1, 1000],
+        ]);
+        const zjkXlsx = buildBmoXlsxBuffer([
+            ['Name', 'ISIN', 'Asset Class', 'Sector', 'Weight (%)', 'Base Market Value'],
+            ['US CORP BOND 8.25%', 'US69932AAN54', 'Fixed Income', 'Corporate', 100, 1000000],
+        ]);
+        const unmappedWrapperXlsx = buildBmoXlsxBuffer([
+            ['Name', 'ISIN', 'Asset Class', 'Sector', 'Weight (%)', 'Base Market Value'],
+            ['BMO Unmapped US Small Cap ETF', 'CA9999999999', 'Equity', '-', 100, 1000000],
+        ]);
+
+        const mockFetch: typeof fetch = async (input) => {
+            const url = String(input);
+            if (url.includes('Holdings_Extract_en_US_ZHY_20261118.xlsx')) {
+                return binaryResponse(zhyXlsx);
+            }
+            if (url.includes('Holdings_Extract_en_US_ZJK_20261118.xlsx')) {
+                return binaryResponse(zjkXlsx);
+            }
+            if (url.includes('Holdings_Extract_en_US_ZUNM_20261118.xlsx')) {
+                return binaryResponse(unmappedWrapperXlsx);
+            }
+            return new Response('Not Found', { status: 404 });
+        };
+
+        const zhyRes = await fetchBmoAllocationsWithDate(
+            {
+                symbol: 'ZHY.TO',
+                quoteType: 'ETF',
+                fundName: 'BMO High Yield US Corporate Bond Hedged to CAD Index ETF',
+                fetchFn: mockFetch,
+            },
+            new Date(Date.UTC(2026, 10, 18))
+        );
+        assert.ok(zhyRes);
+        assert.deepStrictEqual(zhyRes.countryAllocations, [{ 'United States': 1 }]);
+
+        const unmappedRes = await fetchBmoAllocationsWithDate(
+            {
+                symbol: 'ZUNM.TO',
+                quoteType: 'ETF',
+                fundName: 'BMO Unmapped US Small Cap Hedged ETF',
+                fetchFn: mockFetch,
+            },
+            new Date(Date.UTC(2026, 10, 18))
+        );
+        assert.ok(unmappedRes);
+        assert.deepStrictEqual(unmappedRes.countryAllocations, [{ 'United States': 1 }]);
+    });
 });

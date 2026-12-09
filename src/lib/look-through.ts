@@ -454,6 +454,285 @@ const CURRENCY_COUNTRY_MAP: Record<string, string> = {
     GBP: 'United Kingdom'
 };
 
+const FUND_LIKE_CONSTITUENT_TYPES = new Set(['ETF', 'MUTUALFUND', 'FUND']);
+
+const FUND_NAME_HINT_PATTERN = /\b(etf|index\s+fund|mutual\s+fund|exchange[- ]traded\s+fund)\b/i;
+
+const NON_GEOGRAPHIC_FUND_PATTERN =
+    /\b(bitcoin|ether|ethereum|crypto|blockchain|digital\s+asset|bullion|physical\s+(?:gold|silver)|gold\s+trust|silver\s+trust|commodit(?:y|ies)|crude\s+oil|natural\s+gas|money\s+market|cash\s+management|high\s+interest\s+savings|hisa|ultra[- ]?short\s+cash|currency\s+etf|dollar\s+currency)\b/i;
+
+const CASH_EQUIVALENT_FUND_PATTERN =
+    /\b(money\s+market|cash\s+management|high\s+interest\s+savings|hisa|ultra[- ]?short\s+cash|t-?bill|treasury\s+bill|currency\s+etf|dollar\s+currency)\b/i;
+
+// # Reason: Exclude global, regional, ex-country, and multi-market funds before attempting
+// single-country inference so funds like "FTSE Global All Cap ex Canada" or "MSCI EAFE" never
+// falsely resolve to a single country. Negative lookbehind protects "South Africa".
+const MULTI_COUNTRY_OR_REGIONAL_FUND_PATTERN =
+    /\b(global|world|all[- ]world|international|intl|eafe|emerging\s+markets?|developed\s+markets?|all[- ]country|acwi|all[- ]equity|foreign|overseas|north\s+america|north\s+american|europe|european|eurozone|euro\s+stoxx|asia|asian|pacific|latin\s+america|middle\s+east|nordic|brics|g7|oecd|greater\s+china)\b|\bex[- ]+(?:u\.?s\.?a?\.?|united\s+states|canada|canadian|north\s+america|japan|china|u\.?k\.?)\b|(?<!south\s+)\bafrica\b/i;
+
+const SINGLE_COUNTRY_FUND_PATTERNS: Array<{ country: string; pattern: RegExp }> = [
+    {
+        country: 'United States',
+        pattern:
+            /(?<![a-z0-9])(?:u\.s\.a?\.?|usa|us)(?![a-z0-9])|\b(?:united\s+states|american)\b|\bs&p\s*(?:500|400|600|100|1500|midcap\s*400|smallcap\s*600|total\s+market)\b|\bnasdaq(?:[-\s]*100)?\b|\brussell\s*(?:1000|2000|3000)\b|\bdow\s+jones\s+(?:industrial|u\.?s\.?)\b|\b(?:crsp\s+u\.?s\.?|msci\s+usa|ftse\s+usa|solactive\s+us)\b/i,
+    },
+    {
+        country: 'Canada',
+        pattern: /\b(?:canada|canadian)\b|\bs&p\s*\/\s*tsx\b|\btsx\s*(?:60|composite|capped|dividend|banks?)\b/i,
+    },
+    {
+        country: 'United Kingdom',
+        pattern: /(?<![a-z0-9])(?:u\.k\.?|uk)(?![a-z0-9])|\b(?:united\s+kingdom|british|ftse\s*(?:100|250|350|uk))\b/i,
+    },
+    {
+        country: 'Japan',
+        pattern: /\b(?:japan|japanese|nikkei\s*225|topix)\b/i,
+    },
+    {
+        country: 'China',
+        pattern: /\b(?:china|chinese|csi\s*300|hang\s+seng\s+china|ftse\s+china|msci\s+china)\b/i,
+    },
+    {
+        country: 'India',
+        pattern: /\b(?:india|indian|nifty\s*50|sensex|msci\s+india)\b/i,
+    },
+    {
+        country: 'Germany',
+        pattern: /\b(?:germany|german|dax)\b/i,
+    },
+    {
+        country: 'France',
+        pattern: /\b(?:france|french|cac\s*40)\b/i,
+    },
+    {
+        country: 'Switzerland',
+        pattern: /\b(?:switzerland|swiss)\b/i,
+    },
+    {
+        country: 'Australia',
+        pattern: /\b(?:australia|australian|asx\s*200)\b/i,
+    },
+    {
+        country: 'South Korea',
+        pattern: /\b(?:south\s+korea|korea|korean|kospi)\b/i,
+    },
+    {
+        country: 'Taiwan',
+        pattern: /\b(?:taiwan|taiwanese)\b/i,
+    },
+    {
+        country: 'Brazil',
+        pattern: /\b(?:brazil|brazilian)\b/i,
+    },
+    {
+        country: 'Mexico',
+        pattern: /\b(?:mexico|mexican)\b/i,
+    },
+    {
+        country: 'Hong Kong',
+        pattern: /\bhong\s+kong\b|\bhang\s+seng\b(?!\s+china)/i,
+    },
+    {
+        country: 'Singapore',
+        pattern: /\bsingapore\b/i,
+    },
+    {
+        country: 'Italy',
+        pattern: /\b(?:italy|italian)\b/i,
+    },
+    {
+        country: 'Spain',
+        pattern: /\b(?:spain|spanish)\b/i,
+    },
+    {
+        country: 'Netherlands',
+        pattern: /\b(?:netherlands|dutch)\b/i,
+    },
+    {
+        country: 'Sweden',
+        pattern: /\b(?:sweden|swedish)\b/i,
+    },
+    {
+        country: 'Israel',
+        pattern: /\b(?:israel|israeli)\b/i,
+    },
+    {
+        country: 'Ireland',
+        pattern: /\b(?:ireland|irish)\b/i,
+    },
+    {
+        country: 'Vietnam',
+        pattern: /\b(?:vietnam|vietnamese)\b/i,
+    },
+    {
+        country: 'Saudi Arabia',
+        pattern: /\b(?:saudi\s+arabia|saudi)\b/i,
+    },
+    {
+        country: 'South Africa',
+        pattern: /\b(?:south\s+africa|south\s+african)\b/i,
+    },
+    {
+        country: 'Turkey',
+        pattern: /\b(?:turkey|turkiye|turkish)\b/i,
+    },
+    {
+        country: 'Indonesia',
+        pattern: /\b(?:indonesia|indonesian)\b/i,
+    },
+    {
+        country: 'Malaysia',
+        pattern: /\b(?:malaysia|malaysian)\b/i,
+    },
+    {
+        country: 'Thailand',
+        pattern: /\b(?:thailand|thai)\b/i,
+    },
+    {
+        country: 'Philippines',
+        pattern: /\b(?:philippines|philippine)\b/i,
+    },
+    {
+        country: 'Poland',
+        pattern: /\b(?:poland|polish)\b/i,
+    },
+    {
+        country: 'Chile',
+        pattern: /\b(?:chile|chilean)\b/i,
+    },
+    {
+        country: 'Peru',
+        pattern: /\b(?:peru|peruvian)\b/i,
+    },
+    {
+        country: 'Colombia',
+        pattern: /\b(?:colombia|colombian)\b/i,
+    },
+    {
+        country: 'Argentina',
+        pattern: /\b(?:argentina|argentine)\b/i,
+    },
+    {
+        country: 'Greece',
+        pattern: /\b(?:greece|greek)\b/i,
+    },
+    {
+        country: 'Norway',
+        pattern: /\b(?:norway|norwegian)\b/i,
+    },
+    {
+        country: 'Denmark',
+        pattern: /\b(?:denmark|danish)\b/i,
+    },
+    {
+        country: 'Finland',
+        pattern: /\b(?:finland|finnish)\b/i,
+    },
+    {
+        country: 'Belgium',
+        pattern: /\b(?:belgium|belgian)\b/i,
+    },
+    {
+        country: 'Austria',
+        pattern: /\b(?:austria|austrian)\b/i,
+    },
+    {
+        country: 'New Zealand',
+        pattern: /\bnew\s+zealand\b/i,
+    },
+    {
+        country: 'Portugal',
+        pattern: /\b(?:portugal|portuguese)\b/i,
+    },
+    {
+        country: 'Qatar',
+        pattern: /\b(?:qatar|qatari)\b/i,
+    },
+    {
+        country: 'United Arab Emirates',
+        pattern: /(?<![a-z0-9])(?:u\.a\.e\.?|uae)(?![a-z0-9])|\b(?:united\s+arab\s+emirates|emirati)\b/i,
+    },
+];
+
+function stripCurrencyAndIssuerCountryNoise(rawName: string): string {
+    return rawName
+        // Strip issuer brand names containing sovereign words (e.g. "Canada Life U.S. All Cap Equity ETF")
+        .replace(/\bcanada\s+life\b/gi, ' ')
+        // Strip currency hedging & listing-currency descriptors so "Hedged to Canadian Dollar" or
+        // "US Dollar Units" on a foreign fund never collides with the fund's target investment market.
+        .replace(/\(\s*(?:cad|usd|eur|gbp|chf|jpy)[-\s]*(?:hedged|unhedged)?\s*\)/gi, ' ')
+        .replace(/\b(?:cad|usd|eur|gbp|chf|jpy)[-\s]+(?:hedged|unhedged|units?|series|class)\b/gi, ' ')
+        .replace(/\bhedged\s+to\s+(?:cad|usd|eur|gbp|canadian\s+dollars?|u\.?s\.?\s+dollars?|us\s+dollars?)\b/gi, ' ')
+        .replace(/\b(?:canadian|u\.?s\.?|us)\s+dollar(?:\s+(?:units?|hedged|unhedged|class|series))?\b/gi, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
+/**
+ * Infers a canonical sovereign country name when an ETF/fund name unambiguously targets
+ * a single-country market (e.g. "Avantis CIBC U.S. All-Cap Equity ETF" -> "United States",
+ * "Global X S&P 500 Corporate Class ETF" -> "United States", "TD Canadian Bank Dividend Index ETF" -> "Canada").
+ * Returns null for global, international, regional, ex-country, multi-country, or non-geographic funds.
+ */
+export function inferSingleCountryFromFundName(rawName?: string | null): string | null {
+    if (!rawName || !rawName.trim()) return null;
+    const stripped = stripCurrencyAndIssuerCountryNoise(rawName);
+    if (!stripped) return null;
+
+    if (NON_GEOGRAPHIC_FUND_PATTERN.test(stripped)) {
+        return null;
+    }
+
+    // Strip issuer brand names containing "Global" (e.g. "Global X S&P 500 Corporate Class ETF"
+    // or "Counterpoint Global CIBC U.S. Large Cap Growth ETF") before checking the multi-country guard.
+    const withoutGlobalBrand = stripped
+        .replace(/\b(?:global\s+x|counterpoint\s+global)\b/gi, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+    if (!withoutGlobalBrand || MULTI_COUNTRY_OR_REGIONAL_FUND_PATTERN.test(withoutGlobalBrand)) {
+        return null;
+    }
+
+    const matchedCountries = new Set<string>();
+    for (const { country, pattern } of SINGLE_COUNTRY_FUND_PATTERNS) {
+        if (pattern.test(withoutGlobalBrand)) {
+            matchedCountries.add(country);
+            if (matchedCountries.size > 1) {
+                return null;
+            }
+        }
+    }
+
+    if (matchedCountries.size === 1) {
+        return Array.from(matchedCountries)[0];
+    }
+    return null;
+}
+
+function isMultiCountryFundName(rawName?: string | null): boolean {
+    if (!rawName || !rawName.trim()) return false;
+    const stripped = stripCurrencyAndIssuerCountryNoise(rawName);
+    if (!stripped || NON_GEOGRAPHIC_FUND_PATTERN.test(stripped)) return false;
+
+    const withoutGlobalBrand = stripped
+        .replace(/\b(?:global\s+x|counterpoint\s+global)\b/gi, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+    if (!withoutGlobalBrand) return false;
+    if (MULTI_COUNTRY_OR_REGIONAL_FUND_PATTERN.test(withoutGlobalBrand)) {
+        return true;
+    }
+
+    let matchCount = 0;
+    for (const { pattern } of SINGLE_COUNTRY_FUND_PATTERNS) {
+        if (pattern.test(withoutGlobalBrand)) {
+            matchCount++;
+            if (matchCount >= 2) return true;
+        }
+    }
+    return false;
+}
+
 interface DimensionContribution {
     category: string;
     allocatedValue: number;
@@ -589,6 +868,35 @@ function getConstituentCountryContributions(c: LookThroughConstituent): Dimensio
         () => {
             const upperType = c.type?.toUpperCase() || '';
             if (upperType === 'CRYPTO') return 'Global / Decentralized';
+
+            const isFundLike =
+                FUND_LIKE_CONSTITUENT_TYPES.has(upperType) ||
+                Boolean(c.name && FUND_NAME_HINT_PATTERN.test(c.name));
+
+            if (isFundLike) {
+                // # Reason: Never default an ETF/fund with missing country allocations to its
+                // listing currency's home country (e.g. CAD -> Canada for CAUS.TO or HXS.TO).
+                // First infer single-country target markets from the fund name, classify
+                // multi-country funds as Global / Other, and only allow currency fallback for
+                // domestic cash/money-market/T-bill funds.
+                const inferredCountry = inferSingleCountryFromFundName(c.name);
+                if (inferredCountry) {
+                    return inferredCountry;
+                }
+                if (isMultiCountryFundName(c.name)) {
+                    return 'Global / Other';
+                }
+                if (
+                    c.name &&
+                    CASH_EQUIVALENT_FUND_PATTERN.test(c.name) &&
+                    c.currency &&
+                    CURRENCY_COUNTRY_MAP[c.currency]
+                ) {
+                    return CURRENCY_COUNTRY_MAP[c.currency];
+                }
+                return 'Unspecified';
+            }
+
             if (c.currency && CURRENCY_COUNTRY_MAP[c.currency]) {
                 return CURRENCY_COUNTRY_MAP[c.currency];
             }

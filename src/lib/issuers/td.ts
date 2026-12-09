@@ -1,4 +1,8 @@
-import { normalizeCountryName, normalizeSectorName } from '../look-through.ts';
+import {
+    inferSingleCountryFromFundName,
+    normalizeCountryName,
+    normalizeSectorName,
+} from '../look-through.ts';
 import {
     createIssuerRequester,
     emitIssuerDiagnostic,
@@ -48,26 +52,14 @@ export const TD_ETF_FUND_IDS: Record<string, string> = {
     TDB: '6900',
     TCLB: '7127',
     TCSH: '7114',
-    TCBN: '7115',
-    TCLV: '6906',
-    TULV: '6907',
-    TILV: '6908',
-    TGED: '7111',
-    TGEU: '7112',
-    TGGR: '7125',
-    TGRE: '7126',
-    TGFI: '7128',
-    TPRF: '7129',
-    TUHY: '7130',
-    TULB: '7131',
-    TUSB: '7132',
-    'TUSB.U': '7232',
-    TQCD: '7134',
-    TQGD: '7135',
-    TQSM: '7136',
-    TBNK: '7203',
-    THDS: '7204',
-    TRVL: '7281',
+    TGED: '7115',
+    TGFI: '7125',
+    TUHY: '7126',
+    TULB: '7128',
+    TQCD: '7130',
+    TQGD: '7131',
+    TQGM: '7132',
+    TGRE: '7134',
 };
 
 const IGNORED_LABELS = new Set([
@@ -474,6 +466,32 @@ function extractTdHoldingsEntries(
     return { entries, asOfDate };
 }
 
+function extractTdFundTitle(html: string): {
+    fundTitle?: string;
+    pageTicker?: string;
+    isDirectoryRedirect: boolean;
+} {
+    const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+    if (!titleMatch) {
+        return { isDirectoryRedirect: false };
+    }
+    const rawTitle = decodeHtmlEntities(titleMatch[1]).replace(/\s+/g, ' ').trim();
+    if (!rawTitle) {
+        return { isDirectoryRedirect: false };
+    }
+    if (/^all\s+solutions\b/i.test(rawTitle)) {
+        return { fundTitle: rawTitle, isDirectoryRedirect: true };
+    }
+    const cleanedTitle = rawTitle.replace(/\s*\|\s*TDAM\s*$/i, '').trim();
+    const tickerMatch = cleanedTitle.match(/\(([A-Z0-9.-]{2,10})\)\s*$/);
+    const pageTicker = tickerMatch ? tickerMatch[1].toUpperCase() : undefined;
+    return {
+        fundTitle: cleanedTitle || undefined,
+        pageTicker,
+        isDirectoryRedirect: false,
+    };
+}
+
 /**
  * Parses TD ETF FundCard HTML extracting Fund Geography, Sector Mix, and Holdings tables
  * from either structured JSON `data-*` attributes or SSR text tables.
@@ -484,7 +502,22 @@ export function parseTdFundCardHtml(html: string): {
     topHoldings: UnderlyingHoldingEntry[];
     rawHoldingsCount: number;
     asOfDate?: string;
+    fundTitle?: string;
+    pageTicker?: string;
+    isDirectoryRedirect: boolean;
 } {
+    const titleInfo = extractTdFundTitle(html);
+    if (titleInfo.isDirectoryRedirect) {
+        return {
+            countryAllocations: [],
+            sectorAllocations: [],
+            topHoldings: [],
+            rawHoldingsCount: 0,
+            fundTitle: titleInfo.fundTitle,
+            isDirectoryRedirect: true,
+        };
+    }
+
     const lines = htmlToLines(html);
 
     const attrGeo = extractDataAttributeJson(html, [
@@ -556,6 +589,9 @@ export function parseTdFundCardHtml(html: string): {
         topHoldings,
         rawHoldingsCount: rawHoldings.length,
         asOfDate,
+        fundTitle: titleInfo.fundTitle,
+        pageTicker: titleInfo.pageTicker,
+        isDirectoryRedirect: false,
     };
 }
 
@@ -700,7 +736,42 @@ export const tdAdapter: EtfIssuerAdapter = {
         }
 
         const parsed = parseTdFundCardHtml(html);
-        if (parsed.countryAllocations.length === 0) {
+        if (parsed.isDirectoryRedirect) {
+            warnDiagnostic(
+                ctx,
+                `[IssuerAdapter:td] FundCard redirected to directory page for ${ctx.symbol} (fundId=${fundId})`
+            );
+            return null;
+        }
+        if (
+            parsed.pageTicker &&
+            !candidates.some(
+                (c) => c === parsed.pageTicker || c.replace(/\.U$/, '') === parsed.pageTicker
+            )
+        ) {
+            warnDiagnostic(
+                ctx,
+                `[IssuerAdapter:td] FundCard ticker mismatch for ${ctx.symbol} (fundId=${fundId}, pageTicker=${parsed.pageTicker})`
+            );
+            return null;
+        }
+
+        let countryAllocations = parsed.countryAllocations;
+        if (
+            countryAllocations.length === 0 &&
+            (parsed.sectorAllocations.length > 0 ||
+                parsed.topHoldings.length > 0 ||
+                Boolean(parsed.fundTitle))
+        ) {
+            // # Reason: Single-country TD FundCards occasionally omit the Fund Geography table;
+            // infer the target country from the verified FundCard title or Yahoo fundName so
+            // true geography, sectors, and holdings are preserved.
+            const inferredCountry = inferSingleCountryFromFundName(parsed.fundTitle ?? ctx.fundName);
+            if (inferredCountry) {
+                countryAllocations = [{ [inferredCountry]: 1 }];
+            }
+        }
+        if (countryAllocations.length === 0) {
             warnDiagnostic(
                 ctx,
                 `[IssuerAdapter:td] No Fund Geography table parsed for ${ctx.symbol} (fundId=${fundId})`
@@ -711,12 +782,12 @@ export const tdAdapter: EtfIssuerAdapter = {
         return {
             providerId: this.id,
             productId: fundId,
-            countryAllocations: parsed.countryAllocations,
+            countryAllocations,
             sectorAllocations:
                 parsed.sectorAllocations.length > 0 ? parsed.sectorAllocations : undefined,
             topHoldings: parsed.topHoldings.length > 0 ? parsed.topHoldings : undefined,
             holdingsCount:
-                parsed.rawHoldingsCount > 0 ? parsed.rawHoldingsCount : parsed.countryAllocations.length,
+                parsed.rawHoldingsCount > 0 ? parsed.rawHoldingsCount : countryAllocations.length,
             asOfDate: parsed.asOfDate,
         };
     },

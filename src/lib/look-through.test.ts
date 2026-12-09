@@ -2,6 +2,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert';
 import {
     calculateLookThrough,
+    inferSingleCountryFromFundName,
     normalizeSectorName,
     normalizeCountryName,
     resolveIso2CountryName,
@@ -462,6 +463,107 @@ describe('look-through utility', () => {
                 value: 500
             };
             assert.strictEqual(constituentHasCountryExposure(unknown, 'Unspecified'), true);
+        });
+    });
+
+    describe('inferSingleCountryFromFundName & single-country ETF fallback', () => {
+        test('infers canonical target country for single-country ETFs while ignoring currency/hedging noise', () => {
+            assert.strictEqual(inferSingleCountryFromFundName('Avantis CIBC U.S. All-Cap Equity ETF'), 'United States');
+            assert.strictEqual(inferSingleCountryFromFundName('AVANTIS CIBC US ALL CAP EQUITY'), 'United States');
+            assert.strictEqual(inferSingleCountryFromFundName('CIBC MSCI USA Equity Index ETF (CAD-Hedged)'), 'United States');
+            assert.strictEqual(inferSingleCountryFromFundName('Counterpoint Global CIBC U.S. Large Cap Growth ETF'), 'United States');
+            assert.strictEqual(inferSingleCountryFromFundName('Global X S&P 500 Corporate Class ETF'), 'United States');
+            assert.strictEqual(inferSingleCountryFromFundName('Global X NASDAQ-100 Index Corporate Class ETF'), 'United States');
+            assert.strictEqual(inferSingleCountryFromFundName('Mackenzie US Large Cap Equity Index ETF'), 'United States');
+            assert.strictEqual(inferSingleCountryFromFundName('Canada Life U.S. All Cap Equity ETF'), 'United States');
+            assert.strictEqual(inferSingleCountryFromFundName('BMO S&P 500 Hedged to Canadian Dollar Index ETF'), 'United States');
+            assert.strictEqual(inferSingleCountryFromFundName('Vanguard FTSE Canada All Cap Index ETF'), 'Canada');
+            assert.strictEqual(inferSingleCountryFromFundName('TD Canadian Bank Dividend Index ETF'), 'Canada');
+            assert.strictEqual(inferSingleCountryFromFundName('iShares S&P/TSX 60 Index ETF'), 'Canada');
+            assert.strictEqual(inferSingleCountryFromFundName('iShares MSCI Japan ETF'), 'Japan');
+            assert.strictEqual(inferSingleCountryFromFundName('iShares MSCI India ETF'), 'India');
+            assert.strictEqual(inferSingleCountryFromFundName('iShares MSCI South Africa ETF'), 'South Africa');
+            assert.strictEqual(inferSingleCountryFromFundName('BMO MSCI China Selection Equity Index ETF'), 'China');
+        });
+
+        test('returns null for global, regional, ex-country, multi-country, and non-geographic funds', () => {
+            assert.strictEqual(inferSingleCountryFromFundName('Vanguard FTSE Global All Cap ex Canada Index ETF'), null);
+            assert.strictEqual(inferSingleCountryFromFundName('iShares MSCI EAFE Index ETF (CAD-Hedged)'), null);
+            assert.strictEqual(inferSingleCountryFromFundName('Vanguard All-Equity ETF Portfolio'), null);
+            assert.strictEqual(inferSingleCountryFromFundName('CIBC Emerging Markets Equity Index ETF'), null);
+            assert.strictEqual(inferSingleCountryFromFundName('BMO Europe High Dividend Covered Call ETF'), null);
+            assert.strictEqual(inferSingleCountryFromFundName('North America Dividend ETF'), null);
+            assert.strictEqual(inferSingleCountryFromFundName('U.S. & Canada Dividend ETF'), null);
+            assert.strictEqual(inferSingleCountryFromFundName('CIBC Premium Cash Management ETF'), null);
+            assert.strictEqual(inferSingleCountryFromFundName('iShares Bitcoin Trust ETF'), null);
+            assert.strictEqual(inferSingleCountryFromFundName('BMO Gold Bullion ETF'), null);
+            assert.strictEqual(inferSingleCountryFromFundName(''), null);
+            assert.strictEqual(inferSingleCountryFromFundName(null), null);
+        });
+
+        test('attributes CAD-listed US ETFs without countryAllocations to United States instead of defaulting to Canada', () => {
+            const result = calculateLookThrough([
+                {
+                    symbol: 'CAUS.TO',
+                    name: 'Avantis CIBC U.S. All-Cap Equity ETF',
+                    type: 'ETF',
+                    value: 10000,
+                    currency: 'CAD',
+                    countryAllocations: [],
+                },
+                {
+                    symbol: 'HXS.TO',
+                    name: 'Global X S&P 500 Corporate Class ETF',
+                    type: 'ETF',
+                    value: 5000,
+                    currency: 'CAD',
+                },
+                {
+                    symbol: 'HXDM.TO',
+                    name: 'Global X Intl Developed Markets Equity Index ETF',
+                    type: 'ETF',
+                    value: 4000,
+                    currency: 'CAD',
+                },
+                {
+                    symbol: 'CCAD.TO',
+                    name: 'CIBC Premium Cash Management ETF',
+                    type: 'ETF',
+                    value: 2000,
+                    currency: 'CAD',
+                },
+                {
+                    symbol: 'MYST.TO',
+                    name: 'Mystery Factor ETF',
+                    type: 'ETF',
+                    value: 1000,
+                    currency: 'CAD',
+                },
+            ]);
+
+            const us = result.countryDetails.find((c) => c.name === 'United States');
+            assert.ok(us, 'CAUS.TO and HXS.TO should be attributed to United States');
+            assert.strictEqual(us.value, 15000);
+            assert.deepStrictEqual(
+                us.contributors.map((c) => c.symbol).sort(),
+                ['CAUS.TO', 'HXS.TO']
+            );
+
+            const globalOther = result.countryDetails.find((c) => c.name === 'Global / Other');
+            assert.ok(globalOther, 'Multi-country ETF HXDM.TO should map to Global / Other, not Canada');
+            assert.strictEqual(globalOther.value, 4000);
+
+            const canada = result.countryDetails.find((c) => c.name === 'Canada');
+            assert.ok(canada, 'Cash management ETF CCAD.TO should retain CAD domestic currency fallback');
+            assert.strictEqual(canada.value, 2000);
+            assert.deepStrictEqual(
+                canada.contributors.map((c) => c.symbol),
+                ['CCAD.TO']
+            );
+
+            const unspecified = result.countryDetails.find((c) => c.name === 'Unspecified');
+            assert.ok(unspecified, 'Ambiguous ETF should map to Unspecified rather than listing currency');
+            assert.strictEqual(unspecified.value, 1000);
         });
     });
 

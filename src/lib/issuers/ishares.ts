@@ -1,5 +1,10 @@
-import { normalizeCountryName, normalizeSectorName } from '../look-through.ts';
+import {
+    inferSingleCountryFromFundName,
+    normalizeCountryName,
+    normalizeSectorName,
+} from '../look-through.ts';
 import { KNOWN_CIBC_ETF_SEC_IDS, resolveCibcTickerCandidates } from './cibc.ts';
+import { TD_ETF_FUND_IDS } from './td.ts';
 import {
     emitIssuerDiagnostic,
     fetchViaNodeHttp,
@@ -599,6 +604,11 @@ export function selectBestAutocompleteCandidate(
 
     const normalizedTarget = fundName.trim().toLowerCase();
     const targetTokens = tokenizeName(normalizedTarget);
+    // # Reason: Generic names like "iShares ETF" tokenize to empty; return BlackRock's top
+    // autocomplete rank directly instead of letting hedgedPenalty pick an unrelated Canadian fund.
+    if (targetTokens.size === 0) {
+        return { productId: candidates[0].productId, label: candidates[0].label };
+    }
     const targetHedged = normalizedTarget.includes('hedged');
 
     let best = candidates[0];
@@ -615,6 +625,9 @@ export function selectBestAutocompleteCandidate(
         let overlap = 0;
         for (const tok of targetTokens) {
             if (labelTokens.has(tok)) overlap++;
+        }
+        if (overlap === 0) {
+            continue;
         }
 
         const candidateHedged = normalizedLabel.includes('hedged');
@@ -692,6 +705,7 @@ export const isharesAdapter: EtfIssuerAdapter = {
                 (t) =>
                     NON_ISHARES_TICKER_EXCLUSIONS.has(t) ||
                     /^Z[A-Z0-9.-]*$/.test(t) ||
+                    Boolean(TD_ETF_FUND_IDS[t]) ||
                     Boolean(KNOWN_CIBC_ETF_SEC_IDS[t])
             ) ||
             (resolveCibcTickerCandidates(ctx.symbol) ?? []).some((c) =>
@@ -888,7 +902,14 @@ export const isharesAdapter: EtfIssuerAdapter = {
 
         const targetTable = selectPrimaryHoldingsTable(tables, aggregateTableIndex);
         const aggregated = aggregateIsharesHoldings(targetTable);
-        if (aggregated.countryAllocations.length === 0) {
+        let countryAllocations = aggregated.countryAllocations;
+        if (countryAllocations.length === 0 && targetTable.length > 0) {
+            const inferredCountry = inferSingleCountryFromFundName(candidate.label ?? ctx.fundName);
+            if (inferredCountry) {
+                countryAllocations = [{ [inferredCountry]: 1 }];
+            }
+        }
+        if (countryAllocations.length === 0) {
             warnDiagnostic(ctx, `[IssuerAdapter:ishares] Parsed ${targetTable.length} rows for ${ctx.symbol} but yielded 0 country weights`);
             return null;
         }
@@ -896,7 +917,7 @@ export const isharesAdapter: EtfIssuerAdapter = {
         return {
             providerId: this.id,
             productId: candidate.productId,
-            countryAllocations: aggregated.countryAllocations,
+            countryAllocations,
             sectorAllocations:
                 aggregated.sectorAllocations.length > 0 ? aggregated.sectorAllocations : undefined,
             topHoldings: aggregated.topHoldings.length > 0 ? aggregated.topHoldings : undefined,

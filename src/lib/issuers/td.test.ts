@@ -201,4 +201,52 @@ describe('TD Asset Management Canada direct-issuer adapter', () => {
         assert.strictEqual(res, null);
         assert.ok(diag.some((m) => m.includes('FundCard HTTP 503')));
     });
+
+    test('rejects All Solutions redirects and ticker mismatches, and infers single-country geography when Fund Geography is omitted', async () => {
+        const redirectHtml = '<html><head><title>All Solutions</title></head><body>Directory</body></html>';
+        const redirectRes = await tdAdapter.fetchAllocations({
+            symbol: 'TPU.TO',
+            quoteType: 'ETF',
+            fundName: 'TD U.S. Equity Index ETF',
+            fetchFn: async () => new Response(redirectHtml, { status: 200 }),
+        });
+        assert.strictEqual(redirectRes, null);
+
+        const wrongFundHtml = `
+            <html>
+                <head><title>TD Q Canadian Dividend ETF (TQCD) | TDAM</title></head>
+                <body><h3>Fund Geography</h3><div>Canada</div><div>100.00%</div></body>
+            </html>
+        `;
+        const mismatchRes = await tdAdapter.fetchAllocations({
+            symbol: 'TPU.TO',
+            quoteType: 'ETF',
+            fundName: 'TD U.S. Equity Index ETF',
+            fetchFn: async () => new Response(wrongFundHtml, { status: 200 }),
+        });
+        assert.strictEqual(mismatchRes, null);
+
+        const singleCountryNoGeoHtml = `
+            <html>
+                <head><title>TD U.S. Equity Index ETF (TPU) | TDAM</title></head>
+                <body>
+                    <h3>Sector Mix</h3>
+                    <div>Technology</div><div>32.00%</div>
+                    <div>Financial Services</div><div>14.00%</div>
+                    <h3>Top Ten Holdings</h3>
+                    <div>Apple Inc</div><div>7.50%</div>
+                </body>
+            </html>
+        `;
+        const inferredRes = await tdAdapter.fetchAllocations({
+            symbol: 'TPU.TO',
+            quoteType: 'ETF',
+            fundName: 'TD U.S. Equity Index ETF',
+            fetchFn: async () => new Response(singleCountryNoGeoHtml, { status: 200 }),
+        });
+        assert.ok(inferredRes);
+        assert.deepStrictEqual(inferredRes.countryAllocations, [{ 'United States': 1 }]);
+        assert.ok(inferredRes.sectorAllocations && inferredRes.sectorAllocations.length === 2);
+        assert.strictEqual(inferredRes.topHoldings?.length, 1);
+    });
 });

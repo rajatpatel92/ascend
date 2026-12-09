@@ -1854,5 +1854,98 @@ describe('CIBC Asset Management direct-issuer adapter', () => {
             assert.strictEqual(res.topHoldings?.length, 1);
             assert.ok(diagnostics.some((d) => d.includes('exceeds') && d.includes(String(MAX_CIBC_XLSX_BYTES))));
         });
+
+        test('derives countryAllocations from direct holdings or single-country fund mandate when CountryExposure is omitted', async () => {
+            const token = makeFakeJwt(Math.floor(Date.now() / 1000) + 3600);
+
+            // Case 1: CountryExposure omitted, full direct holdings have CountryId/ISIN (>=85% weight)
+            const holdingsOnlyFetch: typeof fetch = async (input) => {
+                const url = String(input);
+                if (url === CIBC_MORNINGSTAR_TOKEN_URL) {
+                    return jsonResponse({ access_token: token });
+                }
+                if (url.startsWith(MORNINGSTAR_MULTI_SECURITIES_URL)) {
+                    return jsonResponse([
+                        {
+                            Id: '0P0001YKI4',
+                            Name: 'Avantis CIBC U.S. All-Cap Equity ETF',
+                            Portfolios: [
+                                {
+                                    Date: '2026-10-31T00:00:00',
+                                    CountryExposure: [],
+                                    GlobalStockSectorBreakdown: [
+                                        { SalePosition: 'L', BreakdownValues: [{ Type: '311', Value: 100 }] },
+                                    ],
+                                    PortfolioHoldings: [
+                                        {
+                                            SecurityName: 'Apple Inc',
+                                            DetailHoldingTypeId: 'E',
+                                            Weighting: 60,
+                                            ISIN: 'US0378331005',
+                                            CountryId: 'USA',
+                                            GlobalSectorId: '311',
+                                        },
+                                        {
+                                            SecurityName: 'Microsoft Corp',
+                                            DetailHoldingTypeId: 'E',
+                                            Weighting: 35,
+                                            ISIN: 'US5949181045',
+                                            CountryId: 'USA',
+                                            GlobalSectorId: '311',
+                                        },
+                                    ],
+                                },
+                            ],
+                        },
+                    ]);
+                }
+                return new Response('Not Found', { status: 404 });
+            };
+
+            const holdingsRes = await cibcAdapter.fetchAllocations({
+                symbol: 'CAUS.TO',
+                quoteType: 'ETF',
+                fundName: 'Avantis CIBC U.S. All-Cap Equity ETF',
+                fetchFn: holdingsOnlyFetch,
+            });
+            assert.ok(holdingsRes);
+            assert.deepStrictEqual(holdingsRes.countryAllocations, [{ 'United States': 0.95 }]);
+            assert.strictEqual(holdingsRes.topHoldings?.length, 2);
+
+            // Case 2: Both CountryExposure and holding countries missing -> infer single-country target from fund name
+            const mandateOnlyFetch: typeof fetch = async (input) => {
+                const url = String(input);
+                if (url === CIBC_MORNINGSTAR_TOKEN_URL) {
+                    return jsonResponse({ access_token: token });
+                }
+                if (url.startsWith(MORNINGSTAR_MULTI_SECURITIES_URL)) {
+                    return jsonResponse([
+                        {
+                            Id: '0P0001YKI4',
+                            Name: 'Avantis CIBC U.S. All-Cap Equity ETF',
+                            Portfolios: [
+                                {
+                                    Date: '2026-10-31T00:00:00',
+                                    CountryExposure: [],
+                                    PortfolioHoldings: [
+                                        { SecurityName: 'Apple Inc', DetailHoldingTypeId: 'E', Weighting: 10 },
+                                    ],
+                                },
+                            ],
+                        },
+                    ]);
+                }
+                return new Response('Not Found', { status: 404 });
+            };
+
+            const mandateRes = await cibcAdapter.fetchAllocations({
+                symbol: 'CAUS.TO',
+                quoteType: 'ETF',
+                fundName: 'Avantis CIBC U.S. All-Cap Equity ETF',
+                fetchFn: mandateOnlyFetch,
+            });
+            assert.ok(mandateRes);
+            assert.deepStrictEqual(mandateRes.countryAllocations, [{ 'United States': 1 }]);
+        });
     });
 });

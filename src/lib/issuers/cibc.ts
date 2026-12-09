@@ -1,4 +1,5 @@
 import {
+    inferSingleCountryFromFundName,
     normalizeCountryName,
     normalizeSectorName,
     resolveIso2CountryName,
@@ -1911,6 +1912,32 @@ async function resolveSnapshotRecursive(
         }
     }
 
+    // # Reason: If Morningstar omits CountryExposure on a fund (e.g. single-country or newly listed
+    // ETF) and no FOF children supplied fallback weights, derive country weights from direct holdings.
+    if (parsed.countryAllocations.length === 0 && fallbackCountries.size === 0) {
+        const directCountryTotals = new Map<string, number>();
+        let directCountryWeightSum = 0;
+        for (const h of directHoldings) {
+            if (!h.country || !Number.isFinite(h.weight) || h.weight <= 0) continue;
+            directCountryTotals.set(h.country, (directCountryTotals.get(h.country) ?? 0) + h.weight);
+            directCountryWeightSum += h.weight;
+        }
+        if (directCountryWeightSum >= 0.85) {
+            for (const [country, weight] of directCountryTotals.entries()) {
+                fallbackCountries.set(country, weight);
+            }
+        } else if (directCountryWeightSum > 0) {
+            // Only fall back to partial holdings if the fund name does not declare a single-country mandate
+            const snapshotName = typeof snapshot.Name === 'string' ? snapshot.Name : undefined;
+            const inferredSingle = inferSingleCountryFromFundName(snapshotName ?? ctx.fundName);
+            if (!inferredSingle) {
+                for (const [country, weight] of directCountryTotals.entries()) {
+                    fallbackCountries.set(country, weight / directCountryWeightSum);
+                }
+            }
+        }
+    }
+
     return {
         parsed,
         equityHoldings,
@@ -2041,10 +2068,18 @@ export const cibcAdapter: EtfIssuerAdapter = {
             return null;
         }
 
-        const countryAllocations =
+        let countryAllocations =
             resolved.parsed.countryAllocations.length > 0
                 ? resolved.parsed.countryAllocations
                 : normalizeFallbackAllocationMap(resolved.fallbackCountries);
+        if (countryAllocations.length === 0) {
+            const snapshotName =
+                typeof rootSnapshot.Name === 'string' ? rootSnapshot.Name : undefined;
+            const inferredCountry = inferSingleCountryFromFundName(snapshotName ?? ctx.fundName);
+            if (inferredCountry) {
+                countryAllocations = [{ [inferredCountry]: 1 }];
+            }
+        }
         if (countryAllocations.length === 0) {
             return null;
         }
