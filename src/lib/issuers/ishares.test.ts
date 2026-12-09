@@ -291,6 +291,29 @@ describe('iShares direct-issuer adapter', () => {
                 'iShares Bitcoin Trust ETF'
             );
             assert.strictEqual(rejectedSingle, null);
+
+            // Generic or shortened fundName for a CAD-hedged US ETF (e.g. XSP.TO) must never
+            // pick a zero-overlap Canadian TSX ETF due to hedgedPenalty
+            const xspAutocomplete = [
+                {
+                    category: 'productAutocomplete',
+                    id: '/ca/investors/en/products/239727/',
+                    label: 'iShares Core S&P 500 Index ETF (CAD-Hedged)',
+                },
+                {
+                    category: 'productAutocomplete',
+                    id: '/ca/investors/en/products/239838/',
+                    label: 'iShares S&P/TSX Capped Consumer Staples Index ETF',
+                },
+            ];
+            assert.strictEqual(
+                selectBestAutocompleteCandidate(xspAutocomplete, 'iShares ETF')?.productId,
+                '239727'
+            );
+            assert.strictEqual(
+                selectBestAutocompleteCandidate(xspAutocomplete, 'iShares Core S&P 500')?.productId,
+                '239727'
+            );
         });
     });
 

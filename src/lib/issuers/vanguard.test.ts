@@ -629,5 +629,64 @@ describe('Vanguard direct-issuer adapter', () => {
             assert.strictEqual(res.topHoldings[1].ticker, 'AAPL');
             assert.ok(Math.abs(res.topHoldings[1].weight - 0.065) < 1e-6);
         });
+
+        test('does not attribute unwrapped underlying ETF rows to CA domicile ISIN and falls back to single-country mandate when geography tables are empty', async () => {
+            const mockFetch: typeof fetch = async (input, init) => {
+                const url = String(input);
+                if (!url.includes('/gpx/graphql')) {
+                    return new Response('Not Found', { status: 404 });
+                }
+                const body = String(init?.body ?? '');
+                if (body.includes('query FundAllocations')) {
+                    return jsonResponse({
+                        data: {
+                            funds: [
+                                {
+                                    profile: {
+                                        portId: '9563',
+                                        fundFullName: 'Vanguard S&P 500 Index ETF',
+                                        assetClassificationLevel1: 'Equity',
+                                    },
+                                    marketAllocation: [],
+                                    sectorDiversification: [
+                                        { sectorName: 'Technology', fundPercent: '32.0' },
+                                    ],
+                                },
+                            ],
+                        },
+                    });
+                }
+                return jsonResponse({
+                    data: {
+                        borHoldings: [
+                            {
+                                holdings: {
+                                    items: [
+                                        {
+                                            ticker: 'UNMAPPED',
+                                            isin: 'CA9999999999',
+                                            bloombergIsoCountry: 'CA',
+                                            issuerName: 'Vanguard S&P 500 Index ETF',
+                                            securityLongDescription: 'Vanguard S&P 500 Index ETF',
+                                            securityType: 'EQ.ETF',
+                                            marketValuePercentage: 100,
+                                        },
+                                    ],
+                                },
+                            },
+                        ],
+                    },
+                });
+            };
+
+            const res = await vanguardAdapter.fetchAllocations({
+                symbol: 'VFV.TO',
+                quoteType: 'ETF',
+                fundName: 'Vanguard S&P 500 Index ETF',
+                fetchFn: mockFetch,
+            });
+            assert.ok(res);
+            assert.deepStrictEqual(res.countryAllocations, [{ 'United States': 1 }]);
+        });
     });
 });

@@ -13,6 +13,7 @@ import {
 import { resolveIssuerAllocations } from './issuers/index.ts';
 import { extractYahooTopHoldings, sanitizeStoredHoldings } from './issuers/holdings.ts';
 import type { UnderlyingHoldingEntry } from './issuers/types.ts';
+import { inferSingleCountryFromFundName } from './look-through.ts';
 
 export const yahooFinance = new YahooFinance({
     suppressNotices: ['yahooSurvey', 'ripHistorical'],
@@ -677,6 +678,11 @@ export class MarketDataService {
                         resolvedTopHoldings = cachedTopHoldings;
                     }
 
+                    const inferredFundCountry =
+                        isFundLike && !profile.country
+                            ? inferSingleCountryFromFundName(nameVal)
+                            : null;
+
                     const data: MarketData = {
                         symbol,
                         price: priceVal,
@@ -685,7 +691,7 @@ export class MarketDataService {
                         regularMarketChange: typeof changeVal === 'number' && Number.isFinite(changeVal) ? changeVal : 0,
                         regularMarketChangePercent: typeof changePercentVal === 'number' && Number.isFinite(changePercentVal) ? changePercentVal : 0,
                         sector: profile.sector ?? cached?.sector ?? undefined,
-                        country: profile.country ?? cached?.country ?? undefined,
+                        country: profile.country ?? inferredFundCountry ?? cached?.country ?? undefined,
                         fiftyTwoWeekHigh: detail.fiftyTwoWeekHigh,
                         fiftyTwoWeekLow: detail.fiftyTwoWeekLow,
                         sectorAllocations: resolvedSectorAllocations,
@@ -1535,13 +1541,18 @@ export class MarketDataService {
                         const hasIssuerTopHoldings = issuerTopHoldings.length > 0;
                         const resolvedTopHoldings = hasIssuerTopHoldings ? issuerTopHoldings : yahooTopHoldings;
 
+                        const inferredFundCountry =
+                            isFundLike && !profile.country
+                                ? inferSingleCountryFromFundName(fundName)
+                                : null;
+
                         const priceData: SymbolProcessSuccess['priceData'] = {
                             price: rawPrice,
                             change: typeof p.regularMarketChange === 'number' && Number.isFinite(p.regularMarketChange) ? p.regularMarketChange : 0,
                             changePercent: typeof p.regularMarketChangePercent === 'number' && Number.isFinite(p.regularMarketChangePercent) ? p.regularMarketChangePercent : 0,
                             currency,
                             sector: profile.sector,
-                            country: profile.country,
+                            country: profile.country ?? inferredFundCountry ?? undefined,
                             sectorAllocations: resolvedSectorAllocations,
                             countryAllocations: resolvedCountryAllocations,
                             topHoldings: resolvedTopHoldings,

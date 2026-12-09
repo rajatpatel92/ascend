@@ -1,4 +1,5 @@
 import {
+    inferSingleCountryFromFundName,
     normalizeCountryName,
     normalizeSectorName,
     resolveIso2CountryName,
@@ -728,9 +729,16 @@ export async function aggregateCaBorHoldings(
             }
         }
 
-        const country =
-            resolveIso2CountryName(typeof item.bloombergIsoCountry === 'string' ? item.bloombergIsoCountry : null) ??
-            resolveIso2CountryName(typeof item.isin === 'string' ? item.isin.slice(0, 2) : null);
+        // # Reason: If an underlying ETF could not be recursively unwrapped, never fall back
+        // to its domicile ISIN/Bloomberg country (e.g. CA for a Canadian wrapper holding US stocks);
+        // infer its single-country target market from its description or leave unattributed.
+        const country = isUnderlyingFund
+            ? inferSingleCountryFromFundName(
+                  desc || (typeof item.issuerName === 'string' ? item.issuerName : null)
+              )
+            : (resolveIso2CountryName(
+                  typeof item.bloombergIsoCountry === 'string' ? item.bloombergIsoCountry : null
+              ) ?? resolveIso2CountryName(typeof item.isin === 'string' ? item.isin.slice(0, 2) : null));
         if (country) {
             countryTotals.set(country, (countryTotals.get(country) ?? 0) + rawWeight);
             countryAllocatedSum += rawWeight;
@@ -1179,7 +1187,28 @@ async function fetchVanguardCaAllocations(
         };
     }
 
+    const fundFullName =
+        typeof fundData?.profile?.fundFullName === 'string' && fundData.profile.fundFullName.trim()
+            ? fundData.profile.fundFullName.trim()
+            : undefined;
+
     if (borItems.length === 0) {
+        if (fundData) {
+            const inferredCountry = inferSingleCountryFromFundName(fundFullName ?? ctx.fundName);
+            if (inferredCountry) {
+                return {
+                    providerId: 'vanguard',
+                    productId: portId,
+                    countryAllocations: [{ [inferredCountry]: 1 }],
+                    sectorAllocations:
+                        parsedSummary && parsedSummary.sectorAllocations.length > 0
+                            ? parsedSummary.sectorAllocations
+                            : undefined,
+                    holdingsCount: 1,
+                    asOfDate: parsedSummary?.asOfDate,
+                };
+            }
+        }
         warnDiagnostic(
             ctx,
             `[IssuerAdapter:vanguard] No marketAllocation or borHoldings returned for ${ctx.symbol} (portId=${portId})`
@@ -1225,12 +1254,19 @@ async function fetchVanguardCaAllocations(
             const promise = (async (): Promise<IssuerAllocationResult | null> => {
                 const subFund = await fetchCaFundGraphQl(requester, subPortId).catch(() => null);
                 const parsedSub = subFund ? parseVanguardCaFundAggregations(subFund) : null;
-                if (!parsedSub || parsedSub.countryAllocations.length === 0) return null;
-
+                const subFullName =
+                    typeof subFund?.profile?.fundFullName === 'string'
+                        ? subFund.profile.fundFullName.trim()
+                        : undefined;
+                let subCountryAllocations = parsedSub?.countryAllocations ?? [];
+                let subSectorAllocations = parsedSub?.sectorAllocations ?? [];
                 let subTopHoldings: UnderlyingHoldingEntry[] = [];
-                // For equity sub-ETFs inside an equity/balanced FOF (e.g. VGRO -> VUN/VCN/VIU/VEE),
-                // fetch their BOR holdings one hop deeper so FOFs expose stock-level look-through.
-                if (!parsedSub.isFixedIncome || parsedSummary?.isFixedIncome) {
+
+                // Fetch BOR holdings both when summary countryAllocations are omitted on a single-country
+                // sub-fund AND for equity sub-ETFs inside an equity/balanced FOF (e.g. VGRO -> VUN/VCN/VIU/VEE).
+                const needsSubBorForCountries = subCountryAllocations.length === 0;
+                const wantsSubBorForHoldings = !parsedSub?.isFixedIncome || parsedSummary?.isFixedIncome;
+                if (needsSubBorForCountries || wantsSubBorForHoldings) {
                     const subBor = await fetchCaBorHoldings(requester, subPortId).catch(() => []);
                     if (subBor.length > 0) {
                         const subAgg = await aggregateCaBorHoldings(subBor, {
@@ -1238,19 +1274,31 @@ async function fetchVanguardCaAllocations(
                             resolveUnderlying: resolveUsFallback,
                         });
                         subTopHoldings = subAgg.topHoldings;
+                        if (subCountryAllocations.length === 0 && subAgg.countryAllocations.length > 0) {
+                            subCountryAllocations = subAgg.countryAllocations;
+                        }
+                        if (subSectorAllocations.length === 0 && subAgg.sectorAllocations.length > 0) {
+                            subSectorAllocations = subAgg.sectorAllocations;
+                        }
                     }
                 }
+
+                if (subCountryAllocations.length === 0) {
+                    const inferredSubCountry = inferSingleCountryFromFundName(subFullName);
+                    if (inferredSubCountry) {
+                        subCountryAllocations = [{ [inferredSubCountry]: 1 }];
+                    }
+                }
+                if (subCountryAllocations.length === 0) return null;
 
                 return {
                     providerId: 'vanguard',
                     productId: subPortId,
-                    countryAllocations: parsedSub.countryAllocations,
+                    countryAllocations: subCountryAllocations,
                     sectorAllocations:
-                        parsedSub.sectorAllocations.length > 0
-                            ? parsedSub.sectorAllocations
-                            : undefined,
+                        subSectorAllocations.length > 0 ? subSectorAllocations : undefined,
                     topHoldings: subTopHoldings.length > 0 ? subTopHoldings : undefined,
-                    holdingsCount: parsedSub.countryAllocations.length,
+                    holdingsCount: subCountryAllocations.length,
                 };
             })();
             subCache.set(cacheKey, promise);
@@ -1277,22 +1325,31 @@ async function fetchVanguardCaAllocations(
         };
     }
 
-    if (borAggregated.countryAllocations.length === 0) {
+    let fallbackCaCountries = borAggregated.countryAllocations;
+    if (fallbackCaCountries.length === 0) {
+        const inferredCountry = inferSingleCountryFromFundName(fundFullName ?? ctx.fundName);
+        if (inferredCountry) {
+            fallbackCaCountries = [{ [inferredCountry]: 1 }];
+        }
+    }
+    if (fallbackCaCountries.length === 0) {
         return null;
     }
 
     return {
         providerId: 'vanguard',
         productId: portId,
-        countryAllocations: borAggregated.countryAllocations,
+        countryAllocations: fallbackCaCountries,
         sectorAllocations:
             borAggregated.sectorAllocations.length > 0
                 ? borAggregated.sectorAllocations
-                : undefined,
+                : parsedSummary && parsedSummary.sectorAllocations.length > 0
+                  ? parsedSummary.sectorAllocations
+                  : undefined,
         topHoldings:
             borAggregated.topHoldings.length > 0 ? borAggregated.topHoldings : undefined,
         holdingsCount: borAggregated.holdingsCount,
-        asOfDate: borAggregated.asOfDate,
+        asOfDate: borAggregated.asOfDate ?? parsedSummary?.asOfDate,
     };
 }
 
@@ -1376,14 +1433,21 @@ async function fetchVanguardUsAllocations(
     }
 
     const vmfAggregated = aggregateVanguardUsVmfHoldings(allEntities);
-    if (vmfAggregated.countryAllocations.length === 0) {
+    let vmfCountries = vmfAggregated.countryAllocations;
+    if (vmfCountries.length === 0) {
+        const inferredCountry = inferSingleCountryFromFundName(ctx.fundName);
+        if (inferredCountry) {
+            vmfCountries = [{ [inferredCountry]: 1 }];
+        }
+    }
+    if (vmfCountries.length === 0) {
         return null;
     }
 
     return {
         providerId: 'vanguard',
         productId: ticker,
-        countryAllocations: vmfAggregated.countryAllocations,
+        countryAllocations: vmfCountries,
         topHoldings:
             vmfAggregated.topHoldings.length > 0 ? vmfAggregated.topHoldings : undefined,
         holdingsCount: vmfAggregated.holdingsCount,
