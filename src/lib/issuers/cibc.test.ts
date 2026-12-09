@@ -1462,26 +1462,26 @@ describe('CIBC Asset Management direct-issuer adapter', () => {
                 assert.ok(!diag.includes(secretToken));
             }
 
-            // Timeout on Morningstar host opens circuit breaker
-            await assert.rejects(
-                () =>
-                    cibcAdapter.fetchAllocations({
-                        symbol: 'CUEI.TO',
-                        quoteType: 'ETF',
-                        fundName: 'CIBC U.S. Equity Index ETF',
-                        fetchFn: async (input) => {
-                            if (String(input) === CIBC_MORNINGSTAR_TOKEN_URL) {
-                                return jsonResponse({ access_token: secretToken });
-                            }
-                            throw new TypeError('fetch failed', {
-                                cause: Object.assign(new Error('Connect Timeout Error'), {
-                                    code: 'UND_ERR_CONNECT_TIMEOUT',
-                                }),
-                            });
-                        },
-                    }),
-                /fetch failed/i
-            );
+            // Timeout on Morningstar host fails soft after XLSX attempt and opens circuit breaker
+            const timeoutDiags: string[] = [];
+            const timeoutRes = await cibcAdapter.fetchAllocations({
+                symbol: 'CUEI.TO',
+                quoteType: 'ETF',
+                fundName: 'CIBC U.S. Equity Index ETF',
+                onDiagnostic: (m) => timeoutDiags.push(m),
+                fetchFn: async (input) => {
+                    if (String(input) === CIBC_MORNINGSTAR_TOKEN_URL) {
+                        return jsonResponse({ access_token: secretToken });
+                    }
+                    throw new TypeError('fetch failed', {
+                        cause: Object.assign(new Error('Connect Timeout Error'), {
+                            code: 'UND_ERR_CONNECT_TIMEOUT',
+                        }),
+                    });
+                },
+            });
+            assert.strictEqual(timeoutRes, null);
+            assert.ok(timeoutDiags.some((d) => /Morningstar API request failed/i.test(d)));
             assert.strictEqual(getHostCircuitStatus('www.us-api.morningstar.com').open, true);
         });
     });
@@ -2068,6 +2068,65 @@ describe('CIBC Asset Management direct-issuer adapter', () => {
             assert.strictEqual(res.topHoldings[1].assetClass, 'EQUITY');
             assert.strictEqual(res.topHoldings[2].name, 'AIR CANADA');
             assert.strictEqual(res.topHoldings[2].assetClass, 'EQUITY');
+        });
+
+        test('attempts CIBC daily XLSX fallback even when Morningstar token endpoint throws ETIMEDOUT', async () => {
+            const xlsxBuf = buildMultiSheetXlsxBuffer([
+                {
+                    name: 'CAGE',
+                    rows: [
+                        ['As of date:', '2026-12-08'],
+                        ['Security Name', 'Weight %'],
+                        ['CIBC ASSET AVANTIS CIBC U S ALL CAP', 60],
+                        ['CIBC ASSET AVANTIS CIBC CDN EQUITY', 40],
+                    ],
+                },
+                {
+                    name: 'CAUS',
+                    rows: [
+                        ['As of date:', '2026-12-08'],
+                        ['Security Name', 'Weight %'],
+                        ['APPLE INC USD 0.00001', 100],
+                    ],
+                },
+                {
+                    name: 'CACE',
+                    rows: [
+                        ['As of date:', '2026-12-08'],
+                        ['Security Name', 'Weight %'],
+                        ['ROYAL BANK OF CANADA NPV', 100],
+                    ],
+                },
+            ]);
+
+            const diags: string[] = [];
+            const res = await cibcAdapter.fetchAllocations({
+                symbol: 'CAGE.TO',
+                quoteType: 'ETF',
+                fundName: 'Avantis CIBC All-Equity Asset Allocation ETF',
+                onDiagnostic: (m) => diags.push(m),
+                fetchFn: async (input) => {
+                    const url = String(input);
+                    if (url === CIBC_MORNINGSTAR_TOKEN_URL) {
+                        throw new TypeError('fetch failed', {
+                            cause: Object.assign(new Error('Connect Timeout Error'), {
+                                code: 'ETIMEDOUT',
+                            }),
+                        });
+                    }
+                    if (url === CIBC_DAILY_HOLDINGS_XLSX_URL) {
+                        return binaryResponse(xlsxBuf);
+                    }
+                    return new Response('Not Found', { status: 404 });
+                },
+            });
+
+            assert.ok(res, 'XLSX fallback should succeed despite token ETIMEDOUT');
+            assert.strictEqual(getHostCircuitStatus('www.cibconline.cibc.com').open, true);
+            assert.ok(diags.some((d) => /Morningstar token request failed/i.test(d)));
+            const countryMap = Object.assign({}, ...res.countryAllocations);
+            assert.ok(Math.abs(countryMap['United States'] - 0.6) < 1e-4);
+            assert.ok(Math.abs(countryMap['Canada'] - 0.4) < 1e-4);
         });
     });
 });
