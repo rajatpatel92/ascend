@@ -1,9 +1,11 @@
+import { abslAdapter } from './absl.ts';
 import { bmoAdapter } from './bmo.ts';
 import { cibcAdapter } from './cibc.ts';
 import { emitIssuerDiagnostic, formatErrorDetails } from './http.ts';
 import { isharesAdapter } from './ishares.ts';
 import { tdAdapter } from './td.ts';
 import type { EtfIssuerAdapter, IssuerAllocationResult, IssuerLookupContext } from './types.ts';
+import { utiAdapter } from './uti.ts';
 import { vanguardAdapter } from './vanguard.ts';
 
 export {
@@ -15,10 +17,12 @@ export {
     type UnderlyingHoldingAssetClass,
     type UnderlyingHoldingEntry,
 } from './types.ts';
+export { abslAdapter } from './absl.ts';
 export { bmoAdapter } from './bmo.ts';
 export { cibcAdapter } from './cibc.ts';
 export { isharesAdapter } from './ishares.ts';
 export { tdAdapter } from './td.ts';
+export { utiAdapter } from './uti.ts';
 export { vanguardAdapter } from './vanguard.ts';
 
 export const REGISTERED_ISSUER_ADAPTERS: EtfIssuerAdapter[] = [
@@ -27,6 +31,8 @@ export const REGISTERED_ISSUER_ADAPTERS: EtfIssuerAdapter[] = [
     bmoAdapter,
     tdAdapter,
     cibcAdapter,
+    utiAdapter,
+    abslAdapter,
 ];
 
 const inFlightLookups = new Map<string, Promise<IssuerAllocationResult | null>>();

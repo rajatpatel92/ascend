@@ -2,7 +2,7 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert';
 import http from 'node:http';
 import { gzipSync } from 'node:zlib';
-import { fetchViaNodeHttp } from './http.ts';
+import { createIssuerRequester, fetchViaNodeHttp, resetHostCircuitBreakersForTests } from './http.ts';
 
 async function withLocalServer(
     handler: http.RequestListener,
@@ -129,6 +129,60 @@ describe('fetchViaNodeHttp', () => {
                             timeoutMs: 3_000,
                         })
                 );
+            }
+        );
+    });
+
+    test('blocks disallowed redirect targets in both fetchViaNodeHttp and createIssuerRequester', async () => {
+        resetHostCircuitBreakersForTests();
+        const blockedCalls: string[] = [];
+
+        await withLocalServer(
+            (req, res) => {
+                if (req.url === '/redirect-ssrf') {
+                    res.writeHead(302, {
+                        location: 'http://169.254.169.254/latest/meta-data/',
+                    });
+                    res.end();
+                    return;
+                }
+                res.writeHead(200);
+                res.end('ok');
+            },
+            async (baseUrl) => {
+                await assert.rejects(
+                    () =>
+                        fetchViaNodeHttp(`${baseUrl}/redirect-ssrf`, {
+                            timeoutMs: 3_000,
+                            validateRedirectUrl: (target) => target.startsWith(baseUrl),
+                        }),
+                    /disallowed redirect target/i
+                );
+
+                const requester = createIssuerRequester('test', {
+                    symbol: 'TEST',
+                    fetchFn: async (input) => {
+                        const url = String(input);
+                        if (url === 'https://www.utimf.com/start') {
+                            return new Response(null, {
+                                status: 302,
+                                headers: { location: 'http://169.254.169.254/latest/meta-data/' },
+                            });
+                        }
+                        blockedCalls.push(url);
+                        return new Response('should never be fetched', { status: 200 });
+                    },
+                });
+                assert.ok(requester);
+
+                await assert.rejects(
+                    () =>
+                        requester('https://www.utimf.com/start', {
+                            validateRedirectUrl: (target) => target.startsWith('https://www.utimf.com/'),
+                        }),
+                    /disallowed redirect target/i
+                );
+                assert.deepStrictEqual(blockedCalls, []);
             }
         );
     });

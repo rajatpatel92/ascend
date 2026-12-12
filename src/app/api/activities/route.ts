@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { MarketDataService } from '@/lib/market-data';
+import { extractAmfiSchemeCode, formatAmfiSymbol } from '@/lib/amfi';
 import { requireAuth } from '@/lib/api-auth';
 import { invalidatePortfolioMutationCaches } from '@/lib/cache-invalidation';
 
@@ -13,24 +14,27 @@ export async function POST(request: Request) {
 
     try {
         const body = await request.json();
-        const { symbol, type, date, quantity, price, fee, platformId, accountId, currency } = body;
+        const { symbol: rawSymbol, type, date, quantity, price, fee, platformId, accountId, currency } = body;
+        const trimmedSymbol = typeof rawSymbol === 'string' ? rawSymbol.trim() : '';
+        const amfiSchemeCode = trimmedSymbol ? extractAmfiSchemeCode(trimmedSymbol) : null;
+        const canonicalSymbol = amfiSchemeCode ? formatAmfiSymbol(amfiSchemeCode) : trimmedSymbol;
 
         const parsedQty = Number(quantity);
         const parsedPrice = Number(price);
-        if (!symbol || !type || !date || !platformId || !currency || !Number.isFinite(parsedQty) || parsedQty <= 0 || price === undefined || price === null || price === '' || !Number.isFinite(parsedPrice) || parsedPrice < 0) {
+        if (!canonicalSymbol || !type || !date || !platformId || !currency || !Number.isFinite(parsedQty) || parsedQty <= 0 || price === undefined || price === null || price === '' || !Number.isFinite(parsedPrice) || parsedPrice < 0) {
             return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
         }
 
         // 1. Find or Create Investment
         let investment = await prisma.investment.findUnique({
-            where: { symbol },
+            where: { symbol: canonicalSymbol },
         });
 
         if (!investment) {
-            // Use provided name or fetch details from Yahoo Finance
-            const marketData = await MarketDataService.getPrice(symbol);
+            // Use provided name or fetch details from market data
+            const marketData = await MarketDataService.getPrice(canonicalSymbol);
             const currencyCode = marketData?.currency || 'USD';
-            const name = body.name || marketData?.symbol || symbol;
+            const name = body.name || marketData?.name || marketData?.symbol || canonicalSymbol;
 
             // Ensure Currency exists
             const dbCurrency = await prisma.currency.findUnique({ where: { code: currencyCode } });
@@ -43,7 +47,7 @@ export async function POST(request: Request) {
 
             investment = await prisma.investment.create({
                 data: {
-                    symbol,
+                    symbol: canonicalSymbol,
                     name,
                     type: body.investmentType || 'EQUITY',
                     currencyCode,
@@ -76,8 +80,8 @@ export async function POST(request: Request) {
 
         // 3. Trigger Async Market Data Refresh
         // We don't await this so the UI returns immediately
-        MarketDataService.refreshMarketData(symbol).catch(err =>
-            console.error(`Background refresh failed for ${symbol}:`, err)
+        MarketDataService.refreshMarketData(canonicalSymbol).catch(err =>
+            console.error(`Background refresh failed for ${canonicalSymbol}:`, err)
         );
 
         return NextResponse.json(activity);

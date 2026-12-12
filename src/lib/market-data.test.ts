@@ -22,6 +22,7 @@ export async function resolve(specifier, context, nextResolve) {
 
 const { prisma } = await import('./prisma.ts');
 const { Throttler, apiThrottler, estimateNextDividend, MarketDataService, yahooFinance } = await import('./market-data.ts');
+const { resetAmfiCacheForTests } = await import('./amfi.ts');
 const { flushBackgroundPriceSync, resetSyncStateForTests } = await import('./sync-state.ts');
 const { getCacheVersions, resetCacheVersionsForTests } = await import('./cache-invalidation.ts');
 
@@ -234,8 +235,8 @@ test('estimateNextDividend', async (t) => {
         assert.ok(estimate);
         assert.strictEqual(estimate.amount, 0.45);
 
-        const expectedDate = new Date('2023-02-15');
-        expectedDate.setDate(expectedDate.getDate() + 45);
+        const expectedDate = new Date('2023-02-15T00:00:00.000Z');
+        expectedDate.setUTCDate(expectedDate.getUTCDate() + 45);
         assert.strictEqual(estimate.date.toISOString().split('T')[0], expectedDate.toISOString().split('T')[0]);
     });
 
@@ -305,8 +306,22 @@ test('MarketDataService.processHistory', async (t) => {
 });
 
 test('MarketDataService.searchSymbols', async (t) => {
+    const originalFetch = globalThis.fetch;
+
     t.beforeEach(() => {
         apiThrottler.reset();
+        resetAmfiCacheForTests();
+        globalThis.fetch = (async () =>
+            new Response(
+                'Scheme Code;ISIN Div Payout/ ISIN Growth;ISIN Div Reinvestment;Scheme Name;Plan;Option;Net Asset Value;Date\n' +
+                '119533;INF209K01S38;-;Aditya Birla Sun Life Corporate Bond Fund;Direct Plan;GROWTH;122.2531;11-Dec-2026\n',
+                { status: 200 }
+            )) as typeof fetch;
+    });
+
+    t.afterEach(() => {
+        globalThis.fetch = originalFetch;
+        resetAmfiCacheForTests();
     });
 
     await t.test('searches symbols and returns mapped StockSearchResult array', async (subT) => {
@@ -1922,6 +1937,368 @@ test('MarketDataService singleflight coalescing, canonical FX, upsert & throttle
 
         const hist = await MarketDataService.getHistoricalPrices('XEQT.TO');
         assert.deepStrictEqual(hist, {});
+    });
+});
+
+test('AMFI Indian Mutual Fund integration in MarketDataService', async (t) => {
+    const sampleNavAll = [
+        'Scheme Code;ISIN Div Payout/ ISIN Growth;ISIN Div Reinvestment;Scheme Name;Plan;Option;Net Asset Value;Date',
+        '',
+        'Open Ended Schemes(Other Scheme - Index Funds)',
+        '',
+        'UTI Mutual Fund',
+        '',
+        '120716;INF789F01XA0;-;UTI Nifty 50 Index Fund;Direct Plan;Growth;182.6105;11-Dec-2026',
+        '100822;INF789F01513;-;UTI Nifty 50 Index Fund;Regular Plan;Growth;175.1000;11-Dec-2026',
+        '',
+        'Open Ended Schemes(Equity Scheme - Flexi Cap Fund)',
+        '',
+        'Aditya Birla Sun Life Mutual Fund',
+        '',
+        '120564;INF209K01XX1;-;Aditya Birla Sun Life Flexi Cap Fund;Direct Plan;GROWTH;2304.9700;11-Dec-2026',
+    ].join('\n');
+
+    const sampleMfApi120716 = JSON.stringify({
+        meta: {
+            fund_house: 'UTI Mutual Fund',
+            scheme_type: 'Open Ended Schemes',
+            scheme_category: 'Other Scheme - Index Funds',
+            scheme_code: 120716,
+            scheme_name: 'UTI Nifty 50 Index Fund - Direct Plan - Growth',
+            isin_growth: 'INF789F01XA0',
+            isin_div_reinvestment: null,
+        },
+        data: [
+            { date: '10-12-2026', nav: '181.18570' },
+            { date: '09-12-2026', nav: '180.00000' },
+            { date: '01-12-2026', nav: '178.50000' },
+            { date: '10-11-2026', nav: '175.00000' },
+            { date: '10-12-2025', nav: '160.00000' },
+        ],
+        status: 'SUCCESS',
+    });
+
+    const originalFetch = globalThis.fetch;
+
+    const clearMarketTestCaches = () => {
+        const g = globalThis as Record<string, unknown>;
+        for (const key of [
+            '_marketDailyUnadjustedCache',
+            '_marketIntradayCache',
+            '_marketPriceInFlight',
+            '_marketHistoryInFlight',
+            '_marketDailyInFlight',
+            '_marketIntradayInFlight',
+            '_marketFullRefreshInFlight',
+            '_marketPriceOnlySymbolInFlight',
+        ]) {
+            if (g[key] instanceof Map) {
+                (g[key] as Map<unknown, unknown>).clear();
+            }
+        }
+    };
+
+    t.beforeEach(() => {
+        resetAmfiCacheForTests();
+        resetSyncStateForTests();
+        resetCacheVersionsForTests();
+        clearMarketTestCaches();
+        apiThrottler.reset();
+        globalThis.fetch = (async (input: RequestInfo | URL) => {
+            const url = String(input);
+            if (url.includes('NAVAll.txt')) {
+                return new Response(sampleNavAll, { status: 200 });
+            }
+            if (url.includes('api.mfapi.in/mf/120716')) {
+                return new Response(sampleMfApi120716, {
+                    status: 200,
+                    headers: { 'content-type': 'application/json' },
+                });
+            }
+            return new Response('Not Found', { status: 404 });
+        }) as typeof fetch;
+    });
+
+    t.afterEach(() => {
+        globalThis.fetch = originalFetch;
+        resetAmfiCacheForTests();
+        resetSyncStateForTests();
+        resetCacheVersionsForTests();
+        clearMarketTestCaches();
+    });
+
+    await t.test('searchSymbols merges AMFI results, skips Yahoo for unambiguous AMFI codes/ISINs, and strips broken Yahoo 0P...BO stubs', async (subT) => {
+        let yahooSearchCalls = 0;
+        subT.mock.method(yahooFinance, 'search', async () => {
+            yahooSearchCalls++;
+            return {
+                quotes: [
+                    { symbol: '0P00005WL6.BO', shortname: '0P00005WL6.BO', exchange: 'BSE', quoteType: 'MUTUALFUND', isYahooFinance: true },
+                    { symbol: 'UTIAMC.NS', shortname: 'UTI ASSET MGMT CO', exchange: 'NSI', quoteType: 'EQUITY', isYahooFinance: true },
+                ],
+            };
+        });
+
+        const results = await MarketDataService.searchSymbols('UTI Nifty 50');
+        assert.strictEqual(yahooSearchCalls, 1);
+        assert.ok(results.some((r) => r.symbol === '120716.AMFI' && r.exchange === 'AMFI' && r.type === 'MUTUALFUND'));
+        assert.strictEqual(results[0].symbol, '120716.AMFI');
+        assert.strictEqual(results.some((r) => r.symbol === '0P00005WL6.BO'), false);
+        assert.ok(results.some((r) => r.symbol === 'UTIAMC.NS'));
+
+        // Unambiguous scheme code / .AMFI / ISIN queries skip yahooFinance.search completely
+        yahooSearchCalls = 0;
+        const codeResults = await MarketDataService.searchSymbols('120716');
+        const symbolResults = await MarketDataService.searchSymbols('120716.AMFI');
+        const isinResults = await MarketDataService.searchSymbols('INF789F01XA0');
+        assert.strictEqual(yahooSearchCalls, 0);
+        assert.strictEqual(codeResults[0]?.symbol, '120716.AMFI');
+        assert.strictEqual(symbolResults[0]?.symbol, '120716.AMFI');
+        assert.strictEqual(isinResults[0]?.symbol, '120716.AMFI');
+    });
+
+    await t.test('getPrice canonicalizes lowercase .amfi symbols, merges cached history, and omits metadataUpdatedAt on UTI/ABSL issuer outage', async (subT) => {
+        let yahooQuoteCalled = false;
+        subT.mock.method(yahooFinance, 'quote', async () => {
+            yahooQuoteCalled = true;
+            return null;
+        });
+
+        const queriedSymbols: string[] = [];
+        type AmfiUpsertArg = {
+            where?: { symbol?: string };
+            update?: { history?: Record<string, number>; metadataUpdatedAt?: Date };
+            create?: { symbol?: string; currency?: string; metadataUpdatedAt?: Date };
+        };
+        const upsertedList: AmfiUpsertArg[] = [];
+        subT.mock.method(prisma.marketDataCache, 'findUnique', async (args: { where: { symbol: string } }) => {
+            queriedSymbols.push(args.where.symbol);
+            return null;
+        });
+        subT.mock.method(prisma.marketDataCache, 'upsert', async (args: AmfiUpsertArg) => {
+            upsertedList.push(args);
+            return args;
+        });
+
+        // Lowercase + whitespace canonicalizes to '120716.AMFI'
+        const data = await MarketDataService.getPrice(' 120716.amfi ', { forceRefresh: true });
+        assert.strictEqual(yahooQuoteCalled, false);
+        assert.ok(data);
+        assert.strictEqual(data.symbol, '120716.AMFI');
+        assert.strictEqual(data.currency, 'INR');
+        assert.strictEqual(data.price, 182.6105);
+        assert.strictEqual(data.country, 'India');
+        assert.strictEqual(Number((data.regularMarketChange).toFixed(4)), Number((182.6105 - 181.1857).toFixed(4)));
+        assert.deepStrictEqual(queriedSymbols, ['120716.AMFI']);
+        const firstUpsert = upsertedList[0];
+        assert.ok(firstUpsert);
+        assert.strictEqual(firstUpsert.where?.symbol, '120716.AMFI');
+        assert.strictEqual(firstUpsert.create?.symbol, '120716.AMFI');
+        assert.strictEqual(firstUpsert.create?.currency, 'INR');
+        // UTI issuer lookup failed (404) with no cached direct-issuer holdings -> omit metadataUpdatedAt so next sync retries
+        assert.strictEqual(firstUpsert.create?.metadataUpdatedAt, undefined);
+        assert.strictEqual(firstUpsert.update?.metadataUpdatedAt, undefined);
+
+        // Cached non-empty history + previousCloseHint merges today's NAV into update.history without hitting MFAPI
+        subT.mock.method(prisma.marketDataCache, 'findUnique', async () => ({
+            symbol: '120716.AMFI',
+            price: 181.1857,
+            change: 0,
+            changePercent: 0,
+            currency: 'INR',
+            marketTime: new Date('2026-12-10T16:00:00.000Z'),
+            lastUpdated: new Date(Date.now() - 60 * 60 * 1000),
+            history: { '2026-12-10': 181.1857 },
+            sectorAllocations: [],
+            countryAllocations: [],
+            topHoldings: [],
+        }));
+        const cachedData = await MarketDataService.getPrice('120716.amfi', { mode: 'blocking', includeMetadata: false });
+        assert.ok(cachedData);
+        assert.strictEqual(cachedData.symbol, '120716.AMFI');
+        const secondUpsert = upsertedList[1];
+        assert.ok(secondUpsert);
+        assert.strictEqual(secondUpsert.update?.history?.['2026-12-10'], 181.1857);
+        assert.strictEqual(secondUpsert.update?.history?.['2026-12-11'], 182.6105);
+    });
+
+    await t.test('refreshPriceOnly partitions AMFI and Yahoo symbols cleanly and survives AMFI 503 outage in mixed batches', async (subT) => {
+        let yahooQuoteArg: unknown = null;
+        subT.mock.method(yahooFinance, 'quote', async (arg: unknown) => {
+            yahooQuoteArg = arg;
+            return [
+                {
+                    symbol: 'AAPL',
+                    regularMarketPrice: 225,
+                    regularMarketChange: 2,
+                    regularMarketChangePercent: 0.9,
+                    currency: 'USD',
+                    regularMarketTime: new Date('2026-12-11T21:00:00Z'),
+                },
+            ];
+        });
+
+        const upsertedMap = new Map<string, { update?: Record<string, unknown> }>();
+        const cacheRepo = prisma.marketDataCache as unknown as {
+            findMany?: (args: unknown) => Promise<Array<{ symbol: string; history?: Record<string, number>; price?: number; marketTime?: Date }>>;
+        };
+        const prevFindMany = cacheRepo.findMany;
+        cacheRepo.findMany = async () => [
+            {
+                symbol: '120716.AMFI',
+                price: 181.1857,
+                marketTime: new Date('2026-12-10T16:00:00Z'),
+                history: { '2026-12-10': 181.1857 },
+            },
+        ];
+        subT.mock.method(prisma.marketDataCache, 'upsert', async (args: { where: { symbol: string }; update: Record<string, unknown> }) => {
+            upsertedMap.set(args.where.symbol, args);
+            return args;
+        });
+        subT.mock.method(prisma, '$transaction', async (ops: unknown[]) => ops);
+
+        try {
+            const count = await MarketDataService.refreshPriceOnly(['AAPL', '120716.amfi']);
+            assert.strictEqual(count, 2);
+            assert.deepStrictEqual(yahooQuoteArg, ['AAPL']);
+            assert.ok(upsertedMap.has('120716.AMFI'));
+            assert.ok(upsertedMap.has('AAPL'));
+            const amfiHistoryUpdate = upsertedMap.get('120716.AMFI')?.update?.history as Record<string, number> | undefined;
+            assert.strictEqual(amfiHistoryUpdate?.['2026-12-11'], 182.6105);
+
+            // Simulate AMFI NAVAll.txt 503 outage during mixed batch: Yahoo still updates and AMFI falls back to MFAPI!
+            resetAmfiCacheForTests();
+            upsertedMap.clear();
+            globalThis.fetch = (async (input: RequestInfo | URL) => {
+                const url = String(input);
+                if (url.includes('NAVAll.txt')) {
+                    return new Response('Service Unavailable', { status: 503 });
+                }
+                if (url.includes('api.mfapi.in/mf/120716')) {
+                    return new Response(sampleMfApi120716, {
+                        status: 200,
+                        headers: { 'content-type': 'application/json' },
+                    });
+                }
+                return new Response('Not Found', { status: 404 });
+            }) as typeof fetch;
+
+            const outageCount = await MarketDataService.refreshPriceOnly(['AAPL', '120716.AMFI']);
+            assert.strictEqual(outageCount, 2);
+            assert.ok(upsertedMap.has('AAPL'));
+            assert.ok(upsertedMap.has('120716.AMFI'));
+            assert.strictEqual(upsertedMap.get('120716.AMFI')?.update?.price, 181.1857);
+        } finally {
+            cacheRepo.findMany = prevFindMany;
+        }
+    });
+
+    await t.test('refreshMarketData survives MFAPI outage without overwriting history and fetches NAVAll.txt once on success', async (subT) => {
+        const cacheRepo = prisma.marketDataCache as unknown as {
+            findMany?: (args: unknown) => Promise<Array<{ symbol: string; history?: Record<string, number>; price?: number; marketTime?: Date; topHoldings?: unknown[] }>>;
+        };
+        const prevFindMany = cacheRepo.findMany;
+        cacheRepo.findMany = async () => [
+            {
+                symbol: '120716.AMFI',
+                price: 181.1857,
+                marketTime: new Date('2026-12-10T16:00:00.000Z'),
+                history: { '2026-12-10': 181.1857 },
+                topHoldings: [],
+            },
+        ];
+
+        let navAllFetchCount = 0;
+        const capturedUpserts: Array<{ update: Record<string, unknown>; create: Record<string, unknown> }> = [];
+        subT.mock.method(prisma.marketDataCache, 'upsert', async (args: { update: Record<string, unknown>; create: Record<string, unknown> }) => {
+            capturedUpserts.push(args);
+            return args;
+        });
+        subT.mock.method(prisma, '$transaction', async (ops: unknown[]) => ops);
+
+        try {
+            // 1. Normal full refresh downloads NAVAll.txt only once (not twice)
+            globalThis.fetch = (async (input: RequestInfo | URL) => {
+                const url = String(input);
+                if (url.includes('NAVAll.txt')) {
+                    navAllFetchCount++;
+                    return new Response(sampleNavAll, { status: 200 });
+                }
+                if (url.includes('api.mfapi.in/mf/120716')) {
+                    return new Response(sampleMfApi120716, { status: 200 });
+                }
+                return new Response('Not Found', { status: 404 });
+            }) as typeof fetch;
+
+            await MarketDataService.refreshMarketData(['120716.amfi']);
+            assert.strictEqual(navAllFetchCount, 1);
+            const normalUpsert = capturedUpserts[0];
+            assert.ok(normalUpsert);
+            assert.strictEqual(normalUpsert.update.price, 182.6105);
+            assert.ok(normalUpsert.update.history);
+
+            // 2. MFAPI outage: refreshMarketData survives without throwing and does NOT overwrite cached history
+            resetAmfiCacheForTests();
+            capturedUpserts.length = 0;
+            const origWarn = console.warn;
+            console.warn = () => {};
+            try {
+                globalThis.fetch = (async (input: RequestInfo | URL) => {
+                    const url = String(input);
+                    if (url.includes('NAVAll.txt')) {
+                        return new Response(sampleNavAll, { status: 200 });
+                    }
+                    if (url.includes('api.mfapi.in/mf/120716')) {
+                        return new Response('MFAPI Down', { status: 500 });
+                    }
+                    return new Response('Not Found', { status: 404 });
+                }) as typeof fetch;
+
+                await MarketDataService.refreshMarketData(['120716.AMFI']);
+                const outageUpsert = capturedUpserts[0];
+                assert.ok(outageUpsert);
+                assert.strictEqual(outageUpsert.update.price, 182.6105);
+                assert.ok(!('history' in outageUpsert.update));
+                assert.ok(!('historyUpdatedAt' in outageUpsert.update));
+            } finally {
+                console.warn = origWarn;
+            }
+        } finally {
+            cacheRepo.findMany = prevFindMany;
+        }
+    });
+
+    await t.test('getHistoricalPrices, getDailyHistory (including non-midnight boundary), and getIntradayPrices handle .AMFI symbols', async (subT) => {
+        subT.mock.method(yahooFinance, 'chart', async () => {
+            throw new Error('Yahoo chart must not be called for AMFI symbols');
+        });
+        subT.mock.method(prisma.marketDataCache, 'findUnique', async () => null);
+        subT.mock.method(prisma.marketDataCache, 'upsert', async (args: unknown) => args);
+
+        const hist = await MarketDataService.getHistoricalPrices('120716.AMFI', true);
+        assert.strictEqual(hist['2026-12-11'], 182.6105);
+        assert.strictEqual(hist['2026-12-10'], 181.1857);
+        assert.ok(hist['1M'] > 0);
+        assert.ok(hist['1Y'] > 0);
+
+        const daily = await MarketDataService.getDailyHistory('120716.AMFI', new Date('2026-12-01T00:00:00Z'), true);
+        assert.strictEqual(daily['2026-12-11'], 182.6105);
+        assert.strictEqual(daily['2026-12-10'], 181.1857);
+        assert.strictEqual(daily['2026-11-10'], undefined);
+
+        // Non-midnight fromDate must include the boundary date ('2026-12-10') and canonicalize lowercase .amfi
+        clearMarketTestCaches();
+        const dailyBoundary = await MarketDataService.getDailyHistory(
+            '120716.amfi',
+            new Date('2026-12-10T15:30:00Z'),
+            true
+        );
+        assert.strictEqual(dailyBoundary['2026-12-10'], 181.1857);
+        assert.strictEqual(dailyBoundary['2026-12-11'], 182.6105);
+        assert.strictEqual(dailyBoundary['2026-12-09'], undefined);
+
+        const intraday = await MarketDataService.getIntradayPrices('120716.AMFI');
+        assert.deepStrictEqual(intraday, []);
     });
 });
 

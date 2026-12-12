@@ -1,6 +1,7 @@
 import { gunzipSync } from 'node:zlib';
 import { NextResponse } from 'next/server';
 import { auth } from '@/auth';
+import { isAmfiSymbol } from '@/lib/amfi';
 import { isValidApiKey, isValidCronSecret } from '@/lib/api-auth';
 import { invalidateMarketCaches } from '@/lib/cache-invalidation';
 import { mergeAndCapHoldings, sanitizeStoredHoldings } from '@/lib/issuers/holdings';
@@ -25,7 +26,9 @@ interface PushAllocationItem {
 }
 
 const FUND_NAME_HINT_PATTERN =
-    /\b(etf|ishares|vanguard|bmo|invesco|spdr|schwab|fidelity|purpose|global x|horizons|td |rbc |cibc|avantis|index|fund|trust|portfolio)\b/i;
+    /\b(etf|ishares|vanguard|bmo|invesco|spdr|schwab|fidelity|purpose|global x|horizons|td |rbc |cibc|avantis|index|fund|trust|portfolio|uti|aditya\s+birla|birla\s+sun\s+life|absl)\b/i;
+
+const MAX_GZIP_OUTPUT_BYTES = 10 * 1024 * 1024;
 
 async function isAuthorizedRequest(request: Request): Promise<boolean> {
     const url = new URL(request.url);
@@ -138,10 +141,14 @@ export async function GET(request: Request) {
             const investmentType = inv?.type ?? null;
             const name = inv?.name ?? benchmark?.name ?? null;
             const currency = cache?.currency ?? inv?.currencyCode ?? null;
+            const isExplicitEquity = Boolean(
+                investmentType && /^(?:equity|stock)$/i.test(investmentType.trim())
+            );
             const isFundCandidate =
+                isAmfiSymbol(symbol) ||
                 Boolean(investmentType && /\b(etf|fund|mutual)\b/i.test(investmentType)) ||
-                Boolean(name && FUND_NAME_HINT_PATTERN.test(name)) ||
-                sectorCount >= 2;
+                (!isExplicitEquity &&
+                    (Boolean(name && FUND_NAME_HINT_PATTERN.test(name)) || sectorCount >= 2));
 
             return {
                 symbol,
@@ -183,8 +190,26 @@ export async function POST(request: Request) {
         const contentEncoding = (request.headers.get('content-encoding') || '').toLowerCase();
         if (contentEncoding.includes('gzip')) {
             const compressed = Buffer.from(await request.arrayBuffer());
-            const uncompressed = gunzipSync(compressed).toString('utf8');
-            rawBody = JSON.parse(uncompressed);
+            if (compressed.byteLength > MAX_GZIP_OUTPUT_BYTES) {
+                return NextResponse.json({ error: 'Payload too large' }, { status: 413 });
+            }
+            let uncompressedBuf: Buffer;
+            try {
+                uncompressedBuf = gunzipSync(compressed, {
+                    maxOutputLength: MAX_GZIP_OUTPUT_BYTES,
+                });
+            } catch (err) {
+                const code = (err as { code?: string })?.code;
+                const message = err instanceof Error ? err.message : '';
+                if (
+                    code === 'ERR_BUFFER_TOO_LARGE' ||
+                    /maxOutputLength|larger than/i.test(message)
+                ) {
+                    return NextResponse.json({ error: 'Payload too large' }, { status: 413 });
+                }
+                return NextResponse.json({ error: 'Invalid gzip payload' }, { status: 400 });
+            }
+            rawBody = JSON.parse(uncompressedBuf.toString('utf8'));
         } else {
             rawBody = await request.json();
         }

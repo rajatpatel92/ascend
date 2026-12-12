@@ -14,6 +14,50 @@ import { resolveIssuerAllocations } from './issuers/index.ts';
 import { extractYahooTopHoldings, sanitizeStoredHoldings } from './issuers/holdings.ts';
 import type { UnderlyingHoldingEntry } from './issuers/types.ts';
 import { inferSingleCountryFromFundName } from './look-through.ts';
+import {
+    extractAmfiSchemeCode,
+    fetchAmfiHistory,
+    formatAmfiSymbol,
+    getAmfiCatalog,
+    getAmfiQuote,
+    isAmfiSymbol,
+    searchAmfiSchemes,
+} from './amfi.ts';
+
+const AMFI_SCHEME_OR_ISIN_QUERY_REGEX = /^(?:INF[A-Z0-9]{9}|\d{4,7}|\d{4,7}\.AMFI)$/i;
+const INDIAN_MF_QUERY_HINT_REGEX = /\b(uti|aditya|birla|absl|hdfc|sbi|icici|nippon|kotak|axis|mirae|parag|parikh|ppfas|mosl|dsp|motilal|oswal|quant|tata|canara|edelweiss|franklin|direct|idcw|mutual|fund|flexi|nifty|elss|midcap|smallcap|largecap)\b/i;
+const AMFI_GLOBAL_FUND_HINT_REGEX = /\b(global|international|world|nasdaq|s&p\s*500|us\s+(?:bluechip|tech|total|equity|stock)|u\.s\.|europe|china|greater\s+china|japan|taiwan|brazil|asean|hang\s+seng|emerging|overseas|all[- ]world|acwi)\b/i;
+const AMFI_SUPPORTED_ISSUER_HINT_REGEX = /\b(uti|aditya\s+birla|birla\s+sun\s+life|absl)\b/i;
+
+function canonicalizeMarketSymbol(symbol: string): string {
+    const code = extractAmfiSchemeCode(symbol);
+    if (code) {
+        return formatAmfiSymbol(code);
+    }
+    return typeof symbol === 'string' ? symbol.trim() : '';
+}
+
+function isNonEmptyPlainObject(value: unknown): value is Record<string, unknown> {
+    return Boolean(value) && typeof value === 'object' && !Array.isArray(value) && Object.keys(value as Record<string, unknown>).length > 0;
+}
+
+function mergeAmfiNavIntoCachedHistory(
+    cachedHistory: unknown,
+    navDate: string,
+    price: number
+): Record<string, number> | undefined {
+    if (!isNonEmptyPlainObject(cachedHistory)) {
+        return undefined;
+    }
+    return {
+        ...(cachedHistory as Record<string, number>),
+        [navDate]: price,
+    };
+}
+
+function inferDefaultAmfiCountry(fundName?: string | null): string | undefined {
+    return fundName && AMFI_GLOBAL_FUND_HINT_REGEX.test(fundName) ? undefined : 'India';
+}
 
 export const yahooFinance = new YahooFinance({
     suppressNotices: ['yahooSurvey', 'ripHistorical'],
@@ -371,33 +415,79 @@ export interface MarketData {
 
 export class MarketDataService {
     /**
-     * Search for symbols (stocks, ETFs, etc.)
+     * Search for symbols (stocks, ETFs, and AMFI Indian mutual funds)
      */
     static async searchSymbols(query: string): Promise<StockSearchResult[]> {
-        try {
-            // Simplify query options to reduce chance of 400 errors
-            const results = await apiThrottler.add(() => yahooFinance.search(query, {
-                quotesCount: 10,
-                newsCount: 0,
-                enableNavLinks: false,
-                enableEnhancedTrivialQuery: false
-            }, { validateResult: false })) as any;
+        const trimmed = typeof query === 'string' ? query.trim() : '';
+        if (!trimmed) return [];
 
-            if (!results.quotes) return [];
+        const isUnambiguousAmfiQuery = AMFI_SCHEME_OR_ISIN_QUERY_REGEX.test(trimmed);
+        const [yahooSettled, amfiSettled] = await Promise.allSettled([
+            isUnambiguousAmfiQuery
+                ? Promise.resolve({ quotes: [] })
+                : (apiThrottler.add(() => yahooFinance.search(trimmed, {
+                    quotesCount: 10,
+                    newsCount: 0,
+                    enableNavLinks: false,
+                    enableEnhancedTrivialQuery: false
+                }, { validateResult: false })) as Promise<any>),
+            searchAmfiSchemes(trimmed, 10),
+        ]);
 
-            return results.quotes
-                .filter((quote: any) => quote.isYahooFinance)
-                .map((quote: any) => ({
-                    symbol: quote.symbol,
-                    name: quote.shortname || quote.longname || quote.symbol,
-                    exchange: quote.exchange,
-                    type: quote.quoteType,
-                }));
-        } catch (error) {
-            console.error('Error searching symbols:', error);
-            // Return empty array on error instead of crashing
-            return [];
+        if (yahooSettled.status === 'rejected') {
+            console.error('Error searching symbols:', yahooSettled.reason);
         }
+        if (amfiSettled.status === 'rejected') {
+            console.error('Error searching AMFI schemes:', amfiSettled.reason);
+        }
+
+        const rawYahooQuotes: any[] = yahooSettled.status === 'fulfilled' && Array.isArray(yahooSettled.value?.quotes)
+            ? yahooSettled.value.quotes
+            : [];
+
+        const yahooResults: StockSearchResult[] = rawYahooQuotes
+            .filter((quote: any) => {
+                if (!quote?.isYahooFinance || !quote?.symbol) return false;
+                const sym = String(quote.symbol);
+                const quoteType = String(quote.quoteType || '').toUpperCase();
+                const displayName = quote.shortname || quote.longname || '';
+                // # Reason: Filter out broken Yahoo Indian mutual fund stubs whose display name is the raw 0P...BO ticker.
+                if (quoteType === 'MUTUALFUND' && /^0P[A-Z0-9]+\.BO$/i.test(sym) && (!displayName || displayName === sym)) {
+                    return false;
+                }
+                return true;
+            })
+            .map((quote: any) => ({
+                symbol: quote.symbol,
+                name: quote.shortname || quote.longname || quote.symbol,
+                exchange: quote.exchange,
+                type: quote.quoteType,
+            }));
+
+        const amfiResults: StockSearchResult[] = amfiSettled.status === 'fulfilled' && Array.isArray(amfiSettled.value)
+            ? amfiSettled.value
+            : [];
+
+        const trimmedUpper = trimmed.toUpperCase();
+        const hasExactYahooSymbol = yahooResults.some((q) => String(q.symbol).toUpperCase() === trimmedUpper);
+        const prioritizeAmfi =
+            AMFI_SCHEME_OR_ISIN_QUERY_REGEX.test(trimmed) ||
+            (!hasExactYahooSymbol && INDIAN_MF_QUERY_HINT_REGEX.test(trimmed) && amfiResults.length > 0);
+
+        const primary = prioritizeAmfi ? amfiResults.slice(0, 8) : yahooResults.slice(0, 8);
+        const secondary = prioritizeAmfi ? yahooResults.slice(0, 6) : amfiResults.slice(0, 4);
+
+        const merged: StockSearchResult[] = [];
+        const seen = new Set<string>();
+        for (const item of [...primary, ...secondary]) {
+            const key = String(item.symbol || '').trim().toUpperCase();
+            if (!key || seen.has(key)) continue;
+            seen.add(key);
+            merged.push(item);
+            if (merged.length >= 12) break;
+        }
+
+        return merged;
     }
 
     /**
@@ -407,9 +497,10 @@ export class MarketDataService {
      * @param forceRefreshOrOptions - Boolean `forceRefresh` or `{ forceRefresh, mode: 'swr' | 'blocking', includeMetadata }`
      */
     static async getPrice(
-        symbol: string,
+        rawSymbol: string,
         forceRefreshOrOptions: boolean | GetPriceOptions = false
     ): Promise<MarketData | null> {
+        const symbol = canonicalizeMarketSymbol(rawSymbol);
         const forceRefresh = typeof forceRefreshOrOptions === 'boolean'
             ? forceRefreshOrOptions
             : Boolean(forceRefreshOrOptions?.forceRefresh);
@@ -440,6 +531,7 @@ export class MarketDataService {
                     sectorAllocations: true,
                     countryAllocations: true,
                     ...(includeHoldings ? { topHoldings: true } : {}),
+                    ...(isAmfiSymbol(symbol) ? { history: true } : {}),
                     dividendRate: true,
                     dividendYield: true,
                     exDividendDate: true,
@@ -497,6 +589,174 @@ export class MarketDataService {
                     const now = new Date();
                     const startOfToday = new Date(now);
                     startOfToday.setUTCHours(0, 0, 0, 0);
+
+                    if (isAmfiSymbol(symbol)) {
+                        const amfiQuote = await getAmfiQuote(symbol, {
+                            forceRefresh,
+                            cachedHistory: ((cached as any)?.history as Record<string, number> | null | undefined) ?? undefined,
+                            previousCloseHint:
+                                cached && typeof cached.price === 'number' && cached.price > 0
+                                    ? { price: cached.price, marketTime: cached.marketTime }
+                                    : undefined,
+                        });
+                        if (!amfiQuote || amfiQuote.price <= 0) {
+                            throw new Error(`Failed to fetch AMFI market data for ${symbol}`);
+                        }
+
+                        const issuerAllocations = includeMetadata
+                            ? await resolveIssuerAllocations({
+                                  symbol,
+                                  fundName: amfiQuote.name,
+                                  quoteType: 'MUTUALFUND',
+                                  currency: 'INR',
+                                  onDiagnostic,
+                              })
+                            : null;
+
+                        const isSupportedIndianIssuer = AMFI_SUPPORTED_ISSUER_HINT_REGEX.test(amfiQuote.name);
+                        if (includeMetadata) {
+                            if (issuerAllocations) {
+                                const msg =
+                                    `[MarketData] Resolved ${issuerAllocations.providerId} allocations for ${symbol}: ` +
+                                    `${issuerAllocations.countryAllocations.length} countries` +
+                                    (issuerAllocations.sectorAllocations?.length
+                                        ? `, ${issuerAllocations.sectorAllocations.length} sectors`
+                                        : '') +
+                                    (issuerAllocations.topHoldings?.length
+                                        ? `, ${issuerAllocations.topHoldings.length} holdings`
+                                        : '');
+                                console.log(msg);
+                                onDiagnostic?.(msg);
+                            } else if (isSupportedIndianIssuer) {
+                                const msg =
+                                    `[MarketData] No issuer allocations resolved for ${symbol} ` +
+                                    `(name="${amfiQuote.name}", quoteType="MUTUALFUND")`;
+                                console.warn(msg);
+                                onDiagnostic?.(msg);
+                            }
+                        }
+
+                        const cachedSectorAllocations = Array.isArray(cached?.sectorAllocations)
+                            ? (cached.sectorAllocations as any[])
+                            : [];
+                        const cachedCountryAllocations = Array.isArray(cached?.countryAllocations)
+                            ? (cached.countryAllocations as any[])
+                            : [];
+                        const cachedTopHoldings = sanitizeStoredHoldings(cached?.topHoldings);
+                        const cachedHasDirectIssuerHoldings = isDirectIssuerHoldingsList(cachedTopHoldings);
+                        const hasIssuerSectors = Boolean(
+                            issuerAllocations?.sectorAllocations && issuerAllocations.sectorAllocations.length > 0
+                        );
+                        const hasIssuerCountries = Boolean(
+                            issuerAllocations?.countryAllocations && issuerAllocations.countryAllocations.length > 0
+                        );
+                        const issuerTopHoldings = issuerAllocations?.topHoldings ?? [];
+
+                        const resolvedSectorAllocations = hasIssuerSectors
+                            ? issuerAllocations!.sectorAllocations
+                            : cachedSectorAllocations.length > 0
+                              ? cachedSectorAllocations
+                              : includeMetadata
+                                ? []
+                                : undefined;
+
+                        const resolvedCountryAllocations = hasIssuerCountries
+                            ? issuerAllocations!.countryAllocations
+                            : cachedCountryAllocations.length > 0
+                              ? cachedCountryAllocations
+                              : includeMetadata
+                                ? []
+                                : undefined;
+
+                        const resolvedTopHoldings = issuerTopHoldings.length > 0
+                            ? issuerTopHoldings
+                            : cachedTopHoldings.length > 0
+                              ? cachedTopHoldings
+                              : includeMetadata
+                                ? []
+                                : undefined;
+
+                        const resolvedCountry = cached?.country ?? inferDefaultAmfiCountry(amfiQuote.name);
+                        const data: MarketData = {
+                            symbol,
+                            price: amfiQuote.price,
+                            currency: 'INR',
+                            regularMarketTime: amfiQuote.marketTime,
+                            regularMarketChange: amfiQuote.change,
+                            regularMarketChangePercent: amfiQuote.changePercent,
+                            sector: cached?.sector ?? undefined,
+                            country: resolvedCountry,
+                            sectorAllocations: resolvedSectorAllocations,
+                            countryAllocations: resolvedCountryAllocations,
+                            topHoldings: resolvedTopHoldings,
+                            dividendRate: cached?.dividendRate ?? undefined,
+                            dividendYield: cached?.dividendYield ?? undefined,
+                            exDividendDate: cached?.exDividendDate ?? undefined,
+                            estNextDividendAmount: cached?.estNextDividendAmount ?? undefined,
+                            name: amfiQuote.name,
+                        };
+
+                        const amfiUpdatePayload: Record<string, any> = {
+                            price: data.price,
+                            change: data.regularMarketChange,
+                            changePercent: data.regularMarketChangePercent,
+                            currency: 'INR',
+                            marketTime: data.regularMarketTime,
+                            lastUpdated: now,
+                        };
+                        const mergedHistory = mergeAmfiNavIntoCachedHistory(
+                            (cached as any)?.history,
+                            amfiQuote.navDate,
+                            amfiQuote.price
+                        );
+                        if (mergedHistory) {
+                            amfiUpdatePayload.history = mergedHistory;
+                        }
+                        if (resolvedCountry) {
+                            amfiUpdatePayload.country = resolvedCountry;
+                        }
+                        if (hasIssuerSectors) {
+                            amfiUpdatePayload.sectorAllocations = data.sectorAllocations;
+                        }
+                        if (hasIssuerCountries) {
+                            amfiUpdatePayload.countryAllocations = data.countryAllocations;
+                        }
+                        if (issuerTopHoldings.length > 0) {
+                            amfiUpdatePayload.topHoldings = issuerTopHoldings;
+                        }
+                        const amfiMetadataResolved =
+                            includeMetadata &&
+                            !(issuerAllocations === null && isSupportedIndianIssuer && !cachedHasDirectIssuerHoldings);
+                        if (amfiMetadataResolved) {
+                            amfiUpdatePayload.metadataUpdatedAt = now;
+                        }
+
+                        const amfiCreatePayload: Record<string, any> = {
+                            symbol,
+                            price: data.price,
+                            change: data.regularMarketChange,
+                            changePercent: data.regularMarketChangePercent,
+                            currency: 'INR',
+                            country: resolvedCountry,
+                            sectorAllocations: data.sectorAllocations ?? [],
+                            countryAllocations: data.countryAllocations ?? [],
+                            topHoldings: data.topHoldings ?? [],
+                            marketTime: data.regularMarketTime,
+                            lastUpdated: now,
+                        };
+                        if (amfiMetadataResolved) {
+                            amfiCreatePayload.metadataUpdatedAt = now;
+                        }
+
+                        await prisma.marketDataCache.upsert({
+                            where: { symbol },
+                            update: amfiUpdatePayload as any,
+                            create: amfiCreatePayload as any,
+                        });
+
+                        invalidateMarketCaches({ symbols: [symbol] });
+                        return data;
+                    }
 
                     let quoteRealtime: any = null;
                     let lastError: any = null;
@@ -601,14 +861,14 @@ export class MarketDataService {
                                         : '');
                                 console.log(msg);
                                 onDiagnostic?.(msg);
-                            } else if (nameVal && /\b(ishares|blackrock|vanguard|bmo|td|cibc)\b/i.test(nameVal)) {
+                            } else if (nameVal && /\b(ishares|blackrock|vanguard|bmo|td|cibc|uti|aditya\s+birla|absl)\b/i.test(nameVal)) {
                                 const msg =
                                     `[MarketData] No issuer allocations resolved for ${symbol} ` +
                                     `(name="${nameVal}", quoteType="${quoteType ?? ''}")`;
                                 console.warn(msg);
                                 onDiagnostic?.(msg);
                             }
-                        } else if (nameVal && /\b(ishares|blackrock|vanguard|bmo|td|cibc)\b/i.test(nameVal)) {
+                        } else if (nameVal && /\b(ishares|blackrock|vanguard|bmo|td|cibc|uti|aditya\s+birla|absl)\b/i.test(nameVal)) {
                             const msg =
                                 `[MarketData] Skipped issuer allocations for ${symbol}: ` +
                                 `isFundLike=false (name="${nameVal}", quoteType="${quoteType ?? ''}", profileCountry="${profile.country ?? ''}")`;
@@ -1189,7 +1449,8 @@ export class MarketDataService {
      * Get historical prices for performance calculation with singleflight coalescing.
      * Returns map of period -> price.
      */
-    static async getHistoricalPrices(symbol: string, forceRefresh = false): Promise<Record<string, number>> {
+    static async getHistoricalPrices(rawSymbol: string, forceRefresh = false): Promise<Record<string, number>> {
+        const symbol = canonicalizeMarketSymbol(rawSymbol);
         const inFlightMap = getInFlightMap<Record<string, number>>('_marketHistoryInFlight');
         const key = `${symbol}:${Boolean(forceRefresh)}`;
         if (inFlightMap.has(key)) {
@@ -1210,6 +1471,41 @@ export class MarketDataService {
                             return h;
                         }
                     }
+                }
+
+                if (isAmfiSymbol(symbol)) {
+                    const schemeCode = extractAmfiSchemeCode(symbol);
+                    if (!schemeCode) {
+                        throw new Error(`Invalid AMFI symbol ${symbol}`);
+                    }
+                    const entries = await fetchAmfiHistory(schemeCode, { forceRefresh });
+                    const quotes = entries.map((entry) => ({
+                        date: new Date(`${entry.date}T00:00:00.000Z`),
+                        close: entry.nav,
+                    }));
+                    const prices = this.processHistory(quotes);
+                    const now = new Date();
+
+                    await prisma.marketDataCache.upsert({
+                        where: { symbol },
+                        update: {
+                            history: prices,
+                            historyUpdatedAt: now,
+                        } as any,
+                        create: {
+                            symbol,
+                            price: 0,
+                            change: 0,
+                            changePercent: 0,
+                            currency: 'INR',
+                            history: prices,
+                            historyUpdatedAt: now,
+                            lastUpdated: new Date(0),
+                        } as any,
+                    });
+
+                    invalidateMarketCaches({ symbols: [symbol] });
+                    return prices;
                 }
 
                 const endDate = new Date();
@@ -1279,7 +1575,8 @@ export class MarketDataService {
      * Get full unadjusted daily history for a symbol from a start date with singleflight coalescing.
      * Essential for Portfolio Unitization so holdings split multipliers align with historical closing prices.
      */
-    static async getDailyHistory(symbol: string, fromDate?: Date, forceRefresh = false): Promise<Record<string, number>> {
+    static async getDailyHistory(rawSymbol: string, fromDate?: Date, forceRefresh = false): Promise<Record<string, number>> {
+        const symbol = canonicalizeMarketSymbol(rawSymbol);
         const defaultStart = new Date();
         defaultStart.setFullYear(defaultStart.getFullYear() - 10);
         const startDate = fromDate || defaultStart;
@@ -1305,6 +1602,34 @@ export class MarketDataService {
 
         const promise = (async (): Promise<Record<string, number>> => {
             try {
+                if (isAmfiSymbol(symbol)) {
+                    const schemeCode = extractAmfiSchemeCode(symbol);
+                    if (!schemeCode) {
+                        throw new Error(`Invalid AMFI symbol ${symbol}`);
+                    }
+                    const startMidnight = new Date(startDate);
+                    startMidnight.setUTCHours(0, 0, 0, 0);
+                    const startMidnightTime = startMidnight.getTime();
+
+                    const entries = await fetchAmfiHistory(schemeCode, { forceRefresh });
+                    const prices: Record<string, number> = {};
+                    for (const entry of entries) {
+                        const entryTime = new Date(`${entry.date}T00:00:00.000Z`).getTime();
+                        if (Number.isFinite(entryTime) && entryTime >= startMidnightTime && entry.nav > 0) {
+                            prices[entry.date] = entry.nav;
+                        }
+                    }
+
+                    if (Object.keys(prices).length > 0) {
+                        this.dailyUnadjustedCache.set(symbol, {
+                            data: prices,
+                            fromTime: startMidnightTime,
+                            timestamp: Date.now(),
+                        });
+                    }
+                    return prices;
+                }
+
                 const endDate = new Date();
                 const queryOptions = {
                     period1: startDate,
@@ -1395,8 +1720,8 @@ export class MarketDataService {
      */
     static async refreshMarketData(symbols: string | string[]): Promise<void> {
         const symbolList = Array.isArray(symbols)
-            ? Array.from(new Set(symbols.map(s => s.trim()).filter(Boolean)))
-            : (symbols ? [symbols.trim()] : []);
+            ? Array.from(new Set(symbols.map((s) => canonicalizeMarketSymbol(s)).filter(Boolean)))
+            : (symbols ? [canonicalizeMarketSymbol(symbols)].filter(Boolean) : []);
         if (symbolList.length === 0) return;
 
         const inFlightMap = getInFlightMap<void>('_marketFullRefreshInFlight');
@@ -1417,6 +1742,7 @@ export class MarketDataService {
                     symbol: string;
                     isFundLike: boolean;
                     hasIssuerTopHoldings: boolean;
+                    metadataResolved: boolean;
                     priceData: {
                         price: number;
                         change: number;
@@ -1442,19 +1768,46 @@ export class MarketDataService {
                 };
 
                 const existingHoldingsMap = new Map<string, UnderlyingHoldingEntry[]>();
+                const existingRowMap = new Map<
+                    string,
+                    {
+                        history?: Record<string, number>;
+                        price?: number;
+                        marketTime?: Date | string | null;
+                    }
+                >();
                 const marketCacheRepo = prisma.marketDataCache as unknown as {
-                    findMany?: (args: any) => Promise<Array<{ symbol: string; topHoldings?: unknown }>>;
+                    findMany?: (args: any) => Promise<
+                        Array<{
+                            symbol: string;
+                            topHoldings?: unknown;
+                            history?: unknown;
+                            price?: unknown;
+                            marketTime?: Date | string | null;
+                        }>
+                    >;
                 };
                 if (typeof marketCacheRepo?.findMany === 'function') {
                     try {
                         const existingRows = await marketCacheRepo.findMany({
                             where: { symbol: { in: symbolList } },
-                            select: { symbol: true, topHoldings: true },
+                            select: { symbol: true, topHoldings: true, history: true, price: true, marketTime: true },
                         });
                         for (const row of existingRows || []) {
-                            if (row?.symbol && Array.isArray(row.topHoldings)) {
+                            if (!row?.symbol) continue;
+                            if (Array.isArray(row.topHoldings)) {
                                 existingHoldingsMap.set(row.symbol, sanitizeStoredHoldings(row.topHoldings));
                             }
+                            existingRowMap.set(row.symbol, {
+                                history: isNonEmptyPlainObject(row.history)
+                                    ? (row.history as Record<string, number>)
+                                    : undefined,
+                                price:
+                                    typeof row.price === 'number' && Number.isFinite(row.price) && row.price > 0
+                                        ? row.price
+                                        : undefined,
+                                marketTime: row.marketTime ?? null,
+                            });
                         }
                     } catch (err) {
                         console.warn('[MarketData] Failed to inspect existing topHoldings before refresh:', err);
@@ -1463,6 +1816,106 @@ export class MarketDataService {
 
                 const processSymbol = async (symbol: string): Promise<SymbolProcessSuccess | SymbolProcessFailure> => {
                     try {
+                        if (isAmfiSymbol(symbol)) {
+                            const schemeCode = extractAmfiSchemeCode(symbol);
+                            if (!schemeCode) {
+                                throw new Error(`Invalid AMFI symbol ${symbol}`);
+                            }
+
+                            let history: Record<string, number> = {};
+                            let amfiCatalogWarmed = false;
+                            try {
+                                const entries = await fetchAmfiHistory(schemeCode, { forceRefresh: true });
+                                amfiCatalogWarmed = true;
+                                if (entries.length > 0) {
+                                    const quotes = entries.map((entry) => ({
+                                        date: new Date(`${entry.date}T00:00:00.000Z`),
+                                        close: entry.nav,
+                                    }));
+                                    history = this.processHistory(quotes);
+                                }
+                            } catch (historyErr) {
+                                const msg = historyErr instanceof Error ? historyErr.message : String(historyErr);
+                                console.warn(`[MarketData] AMFI history fetch failed for ${symbol} (${msg}); continuing with quote refresh`);
+                            }
+
+                            const existingRow = existingRowMap.get(symbol);
+                            const amfiQuote = await getAmfiQuote(symbol, {
+                                forceRefresh: !amfiCatalogWarmed,
+                                cachedHistory:
+                                    Object.keys(history).length > 0
+                                        ? history
+                                        : existingRow?.history,
+                                previousCloseHint:
+                                    existingRow?.price !== undefined
+                                        ? { price: existingRow.price, marketTime: existingRow.marketTime }
+                                        : undefined,
+                            });
+                            if (!amfiQuote || amfiQuote.price <= 0) {
+                                throw new Error(`Invalid or missing AMFI NAV for ${symbol}`);
+                            }
+
+                            const issuerAllocations = await resolveIssuerAllocations({
+                                symbol,
+                                fundName: amfiQuote.name,
+                                quoteType: 'MUTUALFUND',
+                                currency: 'INR',
+                            });
+
+                            const isSupportedIndianIssuer = AMFI_SUPPORTED_ISSUER_HINT_REGEX.test(amfiQuote.name);
+                            if (issuerAllocations) {
+                                console.log(
+                                    `[MarketData] Resolved ${issuerAllocations.providerId} allocations for ${symbol}: ` +
+                                    `${issuerAllocations.countryAllocations.length} countries` +
+                                    (issuerAllocations.topHoldings?.length
+                                        ? `, ${issuerAllocations.topHoldings.length} holdings`
+                                        : '')
+                                );
+                            } else if (isSupportedIndianIssuer) {
+                                console.warn(
+                                    `[MarketData] No issuer allocations resolved for ${symbol} ` +
+                                    `(name="${amfiQuote.name}", quoteType="MUTUALFUND")`
+                                );
+                            }
+
+                            const resolvedSectorAllocations = issuerAllocations?.sectorAllocations ?? [];
+                            const resolvedCountryAllocations = issuerAllocations?.countryAllocations ?? [];
+                            const issuerTopHoldings = issuerAllocations?.topHoldings ?? [];
+                            const cachedHasDirectIssuer = isDirectIssuerHoldingsList(
+                                existingHoldingsMap.get(symbol) ?? []
+                            );
+                            const metadataResolved = !(
+                                issuerAllocations === null &&
+                                isSupportedIndianIssuer &&
+                                !cachedHasDirectIssuer
+                            );
+
+                            return {
+                                ok: true,
+                                symbol,
+                                isFundLike: true,
+                                hasIssuerTopHoldings: issuerTopHoldings.length > 0,
+                                metadataResolved,
+                                priceData: {
+                                    price: amfiQuote.price,
+                                    change: amfiQuote.change,
+                                    changePercent: amfiQuote.changePercent,
+                                    currency: 'INR',
+                                    sector: undefined,
+                                    country: inferDefaultAmfiCountry(amfiQuote.name),
+                                    sectorAllocations: resolvedSectorAllocations,
+                                    countryAllocations: resolvedCountryAllocations,
+                                    topHoldings: issuerTopHoldings,
+                                    dividendRate: undefined,
+                                    dividendYield: undefined,
+                                    exDividendDate: undefined,
+                                    estNextDividendAmount: undefined,
+                                    marketTime: amfiQuote.marketTime,
+                                },
+                                history,
+                            };
+                        }
+
                         const quote = await apiThrottler.add(() => yahooFinance.quoteSummary(
                             symbol,
                             { modules: ['price', 'summaryProfile', 'summaryDetail', 'topHoldings', 'calendarEvents', 'defaultKeyStatistics'] },
@@ -1520,7 +1973,7 @@ export class MarketDataService {
                                     ? `, ${issuerAllocations.topHoldings.length} holdings`
                                     : '')
                             );
-                        } else if (isFundLike && fundName && /\b(ishares|blackrock|vanguard|bmo|td|cibc)\b/i.test(fundName)) {
+                        } else if (isFundLike && fundName && /\b(ishares|blackrock|vanguard|bmo|td|cibc|uti|aditya\s+birla|absl)\b/i.test(fundName)) {
                             console.warn(
                                 `[MarketData] No issuer allocations resolved for ${symbol} ` +
                                 `(name="${fundName}", quoteType="${quoteType ?? ''}")`
@@ -1599,7 +2052,7 @@ export class MarketDataService {
                         const quotes = chartResult?.quotes || [];
                         const history = this.processHistory(quotes);
 
-                        return { ok: true, symbol, isFundLike, hasIssuerTopHoldings, priceData, history };
+                        return { ok: true, symbol, isFundLike, hasIssuerTopHoldings, metadataResolved: true, priceData, history };
                     } catch (error) {
                         console.error(`Error processing market data for ${symbol}:`, error);
                         return { ok: false, symbol, error };
@@ -1611,7 +2064,8 @@ export class MarketDataService {
                 const failedResults = results.filter((r): r is SymbolProcessFailure => !r.ok);
 
                 if (validResults.length > 0) {
-                    const upserts = validResults.map(({ symbol, isFundLike, hasIssuerTopHoldings, priceData, history }) => {
+                    const upserts = validResults.map(({ symbol, isFundLike, hasIssuerTopHoldings, metadataResolved, priceData, history }) => {
+                        const hasHistory = Object.keys(history).length > 0 || !isAmfiSymbol(symbol);
                         const updateFields: Record<string, any> = {
                             price: priceData.price,
                             change: priceData.change,
@@ -1623,12 +2077,16 @@ export class MarketDataService {
                             dividendYield: priceData.dividendYield,
                             exDividendDate: priceData.exDividendDate,
                             estNextDividendAmount: priceData.estNextDividendAmount,
-                            history: history,
                             marketTime: priceData.marketTime,
-                            metadataUpdatedAt: now,
-                            historyUpdatedAt: now,
                             lastUpdated: now
                         };
+                        if (metadataResolved) {
+                            updateFields.metadataUpdatedAt = now;
+                        }
+                        if (hasHistory) {
+                            updateFields.history = history;
+                            updateFields.historyUpdatedAt = now;
+                        }
                         if (priceData.sectorAllocations.length > 0 || !isFundLike) {
                             updateFields.sectorAllocations = priceData.sectorAllocations;
                         }
@@ -1650,30 +2108,36 @@ export class MarketDataService {
                             updateFields.topHoldings = [];
                         }
 
+                        const createFields: Record<string, any> = {
+                            symbol,
+                            price: priceData.price,
+                            change: priceData.change,
+                            changePercent: priceData.changePercent,
+                            currency: priceData.currency,
+                            sector: priceData.sector,
+                            country: priceData.country,
+                            sectorAllocations: priceData.sectorAllocations,
+                            countryAllocations: priceData.countryAllocations,
+                            topHoldings: priceData.topHoldings,
+                            dividendRate: priceData.dividendRate,
+                            dividendYield: priceData.dividendYield,
+                            exDividendDate: priceData.exDividendDate,
+                            estNextDividendAmount: priceData.estNextDividendAmount,
+                            marketTime: priceData.marketTime,
+                            lastUpdated: now
+                        };
+                        if (metadataResolved) {
+                            createFields.metadataUpdatedAt = now;
+                        }
+                        if (hasHistory) {
+                            createFields.history = history;
+                            createFields.historyUpdatedAt = now;
+                        }
+
                         return prisma.marketDataCache.upsert({
                             where: { symbol },
                             update: updateFields as any,
-                            create: {
-                                symbol,
-                                price: priceData.price,
-                                change: priceData.change,
-                                changePercent: priceData.changePercent,
-                                currency: priceData.currency,
-                                sector: priceData.sector,
-                                country: priceData.country,
-                                sectorAllocations: priceData.sectorAllocations,
-                                countryAllocations: priceData.countryAllocations,
-                                topHoldings: priceData.topHoldings,
-                                dividendRate: priceData.dividendRate,
-                                dividendYield: priceData.dividendYield,
-                                exDividendDate: priceData.exDividendDate,
-                                estNextDividendAmount: priceData.estNextDividendAmount,
-                                history: history,
-                                marketTime: priceData.marketTime,
-                                metadataUpdatedAt: now,
-                                historyUpdatedAt: now,
-                                lastUpdated: now
-                            } as any
+                            create: createFields as any,
                         });
                     });
 
@@ -1711,7 +2175,13 @@ export class MarketDataService {
      */
     static async refreshPriceOnly(symbols: string | string[]): Promise<number> {
         const rawList = Array.isArray(symbols) ? symbols : [symbols];
-        const symbolList = Array.from(new Set(rawList.map(s => (typeof s === 'string' ? s.trim() : '')).filter(Boolean)));
+        const symbolList = Array.from(
+            new Set(
+                rawList
+                    .map((s) => (typeof s === 'string' ? canonicalizeMarketSymbol(s) : ''))
+                    .filter(Boolean)
+            )
+        );
         if (symbolList.length === 0) return 0;
 
         interface SymbolFlightDeferred {
@@ -1749,10 +2219,154 @@ export class MarketDataService {
 
         if (toFetch.length > 0) {
             const batchSize = Math.max(1, getMarketConfig().incrementalBatchSize);
+            const amfiToFetch = toFetch.filter(isAmfiSymbol);
+            const yahooToFetch = toFetch.filter((s) => !isAmfiSymbol(s));
+
+            const settleDeferred = (sym: string, updated: boolean) => {
+                const deferred = claimed.get(sym);
+                if (deferred) {
+                    inFlightMap.delete(sym);
+                    claimed.delete(sym);
+                    deferred.resolve(updated);
+                }
+            };
+
+            const rejectDeferred = (sym: string, err: unknown) => {
+                const deferred = claimed.get(sym);
+                if (deferred) {
+                    inFlightMap.delete(sym);
+                    claimed.delete(sym);
+                    deferred.reject(err);
+                }
+            };
+
+            if (amfiToFetch.length > 0) {
+                try {
+                    try {
+                        await getAmfiCatalog();
+                    } catch {
+                        // Pre-warm best effort; getAmfiQuote falls back to MFAPI per symbol on AMFI outages.
+                    }
+
+                    const cachedRowBySymbol = new Map<
+                        string,
+                        {
+                            history?: Record<string, number>;
+                            price?: number;
+                            marketTime?: Date | string | null;
+                        }
+                    >();
+                    const marketCacheRepo = prisma.marketDataCache as unknown as {
+                        findMany?: (args: any) => Promise<
+                            Array<{
+                                symbol: string;
+                                history?: unknown;
+                                price?: unknown;
+                                marketTime?: Date | string | null;
+                            }>
+                        >;
+                    };
+                    if (typeof marketCacheRepo?.findMany === 'function') {
+                        try {
+                            const rows = await marketCacheRepo.findMany({
+                                where: { symbol: { in: amfiToFetch } },
+                                select: { symbol: true, history: true, price: true, marketTime: true },
+                            });
+                            for (const row of rows || []) {
+                                if (!row?.symbol) continue;
+                                cachedRowBySymbol.set(row.symbol, {
+                                    history: isNonEmptyPlainObject(row.history)
+                                        ? (row.history as Record<string, number>)
+                                        : undefined,
+                                    price:
+                                        typeof row.price === 'number' && Number.isFinite(row.price) && row.price > 0
+                                            ? row.price
+                                            : undefined,
+                                    marketTime: row.marketTime ?? null,
+                                });
+                            }
+                        } catch (historyReadErr) {
+                            console.warn('[MarketData] Failed to read cached AMFI history during price refresh:', historyReadErr);
+                        }
+                    }
+
+                    const quotePairs = await Promise.all(
+                        amfiToFetch.map(async (sym) => {
+                            try {
+                                const cachedRow = cachedRowBySymbol.get(sym);
+                                const q = await getAmfiQuote(sym, {
+                                    cachedHistory: cachedRow?.history ?? null,
+                                    previousCloseHint:
+                                        cachedRow?.price !== undefined
+                                            ? { price: cachedRow.price, marketTime: cachedRow.marketTime }
+                                            : undefined,
+                                });
+                                return { sym, q };
+                            } catch {
+                                return { sym, q: null };
+                            }
+                        })
+                    );
+
+                    const now = new Date();
+                    const amfiUpdatedSymbols: string[] = [];
+                    const upserts = quotePairs
+                        .filter((pair): pair is { sym: string; q: NonNullable<typeof pair.q> } =>
+                            Boolean(pair.q && Number.isFinite(pair.q.price) && pair.q.price > 0)
+                        )
+                        .map(({ sym, q }) => {
+                            amfiUpdatedSymbols.push(sym);
+                            const mergedHistory = mergeAmfiNavIntoCachedHistory(
+                                cachedRowBySymbol.get(sym)?.history,
+                                q.navDate,
+                                q.price
+                            );
+                            const updateData: Record<string, any> = {
+                                price: q.price,
+                                change: q.change,
+                                changePercent: q.changePercent,
+                                currency: 'INR',
+                                marketTime: q.marketTime,
+                                lastUpdated: now,
+                            };
+                            if (mergedHistory) {
+                                updateData.history = mergedHistory;
+                            }
+                            return prisma.marketDataCache.upsert({
+                                where: { symbol: sym },
+                                update: updateData,
+                                create: {
+                                    symbol: sym,
+                                    price: q.price,
+                                    change: q.change,
+                                    changePercent: q.changePercent,
+                                    currency: 'INR',
+                                    marketTime: q.marketTime,
+                                    lastUpdated: now,
+                                },
+                            });
+                        });
+
+                    if (upserts.length > 0) {
+                        await prisma.$transaction(upserts);
+                        invalidateMarketCaches({ symbols: amfiUpdatedSymbols });
+                    }
+
+                    const updatedSet = new Set(amfiUpdatedSymbols.map((s) => s.toUpperCase()));
+                    for (const sym of amfiToFetch) {
+                        settleDeferred(sym, updatedSet.has(sym.toUpperCase()));
+                    }
+                } catch (amfiErr) {
+                    for (const sym of amfiToFetch) {
+                        rejectDeferred(sym, amfiErr);
+                    }
+                }
+            }
+
             try {
-                for (let i = 0; i < toFetch.length; i += batchSize) {
-                    const chunk = toFetch.slice(i, i + batchSize);
-                    const quoteArg = !Array.isArray(symbols) && chunk.length === 1 && toFetch.length === 1
+                for (let i = 0; i < yahooToFetch.length; i += batchSize) {
+                    const chunk = yahooToFetch.slice(i, i + batchSize);
+                    const quoteArg = !Array.isArray(symbols) && chunk.length === 1 && yahooToFetch.length === 1
                         ? chunk[0]
                         : chunk;
 
@@ -1821,26 +2435,17 @@ export class MarketDataService {
 
                     const updatedUpper = new Set(chunkUpdatedSymbols.map((s) => s.toUpperCase()));
                     for (const sym of chunk) {
-                        const deferred = claimed.get(sym);
-                        if (deferred) {
-                            inFlightMap.delete(sym);
-                            claimed.delete(sym);
-                            deferred.resolve(updatedUpper.has(sym.toUpperCase()));
-                        }
+                        settleDeferred(sym, updatedUpper.has(sym.toUpperCase()));
                     }
                 }
             } catch (err) {
-                for (const [sym, deferred] of claimed.entries()) {
-                    inFlightMap.delete(sym);
-                    deferred.reject(err);
+                for (const sym of yahooToFetch) {
+                    rejectDeferred(sym, err);
                 }
-                claimed.clear();
             } finally {
-                for (const [sym, deferred] of claimed.entries()) {
-                    inFlightMap.delete(sym);
-                    deferred.resolve(false);
+                for (const sym of toFetch) {
+                    settleDeferred(sym, false);
                 }
-                claimed.clear();
             }
         }
 
@@ -1874,7 +2479,12 @@ export class MarketDataService {
     /**
      * Fetches 15m intraday series for a symbol with 5-minute caching and singleflight coalescing.
      */
-    static async getIntradayPrices(symbol: string): Promise<{ date: string, value: number }[]> {
+    static async getIntradayPrices(rawSymbol: string): Promise<{ date: string, value: number }[]> {
+        const symbol = canonicalizeMarketSymbol(rawSymbol);
+        if (isAmfiSymbol(symbol)) {
+            return [];
+        }
+
         const now = Date.now();
         const cached = this.intradayCache.get(symbol);
 
