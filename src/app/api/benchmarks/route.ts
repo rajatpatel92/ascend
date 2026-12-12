@@ -1,6 +1,7 @@
 
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { extractAmfiSchemeCode, formatAmfiSymbol } from '@/lib/amfi';
 import { auth } from '@/auth';
 import { requireAuth } from '@/lib/api-auth';
 import { invalidatePortfolioMutationCaches } from '@/lib/cache-invalidation';
@@ -29,7 +30,10 @@ export async function POST(req: Request) {
 
     try {
         const body = await req.json();
-        const { symbol, name } = body;
+        const { symbol: rawSymbol, name } = body;
+        const trimmedSymbol = typeof rawSymbol === 'string' ? rawSymbol.trim() : '';
+        const amfiCode = trimmedSymbol ? extractAmfiSchemeCode(trimmedSymbol) : null;
+        const symbol = amfiCode ? formatAmfiSymbol(amfiCode) : trimmedSymbol;
 
         if (!symbol || !name) {
             return NextResponse.json({ error: 'Symbol and Name are required' }, { status: 400 });

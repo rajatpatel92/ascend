@@ -158,6 +158,9 @@ test('/api/cron/issuer-allocations endpoint & push script', async (t) => {
         (globalThis as any).__mockIssuerCronPrisma.investment.findMany = async () => [
             { symbol: 'XEQT.TO', name: 'iShares Core Equity ETF Portfolio', type: 'ETF', currencyCode: 'CAD' },
             { symbol: 'XUU.TO', name: 'iShares Core S&P U.S. Total Market', type: 'ETF', currencyCode: 'CAD' },
+            { symbol: '120716.AMFI', name: 'UTI Nifty 50', type: 'Stock', currencyCode: 'INR' },
+            { symbol: 'UTIAMC.NS', name: 'UTI Asset Management Company Limited', type: 'Equity', currencyCode: 'INR' },
+            { symbol: 'ABSLAMC.NS', name: 'Aditya Birla Sun Life AMC Limited', type: 'Stock', currencyCode: 'INR' },
             { symbol: 'AAPL', name: 'Apple Inc.', type: 'Equity', currencyCode: 'USD' },
         ];
         (globalThis as any).__mockIssuerCronPrisma.marketDataCache.findMany = async () => [
@@ -193,6 +196,9 @@ test('/api/cron/issuer-allocations endpoint & push script', async (t) => {
         const allBody = await allRes.json();
         const xeqt = allBody.symbols.find((s: any) => s.symbol === 'XEQT.TO');
         const xuu = allBody.symbols.find((s: any) => s.symbol === 'XUU.TO');
+        const amfi = allBody.symbols.find((s: any) => s.symbol === '120716.AMFI');
+        const utiAmc = allBody.symbols.find((s: any) => s.symbol === 'UTIAMC.NS');
+        const abslAmc = allBody.symbols.find((s: any) => s.symbol === 'ABSLAMC.NS');
         const aapl = allBody.symbols.find((s: any) => s.symbol === 'AAPL');
         const cadFx = allBody.symbols.find((s: any) => s.symbol === 'CAD=X');
 
@@ -202,6 +208,9 @@ test('/api/cron/issuer-allocations endpoint & push script', async (t) => {
         assert.strictEqual(xeqt.isFundCandidate, true);
         assert.strictEqual(xuu.hasCountryAllocations, false);
         assert.strictEqual(xuu.isFundCandidate, true);
+        assert.strictEqual(amfi.isFundCandidate, true);
+        assert.strictEqual(utiAmc.isFundCandidate, false);
+        assert.strictEqual(abslAmc.isFundCandidate, false);
         assert.strictEqual(aapl.isFundCandidate, false);
 
         const missingRes = await GET(
@@ -488,10 +497,25 @@ test('/api/cron/issuer-allocations endpoint & push script', async (t) => {
             })
         );
         assert.strictEqual(badGzipRes.status, 400);
+
+        const gzipBomb = gzipSync(Buffer.alloc(10 * 1024 * 1024 + 1024, 'a'));
+        const bombRes = await POST(
+            new Request('http://localhost/api/cron/issuer-allocations', {
+                method: 'POST',
+                headers: {
+                    Authorization: 'Bearer top-secret',
+                    'Content-Type': 'application/json',
+                    'Content-Encoding': 'gzip',
+                },
+                body: new Uint8Array(gzipBomb),
+            })
+        );
+        assert.strictEqual(bombRes.status, 413);
     });
 
     await t.test('runPushIssuerAllocations strips redundant source, chunks multi-fund payloads, gzips >512KB batches, and aggregates batch counts', async () => {
         const postCalls: Array<{ isGzip: boolean; body: any }> = [];
+        const seenQuoteTypes = new Map<string, string | null | undefined>();
         const mockFetch: typeof fetch = async (input, init) => {
             const method = init?.method || 'GET';
             if (method === 'GET') {
@@ -500,6 +524,7 @@ test('/api/cron/issuer-allocations endpoint & push script', async (t) => {
                         symbols: [
                             { symbol: 'XEQT.TO', name: 'iShares Core Equity ETF', isFundCandidate: true, hasTopHoldings: true },
                             { symbol: 'VGRO.TO', name: 'Vanguard Growth ETF', isFundCandidate: true, hasTopHoldings: true },
+                            { symbol: '120716.AMFI', name: 'UTI Nifty 50 Index Fund', investmentType: 'Stock', currency: 'INR', isFundCandidate: true, hasTopHoldings: true },
                         ],
                     }),
                     { status: 200, headers: { 'content-type': 'application/json' } }
@@ -551,12 +576,21 @@ test('/api/cron/issuer-allocations endpoint & push script', async (t) => {
         const summary = await runPushIssuerAllocations(config, {
             fetchFn: mockFetch,
             resolveFn: async (ctx) => {
+                seenQuoteTypes.set(ctx.symbol, ctx.quoteType);
                 if (ctx.symbol === 'XEQT.TO') {
                     return {
                         providerId: 'ishares',
                         countryAllocations: [{ 'United States': 0.5 }, { Canada: 0.5 }],
                         topHoldings: makeHoldings(4_000, 'ishares'),
                         holdingsCount: 4_000,
+                    };
+                }
+                if (ctx.symbol === '120716.AMFI') {
+                    return {
+                        providerId: 'uti',
+                        countryAllocations: [{ India: 1 }],
+                        topHoldings: makeHoldings(10, 'uti'),
+                        holdingsCount: 10,
                     };
                 }
                 return {
@@ -569,17 +603,20 @@ test('/api/cron/issuer-allocations endpoint & push script', async (t) => {
             logFn: (msg) => logs.push(msg),
         });
 
-        assert.deepStrictEqual(summary, { discovered: 2, resolved: 2, pushed: 2 });
+        assert.strictEqual(seenQuoteTypes.get('120716.AMFI'), 'MUTUALFUND');
+        assert.strictEqual(seenQuoteTypes.get('XEQT.TO'), 'ETF');
+        assert.deepStrictEqual(summary, { discovered: 3, resolved: 3, pushed: 3 });
         assert.strictEqual(postCalls.length, 2);
         // Batch 1: XEQT.TO (4000 holdings -> >512KB JSON -> gzipped)
         assert.strictEqual(postCalls[0].isGzip, true);
         assert.strictEqual(postCalls[0].body.allocations.length, 1);
         assert.strictEqual(postCalls[0].body.allocations[0].symbol, 'XEQT.TO');
         assert.strictEqual(postCalls[0].body.allocations[0].topHoldings[0].source, undefined);
-        // Batch 2: VGRO.TO (1500 holdings -> <512KB JSON -> plain JSON)
+        // Batch 2: VGRO.TO + 120716.AMFI (1510 holdings -> <512KB JSON -> plain JSON)
         assert.strictEqual(postCalls[1].isGzip, false);
-        assert.strictEqual(postCalls[1].body.allocations.length, 1);
+        assert.strictEqual(postCalls[1].body.allocations.length, 2);
         assert.strictEqual(postCalls[1].body.allocations[0].symbol, 'VGRO.TO');
-        assert.ok(logs.some((m) => m.includes('serverHoldingsSaved=5500')));
+        assert.strictEqual(postCalls[1].body.allocations[1].symbol, '120716.AMFI');
+        assert.ok(logs.some((m) => m.includes('serverHoldingsSaved=5510')));
     });
 });

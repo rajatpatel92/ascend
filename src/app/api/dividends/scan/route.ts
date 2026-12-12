@@ -2,6 +2,7 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { apiThrottler, yahooFinance } from '@/lib/market-data';
+import { isAmfiSymbol } from '@/lib/amfi';
 import { calculateHoldingsFromActivities } from '@/lib/portfolio-helper';
 import { buildBehaviorMap } from '@/lib/activity-helpers';
 
@@ -45,6 +46,12 @@ export async function POST(request: Request) {
                 distinct: ['symbol']
             });
             symbolsToScan = investments.map(i => i.symbol);
+        }
+
+        // AMFI Indian mutual funds use daily EOD NAVs and lack Yahoo dividend feeds
+        symbolsToScan = symbolsToScan.filter(s => !isAmfiSymbol(s));
+        if (symbolsToScan.length === 0) {
+            return NextResponse.json([]);
         }
 
         // Fetch hidden dividends for these symbols

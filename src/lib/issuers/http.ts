@@ -143,6 +143,7 @@ export interface NodeHttpsFetchOptions {
     connectTimeoutMs?: number;
     family?: 0 | 4 | 6;
     maxResponseBytes?: number;
+    validateRedirectUrl?: (url: string) => boolean;
 }
 
 const UNREACHABLE_ERROR_CODES = new Set([
@@ -482,6 +483,9 @@ export async function fetchViaNodeHttp(
             if (nextUrl.protocol !== 'http:' && nextUrl.protocol !== 'https:') {
                 throw new Error(`Unsupported redirect protocol "${nextUrl.protocol}" in fetchViaNodeHttp`);
             }
+            if (options.validateRedirectUrl && !options.validateRedirectUrl(nextUrl.toString())) {
+                throw new Error(`Disallowed redirect target "${nextUrl.toString()}" in fetchViaNodeHttp`);
+            }
             if (nextUrl.origin === parsed.origin) {
                 mergeSetCookiesIntoHeaderMap(requestHeaders, hopCookies);
             } else {
@@ -537,6 +541,65 @@ export interface IssuerRequestOptions {
     method?: 'GET' | 'POST';
     body?: string;
     headers?: Record<string, string>;
+    maxResponseBytes?: number;
+    validateRedirectUrl?: (url: string) => boolean;
+}
+
+async function fetchWithValidatedRedirects(
+    fetchImpl: typeof fetch,
+    initialUrl: string,
+    opts: IssuerRequestOptions,
+    timeoutMs: number
+): Promise<Response> {
+    let currentUrl = initialUrl;
+    let method: 'GET' | 'POST' = opts.method ?? 'GET';
+    let body = opts.body;
+    const headers: Record<string, string> = { ...(opts.headers ?? {}) };
+    const initialOrigin = new URL(initialUrl).origin;
+
+    for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+        const res = await fetchImpl(currentUrl, {
+            method,
+            body,
+            cache: 'no-store',
+            redirect: 'manual',
+            headers,
+            signal: AbortSignal.timeout(timeoutMs),
+        });
+
+        const location = res.headers.get('location')?.trim();
+        if (!REDIRECT_STATUSES.has(res.status) || !location) {
+            return res;
+        }
+
+        await res.body?.cancel().catch(() => {});
+
+        if (hop >= MAX_REDIRECTS) {
+            throw new Error(`Exceeded maximum redirects (${MAX_REDIRECTS}) for ${initialUrl}`);
+        }
+
+        const nextUrl = new URL(location, currentUrl);
+        if (nextUrl.protocol !== 'http:' && nextUrl.protocol !== 'https:') {
+            throw new Error(`Unsupported redirect protocol "${nextUrl.protocol}"`);
+        }
+        if (opts.validateRedirectUrl && !opts.validateRedirectUrl(nextUrl.toString())) {
+            throw new Error(`Disallowed redirect target "${nextUrl.toString()}"`);
+        }
+
+        if (nextUrl.origin !== initialOrigin) {
+            deleteHeaderCaseInsensitive(headers, 'cookie');
+            deleteHeaderCaseInsensitive(headers, 'authorization');
+        }
+        if (res.status !== 307 && res.status !== 308) {
+            method = 'GET';
+            body = undefined;
+            deleteHeaderCaseInsensitive(headers, 'content-length');
+            deleteHeaderCaseInsensitive(headers, 'content-type');
+        }
+        currentUrl = nextUrl.toString();
+    }
+
+    throw new Error(`Exceeded maximum redirects (${MAX_REDIRECTS}) for ${initialUrl}`);
 }
 
 /**
@@ -582,6 +645,8 @@ export function createIssuerRequester(
                     timeoutMs,
                     connectTimeoutMs,
                     family: 4,
+                    maxResponseBytes: opts.maxResponseBytes,
+                    validateRedirectUrl: opts.validateRedirectUrl,
                 });
                 recordHostSuccess(host);
                 return res;
@@ -595,13 +660,15 @@ export function createIssuerRequester(
         }
 
         try {
-            const res = await fetchImpl(url, {
-                method,
-                body,
-                cache: 'no-store',
-                headers,
-                signal: AbortSignal.timeout(timeoutMs),
-            });
+            const res = opts.validateRedirectUrl
+                ? await fetchWithValidatedRedirects(fetchImpl, url, opts, timeoutMs)
+                : await fetchImpl(url, {
+                      method,
+                      body,
+                      cache: 'no-store',
+                      headers,
+                      signal: AbortSignal.timeout(timeoutMs),
+                  });
             recordHostSuccess(host);
             return res;
         } catch (fetchErr) {
@@ -622,6 +689,8 @@ export function createIssuerRequester(
                     timeoutMs,
                     connectTimeoutMs,
                     family: 4,
+                    maxResponseBytes: opts.maxResponseBytes,
+                    validateRedirectUrl: opts.validateRedirectUrl,
                 });
                 preferNodeHttp = true;
                 if (useSharedNodeHttpHostCache) {

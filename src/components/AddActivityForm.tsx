@@ -394,7 +394,7 @@ export default function AddActivityForm({
                                 value={symbol}
                                 onChange={(e) => setSymbol(e.target.value)}
                                 className={`${styles.input} ${initialData ? styles.readOnly : ''}`}
-                                placeholder="Search symbol (e.g. AAPL, VFV.TO)"
+                                placeholder="Search symbol or MF (e.g. AAPL, VFV.TO, UTI Nifty 50)"
                                 autoComplete="off"
                                 required
                                 disabled={!!initialData}

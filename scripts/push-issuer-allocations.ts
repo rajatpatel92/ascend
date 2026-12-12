@@ -1,5 +1,6 @@
 import { pathToFileURL } from 'node:url';
 import { gzipSync } from 'node:zlib';
+import { isAmfiSymbol } from '../src/lib/amfi.ts';
 import { resolveIssuerAllocations } from '../src/lib/issuers/index.ts';
 import type { IssuerAllocationResult } from '../src/lib/issuers/types.ts';
 
@@ -186,7 +187,9 @@ export async function runPushIssuerAllocations(
         const result = await resolveImpl({
             symbol: item.symbol,
             fundName: item.name,
-            quoteType: item.isFundCandidate ? 'ETF' : undefined,
+            quoteType: isAmfiSymbol(item.symbol)
+                ? 'MUTUALFUND'
+                : item.investmentType?.trim() || (item.isFundCandidate ? 'ETF' : undefined),
             currency: item.currency,
             timeoutMs: config.timeoutMs,
             onDiagnostic: (diag) => log(`[IssuerPush] ${diag}`),

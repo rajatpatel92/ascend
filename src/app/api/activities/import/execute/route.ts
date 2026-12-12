@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { extractAmfiSchemeCode, formatAmfiSymbol } from '@/lib/amfi';
 import { MarketDataService } from '@/lib/market-data';
 import { requireAuth } from '@/lib/api-auth';
 import { invalidatePortfolioMutationCaches } from '@/lib/cache-invalidation';
@@ -21,11 +22,15 @@ export async function POST(req: NextRequest) {
 
         // 1. Identify unique symbols and ensure Investments exist
         const uniqueSymbols = new Set<string>();
-        const normalizedActivities = activities.map((a: any) => ({
-            ...a,
-            Symbol: String(a.Symbol ?? '').trim(),
-            Currency: a.Currency ? String(a.Currency).trim().toUpperCase() : a.Currency,
-        }));
+        const normalizedActivities = activities.map((a: any) => {
+            const trimmedSymbol = String(a.Symbol ?? '').trim();
+            const amfiCode = trimmedSymbol ? extractAmfiSchemeCode(trimmedSymbol) : null;
+            return {
+                ...a,
+                Symbol: amfiCode ? formatAmfiSymbol(amfiCode) : trimmedSymbol,
+                Currency: a.Currency ? String(a.Currency).trim().toUpperCase() : a.Currency,
+            };
+        });
         normalizedActivities.forEach((a: any) => uniqueSymbols.add(a.Symbol));
 
         const existingInvestments = await prisma.investment.findMany({
