@@ -70,6 +70,10 @@
     min-width: 0;
 }
 
+.fieldFull {
+    grid-column: 1 / -1;
+}
+
 .fieldLabel {
     font-size: 0.8125rem;
     font-weight: 600;
@@ -279,7 +283,7 @@
     border: 1px solid var(--card-border);
     border-radius: 0.75rem;
     box-shadow: 0 12px 24px -4px rgba(15, 23, 42, 0.2);
-    max-height: 240px;
+    max-height: 300px;
     overflow-y: auto;
     z-index: 30;
     list-style: none;
@@ -295,8 +299,8 @@
     padding: 0.65rem 0.95rem;
     cursor: pointer;
     display: flex;
-    align-items: center;
-    gap: 0.65rem;
+    align-items: flex-start;
+    gap: 0.75rem;
     font: inherit;
     transition: background-color 0.12s ease;
 }
@@ -311,7 +315,9 @@
     font-weight: 700;
     font-size: 0.875rem;
     color: var(--text-primary);
-    min-width: 72px;
+    min-width: 6.75rem;
+    white-space: nowrap;
+    line-height: 1.35;
     flex-shrink: 0;
 }
 
@@ -319,10 +325,11 @@
     flex: 1;
     min-width: 0;
     color: var(--text-secondary);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    font-size: 0.8125rem;
+    white-space: normal;
+    overflow-wrap: break-word;
+    word-break: break-word;
+    line-height: 1.35;
+    font-size: 0.84375rem;
 }
 
 .resultExchange {
@@ -332,6 +339,7 @@
     padding: 0.15rem 0.45rem;
     border-radius: 0.35rem;
     font-weight: 600;
+    line-height: 1.35;
     flex-shrink: 0;
 }
 

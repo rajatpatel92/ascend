@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 'use client';
 
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, useId } from 'react';
 import { FaSpinner } from 'react-icons/fa';
 import styles from './AddActivityForm.module.css';
 import DateInput from './DateInput';
@@ -77,6 +77,7 @@ export default function AddActivityForm({
     const isSelectionRef = useRef(false);
     const wasEditingRef = useRef(false);
     const autocompleteRef = useRef<HTMLDivElement>(null);
+    const resultsListboxId = useId();
 
     const [type, setType] = useState('BUY');
     const [date, setDate] = useState(toLocalDateString(new Date()));
@@ -382,7 +383,7 @@ export default function AddActivityForm({
             <div className={styles.sectionBlock}>
                 <h3 className={styles.sectionTitle}>Security &amp; Classification</h3>
                 <div className={styles.gridTwo}>
-                    <div className={styles.field}>
+                    <div className={`${styles.field} ${styles.fieldFull}`}>
                         <label htmlFor="activity-symbol" className={styles.fieldLabel}>
                             <span>Symbol</span>
                             {searching && <span className={styles.labelHint}>Searching...</span>}
@@ -396,15 +397,29 @@ export default function AddActivityForm({
                                 className={`${styles.input} ${initialData ? styles.readOnly : ''}`}
                                 placeholder="Search symbol or MF (e.g. AAPL, VFV.TO, UTI Nifty 50)"
                                 autoComplete="off"
+                                autoCorrect="off"
+                                autoCapitalize="none"
+                                spellCheck={false}
+                                role="combobox"
+                                aria-autocomplete="list"
+                                aria-expanded={showResults && results.length > 0}
+                                aria-controls={resultsListboxId}
                                 required
                                 disabled={!!initialData}
                             />
                             {showResults && results.length > 0 && (
-                                <ul className={styles.results} role="listbox" aria-label="Symbol suggestions">
+                                <ul
+                                    id={resultsListboxId}
+                                    className={styles.results}
+                                    role="listbox"
+                                    aria-label="Symbol suggestions"
+                                >
                                     {results.map((result) => (
-                                        <li key={result.symbol}>
+                                        <li key={result.symbol} role="none">
                                             <button
                                                 type="button"
+                                                role="option"
+                                                aria-selected={symbol.toUpperCase() === result.symbol.toUpperCase()}
                                                 onClick={() => handleSelectSymbol(result)}
                                                 className={styles.resultItem}
                                             >
@@ -417,6 +432,20 @@ export default function AddActivityForm({
                                 </ul>
                             )}
                         </div>
+                    </div>
+
+                    <div className={`${styles.field} ${styles.fieldFull}`}>
+                        <label htmlFor="activity-symbol-type" className={styles.fieldLabel}>
+                            <span>Security Name / Class</span>
+                        </label>
+                        <input
+                            type="text"
+                            id="activity-symbol-type"
+                            value={symbolName ? `${symbolName}${symbolType ? ` (${symbolType})` : ''}` : symbolType}
+                            readOnly
+                            className={`${styles.input} ${styles.readOnly}`}
+                            placeholder="Auto-filled on selection"
+                        />
                     </div>
 
                     <div className={styles.field}>
@@ -437,20 +466,6 @@ export default function AddActivityForm({
                                 </option>
                             ))}
                         </select>
-                    </div>
-
-                    <div className={styles.field}>
-                        <label htmlFor="activity-symbol-type" className={styles.fieldLabel}>
-                            <span>Security Name / Class</span>
-                        </label>
-                        <input
-                            type="text"
-                            id="activity-symbol-type"
-                            value={symbolName ? `${symbolName}${symbolType ? ` (${symbolType})` : ''}` : symbolType}
-                            readOnly
-                            className={`${styles.input} ${styles.readOnly}`}
-                            placeholder="Auto-filled on selection"
-                        />
                     </div>
 
                     <div className={styles.field}>
