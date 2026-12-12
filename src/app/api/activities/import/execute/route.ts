@@ -2,6 +2,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { extractAmfiSchemeCode, formatAmfiSymbol } from '@/lib/amfi';
+import { extractUlipSfinCode, formatUlipSymbol } from '@/lib/ulip';
 import { MarketDataService } from '@/lib/market-data';
 import { requireAuth } from '@/lib/api-auth';
 import { invalidatePortfolioMutationCaches } from '@/lib/cache-invalidation';
@@ -25,9 +26,14 @@ export async function POST(req: NextRequest) {
         const normalizedActivities = activities.map((a: any) => {
             const trimmedSymbol = String(a.Symbol ?? '').trim();
             const amfiCode = trimmedSymbol ? extractAmfiSchemeCode(trimmedSymbol) : null;
+            const ulipSfin = !amfiCode && trimmedSymbol ? extractUlipSfinCode(trimmedSymbol) : null;
             return {
                 ...a,
-                Symbol: amfiCode ? formatAmfiSymbol(amfiCode) : trimmedSymbol,
+                Symbol: amfiCode
+                    ? formatAmfiSymbol(amfiCode)
+                    : ulipSfin
+                      ? formatUlipSymbol(ulipSfin)
+                      : trimmedSymbol,
                 Currency: a.Currency ? String(a.Currency).trim().toUpperCase() : a.Currency,
             };
         });

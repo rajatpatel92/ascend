@@ -23,16 +23,33 @@ import {
     isAmfiSymbol,
     searchAmfiSchemes,
 } from './amfi.ts';
+import {
+    buildUlipYahooSearchAliases,
+    extractUlipSfinCode,
+    findUlipByYahooSymbol,
+    formatUlipSymbol,
+    hasUlipQueryHint,
+    inferDefaultIndianFundCountry,
+    isKnownUlipYahooSymbol,
+    isUlipSymbol,
+    isUnambiguousUlipQuery,
+    resolveUlipFundInfo,
+    searchUlipFunds,
+    type UlipFundRecord,
+} from './ulip.ts';
 
 const AMFI_SCHEME_OR_ISIN_QUERY_REGEX = /^(?:INF[A-Z0-9]{9}|\d{4,7}|\d{4,7}\.AMFI)$/i;
 const INDIAN_MF_QUERY_HINT_REGEX = /\b(uti|aditya|birla|absl|hdfc|sbi|icici|nippon|kotak|axis|mirae|parag|parikh|ppfas|mosl|dsp|motilal|oswal|quant|tata|canara|edelweiss|franklin|direct|idcw|mutual|fund|flexi|nifty|elss|midcap|smallcap|largecap)\b/i;
-const AMFI_GLOBAL_FUND_HINT_REGEX = /\b(global|international|world|nasdaq|s&p\s*500|us\s+(?:bluechip|tech|total|equity|stock)|u\.s\.|europe|china|greater\s+china|japan|taiwan|brazil|asean|hang\s+seng|emerging|overseas|all[- ]world|acwi)\b/i;
 const AMFI_SUPPORTED_ISSUER_HINT_REGEX = /\b(uti|aditya\s+birla|birla\s+sun\s+life|absl)\b/i;
 
 function canonicalizeMarketSymbol(symbol: string): string {
-    const code = extractAmfiSchemeCode(symbol);
-    if (code) {
-        return formatAmfiSymbol(code);
+    const amfiCode = extractAmfiSchemeCode(symbol);
+    if (amfiCode) {
+        return formatAmfiSymbol(amfiCode);
+    }
+    const ulipSfin = extractUlipSfinCode(symbol);
+    if (ulipSfin) {
+        return formatUlipSymbol(ulipSfin);
     }
     return typeof symbol === 'string' ? symbol.trim() : '';
 }
@@ -56,7 +73,85 @@ function mergeAmfiNavIntoCachedHistory(
 }
 
 function inferDefaultAmfiCountry(fundName?: string | null): string | undefined {
-    return fundName && AMFI_GLOBAL_FUND_HINT_REGEX.test(fundName) ? undefined : 'India';
+    return inferDefaultIndianFundCountry(fundName);
+}
+
+interface ResolvedMarketTarget {
+    storageSymbol: string;
+    fetchSymbol: string | null;
+    isUlip: boolean;
+    ulipRecord: UlipFundRecord | null;
+}
+
+async function resolveMarketTarget(symbol: string): Promise<ResolvedMarketTarget> {
+    if (!isUlipSymbol(symbol)) {
+        return {
+            storageSymbol: symbol,
+            fetchSymbol: symbol,
+            isUlip: false,
+            ulipRecord: null,
+        };
+    }
+
+    const ulipRecord = await resolveUlipFundInfo(symbol, {
+        yahooSearchFn: async (query) => {
+            const res = (await apiThrottler.add(() =>
+                yahooFinance.search(
+                    query,
+                    {
+                        quotesCount: 8,
+                        newsCount: 0,
+                        enableNavLinks: false,
+                        enableEnhancedTrivialQuery: false,
+                    },
+                    { validateResult: false }
+                )
+            )) as { quotes?: Array<{ symbol?: unknown; shortname?: unknown; longname?: unknown; quoteType?: unknown }> };
+
+            return (res?.quotes ?? [])
+                .filter((q) => typeof q?.symbol === 'string')
+                .map((q) => {
+                    const sym = String(q.symbol).trim();
+                    const shortName = typeof q.shortname === 'string' ? q.shortname.trim() : '';
+                    const longName = typeof q.longname === 'string' ? q.longname.trim() : '';
+                    const name =
+                        (shortName && shortName.toUpperCase() !== sym.toUpperCase() ? shortName : '') ||
+                        (longName && longName.toUpperCase() !== sym.toUpperCase() ? longName : '') ||
+                        sym;
+                    return {
+                        symbol: sym,
+                        name,
+                        quoteType: typeof q.quoteType === 'string' ? q.quoteType : undefined,
+                    };
+                });
+        },
+    });
+
+    return {
+        storageSymbol: symbol,
+        fetchSymbol: ulipRecord?.yahooSymbol ?? null,
+        isUlip: true,
+        ulipRecord,
+    };
+}
+
+function buildFallbackUlipPriceData(record: UlipFundRecord, now: Date) {
+    const price = record.nav ?? 0;
+    const prevPrice = record.prevNav && record.prevNav > 0 ? record.prevNav : undefined;
+    const change = prevPrice !== undefined ? price - prevPrice : 0;
+    const changePercent = prevPrice ? (change / prevPrice) * 100 : 0;
+    const marketTime = record.navDate ? new Date(`${record.navDate}T16:00:00.000Z`) : now;
+    const resolvedCountry = inferDefaultIndianFundCountry(record.name);
+    const countryAllocations = resolvedCountry === 'India' ? [{ India: 1 }] : [];
+    return {
+        price,
+        change,
+        changePercent,
+        currency: 'INR',
+        country: resolvedCountry,
+        countryAllocations,
+        marketTime,
+    };
 }
 
 export const yahooFinance = new YahooFinance({
@@ -230,6 +325,7 @@ function firstPositive(...values: unknown[]): number | undefined {
 
 function shouldEstimateDividends(symbol: string, quoteType?: string): boolean {
     if (!symbol || symbol.endsWith('=X') || symbol.startsWith('^')) return false;
+    if (isAmfiSymbol(symbol) || isUlipSymbol(symbol) || isKnownUlipYahooSymbol(symbol)) return false;
     if (quoteType && ['CURRENCY', 'CRYPTOCURRENCY', 'INDEX'].includes(quoteType.toUpperCase())) {
         return false;
     }
@@ -415,71 +511,142 @@ export interface MarketData {
 
 export class MarketDataService {
     /**
-     * Search for symbols (stocks, ETFs, and AMFI Indian mutual funds)
+     * Search for symbols (stocks, ETFs, AMFI Indian mutual funds, and Indian ULIP SFIN funds)
      */
     static async searchSymbols(query: string): Promise<StockSearchResult[]> {
         const trimmed = typeof query === 'string' ? query.trim() : '';
         if (!trimmed) return [];
 
         const isUnambiguousAmfiQuery = AMFI_SCHEME_OR_ISIN_QUERY_REGEX.test(trimmed);
-        const [yahooSettled, amfiSettled] = await Promise.allSettled([
-            isUnambiguousAmfiQuery
-                ? Promise.resolve({ quotes: [] })
-                : (apiThrottler.add(() => yahooFinance.search(trimmed, {
-                    quotesCount: 10,
-                    newsCount: 0,
-                    enableNavLinks: false,
-                    enableEnhancedTrivialQuery: false
-                }, { validateResult: false })) as Promise<any>),
+        const isUnambiguousUlip = isUnambiguousUlipQuery(trimmed);
+        const ulipSyncResults = searchUlipFunds(trimmed, 10);
+
+        const yahooQueries =
+            isUnambiguousAmfiQuery || isUnambiguousUlip
+                ? []
+                : [trimmed, ...buildUlipYahooSearchAliases(trimmed)];
+
+        const [yahooSettledList, amfiSettled, resolvedUnknownUlipSettled] = await Promise.allSettled([
+            Promise.allSettled(
+                yahooQueries.map(
+                    (q) =>
+                        apiThrottler.add(() =>
+                            yahooFinance.search(
+                                q,
+                                {
+                                    quotesCount: 10,
+                                    newsCount: 0,
+                                    enableNavLinks: false,
+                                    enableEnhancedTrivialQuery: false,
+                                },
+                                { validateResult: false }
+                            )
+                        ) as Promise<any>
+                )
+            ),
             searchAmfiSchemes(trimmed, 10),
+            isUnambiguousUlip && ulipSyncResults.length === 0
+                ? resolveUlipFundInfo(trimmed)
+                : Promise.resolve(null),
         ]);
 
-        if (yahooSettled.status === 'rejected') {
-            console.error('Error searching symbols:', yahooSettled.reason);
+        const rawYahooQuotes: any[] = [];
+        if (yahooSettledList.status === 'fulfilled') {
+            for (const settled of yahooSettledList.value) {
+                if (settled.status === 'rejected') {
+                    console.error('Error searching symbols:', settled.reason);
+                } else if (Array.isArray(settled.value?.quotes)) {
+                    rawYahooQuotes.push(...settled.value.quotes);
+                }
+            }
         }
         if (amfiSettled.status === 'rejected') {
             console.error('Error searching AMFI schemes:', amfiSettled.reason);
         }
-
-        const rawYahooQuotes: any[] = yahooSettled.status === 'fulfilled' && Array.isArray(yahooSettled.value?.quotes)
-            ? yahooSettled.value.quotes
-            : [];
+        const resolvedUnknownUlip =
+            resolvedUnknownUlipSettled.status === 'fulfilled' ? resolvedUnknownUlipSettled.value : null;
 
         const yahooResults: StockSearchResult[] = rawYahooQuotes
             .filter((quote: any) => {
                 if (!quote?.isYahooFinance || !quote?.symbol) return false;
-                const sym = String(quote.symbol);
+                const sym = String(quote.symbol).trim();
                 const quoteType = String(quote.quoteType || '').toUpperCase();
-                const displayName = quote.shortname || quote.longname || '';
-                // # Reason: Filter out broken Yahoo Indian mutual fund stubs whose display name is the raw 0P...BO ticker.
-                if (quoteType === 'MUTUALFUND' && /^0P[A-Z0-9]+\.BO$/i.test(sym) && (!displayName || displayName === sym)) {
+                const shortName = typeof quote.shortname === 'string' ? quote.shortname.trim() : '';
+                const longName = typeof quote.longname === 'string' ? quote.longname.trim() : '';
+                const resolvedName =
+                    (shortName && shortName.toUpperCase() !== sym.toUpperCase() ? shortName : '') ||
+                    (longName && longName.toUpperCase() !== sym.toUpperCase() ? longName : '');
+                // # Reason: Filter out broken Yahoo Indian mutual fund stubs that lack any human-readable
+                // shortname or longname, while keeping ULIPs whose human-readable label is stored in longname.
+                if (quoteType === 'MUTUALFUND' && /^0P[A-Z0-9]+\.BO$/i.test(sym) && !resolvedName) {
                     return false;
                 }
                 return true;
             })
-            .map((quote: any) => ({
-                symbol: quote.symbol,
-                name: quote.shortname || quote.longname || quote.symbol,
-                exchange: quote.exchange,
-                type: quote.quoteType,
-            }));
+            .map((quote: any) => {
+                const sym = String(quote.symbol).trim();
+                const knownUlip = findUlipByYahooSymbol(sym);
+                if (knownUlip) {
+                    return {
+                        symbol: knownUlip.symbol,
+                        name: knownUlip.name,
+                        exchange: 'ULIP',
+                        type: 'MUTUALFUND',
+                    };
+                }
+                const shortName = typeof quote.shortname === 'string' ? quote.shortname.trim() : '';
+                const longName = typeof quote.longname === 'string' ? quote.longname.trim() : '';
+                const resolvedName =
+                    (shortName && shortName.toUpperCase() !== sym.toUpperCase() ? shortName : '') ||
+                    (longName && longName.toUpperCase() !== sym.toUpperCase() ? longName : '') ||
+                    sym;
+                return {
+                    symbol: sym,
+                    name: resolvedName,
+                    exchange: quote.exchange,
+                    type: quote.quoteType,
+                };
+            });
 
         const amfiResults: StockSearchResult[] = amfiSettled.status === 'fulfilled' && Array.isArray(amfiSettled.value)
             ? amfiSettled.value
             : [];
 
+        const ulipResults: StockSearchResult[] =
+            resolvedUnknownUlip
+                ? [
+                      {
+                          symbol: resolvedUnknownUlip.symbol,
+                          name: resolvedUnknownUlip.name,
+                          exchange: 'ULIP',
+                          type: 'MUTUALFUND',
+                      },
+                  ]
+                : ulipSyncResults.map((u) => ({
+                      symbol: u.symbol,
+                      name: u.name,
+                      exchange: u.exchange,
+                      type: u.type,
+                  }));
+
         const trimmedUpper = trimmed.toUpperCase();
         const hasExactYahooSymbol = yahooResults.some((q) => String(q.symbol).toUpperCase() === trimmedUpper);
+        const prioritizeUlip =
+            (isUnambiguousUlip || hasUlipQueryHint(trimmed)) && ulipResults.length > 0;
         const prioritizeAmfi =
-            AMFI_SCHEME_OR_ISIN_QUERY_REGEX.test(trimmed) ||
-            (!hasExactYahooSymbol && INDIAN_MF_QUERY_HINT_REGEX.test(trimmed) && amfiResults.length > 0);
+            !prioritizeUlip &&
+            (isUnambiguousAmfiQuery ||
+                (!hasExactYahooSymbol && INDIAN_MF_QUERY_HINT_REGEX.test(trimmed) && amfiResults.length > 0));
 
-        const primary = prioritizeAmfi ? amfiResults.slice(0, 8) : yahooResults.slice(0, 8);
-        const secondary = prioritizeAmfi ? yahooResults.slice(0, 6) : amfiResults.slice(0, 4);
+        const rankedGroups: StockSearchResult[] = prioritizeUlip
+            ? [...ulipResults.slice(0, 8), ...yahooResults.slice(0, 6), ...amfiResults.slice(0, 4)]
+            : prioritizeAmfi
+              ? [...amfiResults.slice(0, 8), ...ulipResults.slice(0, 4), ...yahooResults.slice(0, 4)]
+              : [...yahooResults.slice(0, 8), ...ulipResults.slice(0, 4), ...amfiResults.slice(0, 4)];
 
         const merged: StockSearchResult[] = [];
         const seen = new Set<string>();
-        for (const item of [...primary, ...secondary]) {
+        for (const item of rankedGroups) {
             const key = String(item.symbol || '').trim().toUpperCase();
             if (!key || seen.has(key)) continue;
             seen.add(key);
@@ -758,23 +925,81 @@ export class MarketDataService {
                         return data;
                     }
 
+                    const target = await resolveMarketTarget(symbol);
+
+                    if (target.isUlip && !target.fetchSymbol) {
+                        if (!target.ulipRecord?.nav || target.ulipRecord.nav <= 0) {
+                            throw new Error(`Failed to fetch ULIP market data for ${symbol}`);
+                        }
+                        const fallback = buildFallbackUlipPriceData(target.ulipRecord, now);
+                        const cachedSectorAllocations = Array.isArray(cached?.sectorAllocations)
+                            ? (cached.sectorAllocations as any[])
+                            : [];
+                        const cachedTopHoldings = sanitizeStoredHoldings(cached?.topHoldings);
+                        const data: MarketData = {
+                            symbol,
+                            price: fallback.price,
+                            currency: 'INR',
+                            regularMarketTime: fallback.marketTime,
+                            regularMarketChange: fallback.change,
+                            regularMarketChangePercent: fallback.changePercent,
+                            sector: cached?.sector ?? undefined,
+                            country: fallback.country ?? cached?.country ?? undefined,
+                            sectorAllocations: cachedSectorAllocations.length > 0 ? cachedSectorAllocations : (includeMetadata ? [] : undefined),
+                            countryAllocations: fallback.countryAllocations.length > 0 ? fallback.countryAllocations : (includeMetadata ? [] : undefined),
+                            topHoldings: cachedTopHoldings.length > 0 ? cachedTopHoldings : (includeMetadata ? [] : undefined),
+                            name: target.ulipRecord.name,
+                        };
+                        await prisma.marketDataCache.upsert({
+                            where: { symbol },
+                            update: {
+                                price: data.price,
+                                change: data.regularMarketChange,
+                                changePercent: data.regularMarketChangePercent,
+                                currency: 'INR',
+                                country: data.country,
+                                ...(fallback.countryAllocations.length > 0 ? { countryAllocations: fallback.countryAllocations } : {}),
+                                marketTime: data.regularMarketTime,
+                                lastUpdated: now,
+                                ...(includeMetadata ? { metadataUpdatedAt: now } : {}),
+                            } as any,
+                            create: {
+                                symbol,
+                                price: data.price,
+                                change: data.regularMarketChange,
+                                changePercent: data.regularMarketChangePercent,
+                                currency: 'INR',
+                                country: data.country,
+                                sectorAllocations: data.sectorAllocations ?? [],
+                                countryAllocations: data.countryAllocations ?? [],
+                                topHoldings: data.topHoldings ?? [],
+                                marketTime: data.regularMarketTime,
+                                lastUpdated: now,
+                                ...(includeMetadata ? { metadataUpdatedAt: now } : {}),
+                            } as any,
+                        });
+                        invalidateMarketCaches({ symbols: [symbol] });
+                        return data;
+                    }
+
+                    const fetchSymbol = target.fetchSymbol!;
                     let quoteRealtime: any = null;
                     let lastError: any = null;
                     try {
-                        quoteRealtime = await apiThrottler.add(() => yahooFinance.quote(symbol, {}, { validateResult: false })) as any;
+                        quoteRealtime = await apiThrottler.add(() => yahooFinance.quote(fetchSymbol, {}, { validateResult: false })) as any;
                     } catch (e: any) {
                         lastError = e;
                     }
 
                     // Fetch heavy quoteSummary when explicitly requested for metadata-bearing symbols OR if fast quote omitted price.
-                    const supportsMetadata = !symbol.endsWith('=X') && !symbol.startsWith('^');
+                    const supportsMetadata = !fetchSymbol.endsWith('=X') && !fetchSymbol.startsWith('^');
                     let quoteSummary: any = null;
                     let quoteSummaryError: unknown = null;
                     const needsSummaryFallback = !quoteRealtime || !(typeof quoteRealtime.regularMarketPrice === 'number' && Number.isFinite(quoteRealtime.regularMarketPrice) && quoteRealtime.regularMarketPrice > 0);
                     if ((includeMetadata && supportsMetadata) || needsSummaryFallback) {
                         try {
                             quoteSummary = await apiThrottler.add(() => yahooFinance.quoteSummary(
-                                symbol,
+                                fetchSymbol,
                                 { modules: ['price', 'summaryProfile', 'summaryDetail', 'topHoldings', 'calendarEvents', 'defaultKeyStatistics'] },
                                 { validateResult: false }
                             )) as any;
@@ -799,8 +1024,8 @@ export class MarketDataService {
 
                     const changeVal = quoteRealtime?.regularMarketChange ?? quoteSummary?.price?.regularMarketChange ?? 0;
                     const changePercentVal = quoteRealtime?.regularMarketChangePercent ?? quoteSummary?.price?.regularMarketChangePercent ?? 0;
-                    const currencyVal = quoteRealtime?.currency || quoteSummary?.price?.currency || cached?.currency || 'USD';
-                    const nameVal = quoteRealtime?.longName || quoteRealtime?.shortName || quoteSummary?.price?.longName || quoteSummary?.price?.shortName;
+                    const currencyVal = target.isUlip ? 'INR' : (quoteRealtime?.currency || quoteSummary?.price?.currency || cached?.currency || 'USD');
+                    const nameVal = target.ulipRecord?.name || quoteRealtime?.longName || quoteRealtime?.shortName || quoteSummary?.price?.longName || quoteSummary?.price?.shortName;
                     const quoteType = quoteRealtime?.quoteType || quoteSummary?.price?.quoteType;
 
                     const marketTime = parseMarketTime(
@@ -835,11 +1060,11 @@ export class MarketDataService {
                         dividendYield = dividendRate / priceVal;
                     }
 
-                    const isFundLike = isFundLikeAsset(quoteType, profile.country, nameVal);
+                    const isFundLike = target.isUlip || isFundLikeAsset(quoteType, profile.country, nameVal);
                     const issuerAllocations =
-                        includeMetadata && supportsMetadata && isFundLike
+                        includeMetadata && supportsMetadata && isFundLike && !target.isUlip
                             ? await resolveIssuerAllocations({
-                                  symbol,
+                                  symbol: fetchSymbol,
                                   fundName: nameVal,
                                   quoteType,
                                   currency: currencyVal,
@@ -847,7 +1072,7 @@ export class MarketDataService {
                               })
                             : null;
 
-                    if (includeMetadata && supportsMetadata) {
+                    if (includeMetadata && supportsMetadata && !target.isUlip) {
                         if (isFundLike) {
                             if (issuerAllocations) {
                                 const msg =
@@ -913,15 +1138,28 @@ export class MarketDataService {
                                   ? issuerAllocations!.sectorAllocations
                                   : (cached?.sectorAllocations as any[] | undefined);
 
+                    const inferredFundCountry =
+                        isFundLike && !profile.country
+                            ? inferSingleCountryFromFundName(nameVal) ??
+                              (target.isUlip ? inferDefaultIndianFundCountry(nameVal) : null)
+                            : null;
+                    const resolvedCountry = profile.country ?? inferredFundCountry ?? cached?.country ?? undefined;
+
                     // # Reason: Yahoo quoteSummary omits ETF country weightings; preserve previously cached
                     // direct-issuer breakdown if an issuer lookup fails transiently on refresh.
-                    const resolvedCountryAllocations = hasIssuerCountries
+                    const baseCountryAllocations = hasIssuerCountries
                         ? issuerAllocations!.countryAllocations
                         : isFundLike && cachedCountryAllocations.length > 0
                           ? cachedCountryAllocations
                           : quoteSummary
                             ? []
                             : (cached?.countryAllocations as any[] | undefined);
+
+                    const ulipDefaultIndiaAlloc =
+                        target.isUlip && (!baseCountryAllocations || baseCountryAllocations.length === 0) && resolvedCountry === 'India';
+                    const resolvedCountryAllocations = ulipDefaultIndiaAlloc
+                        ? [{ India: 1 }]
+                        : baseCountryAllocations;
 
                     // # Reason: Direct-issuer underlying holdings take precedence over Yahoo's partial Top 10;
                     // never overwrite previously cached direct-issuer holdings with Yahoo Top 10 if a scrape fails.
@@ -938,11 +1176,6 @@ export class MarketDataService {
                         resolvedTopHoldings = cachedTopHoldings;
                     }
 
-                    const inferredFundCountry =
-                        isFundLike && !profile.country
-                            ? inferSingleCountryFromFundName(nameVal)
-                            : null;
-
                     const data: MarketData = {
                         symbol,
                         price: priceVal,
@@ -951,7 +1184,7 @@ export class MarketDataService {
                         regularMarketChange: typeof changeVal === 'number' && Number.isFinite(changeVal) ? changeVal : 0,
                         regularMarketChangePercent: typeof changePercentVal === 'number' && Number.isFinite(changePercentVal) ? changePercentVal : 0,
                         sector: profile.sector ?? cached?.sector ?? undefined,
-                        country: profile.country ?? inferredFundCountry ?? cached?.country ?? undefined,
+                        country: resolvedCountry,
                         fiftyTwoWeekHigh: detail.fiftyTwoWeekHigh,
                         fiftyTwoWeekLow: detail.fiftyTwoWeekLow,
                         sectorAllocations: resolvedSectorAllocations,
@@ -968,7 +1201,7 @@ export class MarketDataService {
                         shouldEstimateDividends(symbol, quoteType) &&
                         (!data.dividendRate || !data.exDividendDate || data.exDividendDate < startOfToday || !data.estNextDividendAmount)
                     ) {
-                        const details = await estimateDividendDetails(symbol, { rollForwardTo: startOfToday });
+                        const details = await estimateDividendDetails(fetchSymbol, { rollForwardTo: startOfToday });
                         if (details) {
                             if (!data.dividendRate && details.trailingAnnualRate) {
                                 data.dividendRate = details.trailingAnnualRate;
@@ -1028,14 +1261,14 @@ export class MarketDataService {
                         if (yahooSectorAllocations.length > 0 || hasIssuerSectors || !isFundLike) {
                             updatePayload.sectorAllocations = data.sectorAllocations ?? [];
                         }
-                        if (hasIssuerCountries || !isFundLike) {
+                        if (hasIssuerCountries || !isFundLike || ulipDefaultIndiaAlloc) {
                             updatePayload.countryAllocations = data.countryAllocations ?? [];
                         }
                     } else {
                         if (hasIssuerSectors && cachedSectorAllocations.length === 0) {
                             updatePayload.sectorAllocations = data.sectorAllocations;
                         }
-                        if (hasIssuerCountries) {
+                        if (hasIssuerCountries || ulipDefaultIndiaAlloc) {
                             updatePayload.countryAllocations = data.countryAllocations;
                         }
                     }
@@ -1508,6 +1741,19 @@ export class MarketDataService {
                     return prices;
                 }
 
+                const target = await resolveMarketTarget(symbol);
+                if (target.isUlip && !target.fetchSymbol) {
+                    const cachedObj =
+                        cached?.history && typeof cached.history === 'object'
+                            ? (cached.history as Record<string, number>)
+                            : {};
+                    if (Object.keys(cachedObj).length > 0) {
+                        return cachedObj;
+                    }
+                    return {};
+                }
+                const fetchSymbol = target.fetchSymbol!;
+
                 const endDate = new Date();
                 const startDate = new Date();
                 startDate.setFullYear(startDate.getFullYear() - 20);
@@ -1519,7 +1765,7 @@ export class MarketDataService {
                     interval: '1d' as const,
                 };
 
-                const result = await apiThrottler.add(() => yahooFinance.chart(symbol, queryOptions)) as any;
+                const result = await apiThrottler.add(() => yahooFinance.chart(fetchSymbol, queryOptions)) as any;
                 const quotes = result?.quotes || [];
                 const prices = this.processHistory(quotes);
                 const now = new Date();
@@ -1535,7 +1781,7 @@ export class MarketDataService {
                         price: 0,
                         change: 0,
                         changePercent: 0,
-                        currency: 'USD',
+                        currency: target.isUlip ? 'INR' : 'USD',
                         history: prices,
                         historyUpdatedAt: now,
                         lastUpdated: new Date(0),
@@ -1630,6 +1876,16 @@ export class MarketDataService {
                     return prices;
                 }
 
+                const target = await resolveMarketTarget(symbol);
+                if (target.isUlip && !target.fetchSymbol) {
+                    const cached = await readCachedMarketRowSafely(symbol);
+                    if (cached?.history && typeof cached.history === 'object') {
+                        return cached.history as Record<string, number>;
+                    }
+                    return {};
+                }
+                const fetchSymbol = target.fetchSymbol!;
+
                 const endDate = new Date();
                 const queryOptions = {
                     period1: startDate,
@@ -1638,7 +1894,7 @@ export class MarketDataService {
                     events: 'split'
                 };
 
-                const result = await apiThrottler.add(() => yahooFinance.chart(symbol, queryOptions)) as any;
+                const result = await apiThrottler.add(() => yahooFinance.chart(fetchSymbol, queryOptions)) as any;
                 const quotes = result?.quotes || [];
                 const splits = result?.events?.splits || {};
 
@@ -1916,8 +2172,41 @@ export class MarketDataService {
                             };
                         }
 
+                        const target = await resolveMarketTarget(symbol);
+                        if (target.isUlip && !target.fetchSymbol) {
+                            if (!target.ulipRecord?.nav || target.ulipRecord.nav <= 0) {
+                                throw new Error(`Invalid or missing ULIP NAV for ${symbol}`);
+                            }
+                            const fallback = buildFallbackUlipPriceData(target.ulipRecord, now);
+                            return {
+                                ok: true,
+                                symbol,
+                                isFundLike: true,
+                                hasIssuerTopHoldings: false,
+                                metadataResolved: true,
+                                priceData: {
+                                    price: fallback.price,
+                                    change: fallback.change,
+                                    changePercent: fallback.changePercent,
+                                    currency: 'INR',
+                                    sector: undefined,
+                                    country: fallback.country,
+                                    sectorAllocations: [],
+                                    countryAllocations: fallback.countryAllocations,
+                                    topHoldings: [],
+                                    dividendRate: undefined,
+                                    dividendYield: undefined,
+                                    exDividendDate: undefined,
+                                    estNextDividendAmount: undefined,
+                                    marketTime: fallback.marketTime,
+                                },
+                                history: existingRowMap.get(symbol)?.history ?? {},
+                            };
+                        }
+
+                        const fetchSymbol = target.fetchSymbol!;
                         const quote = await apiThrottler.add(() => yahooFinance.quoteSummary(
-                            symbol,
+                            fetchSymbol,
                             { modules: ['price', 'summaryProfile', 'summaryDetail', 'topHoldings', 'calendarEvents', 'defaultKeyStatistics'] },
                             { validateResult: false }
                         )) as any;
@@ -1934,8 +2223,8 @@ export class MarketDataService {
                         const detail = quote.summaryDetail || {};
                         const keyStats = quote.defaultKeyStatistics || {};
                         const quoteType: string | undefined = p.quoteType;
-                        const fundName: string | undefined = p.longName || p.shortName;
-                        const currency: string = p.currency || 'USD';
+                        const fundName: string | undefined = target.ulipRecord?.name || p.longName || p.shortName;
+                        const currency: string = target.isUlip ? 'INR' : (p.currency || 'USD');
 
                         let dividendRate = firstPositive(
                             detail.dividendRate,
@@ -1955,10 +2244,10 @@ export class MarketDataService {
                             dividendYield = dividendRate / rawPrice;
                         }
 
-                        const isFundLike = isFundLikeAsset(quoteType, profile.country, fundName);
-                        const issuerAllocations = isFundLike
+                        const isFundLike = target.isUlip || isFundLikeAsset(quoteType, profile.country, fundName);
+                        const issuerAllocations = isFundLike && !target.isUlip
                             ? await resolveIssuerAllocations({
-                                  symbol,
+                                  symbol: fetchSymbol,
                                   fundName,
                                   quoteType,
                                   currency,
@@ -1973,7 +2262,7 @@ export class MarketDataService {
                                     ? `, ${issuerAllocations.topHoldings.length} holdings`
                                     : '')
                             );
-                        } else if (isFundLike && fundName && /\b(ishares|blackrock|vanguard|bmo|td|cibc|uti|aditya\s+birla|absl)\b/i.test(fundName)) {
+                        } else if (!target.isUlip && isFundLike && fundName && /\b(ishares|blackrock|vanguard|bmo|td|cibc|uti|aditya\s+birla|absl)\b/i.test(fundName)) {
                             console.warn(
                                 `[MarketData] No issuer allocations resolved for ${symbol} ` +
                                 `(name="${fundName}", quoteType="${quoteType ?? ''}")`
@@ -1987,17 +2276,23 @@ export class MarketDataService {
                             yahooSectorAllocations.length > 0
                                 ? yahooSectorAllocations
                                 : (issuerAllocations?.sectorAllocations ?? []);
-                        const resolvedCountryAllocations = issuerAllocations?.countryAllocations ?? [];
+
+                        const inferredFundCountry =
+                            isFundLike && !profile.country
+                                ? inferSingleCountryFromFundName(fundName) ??
+                                  (target.isUlip ? inferDefaultIndianFundCountry(fundName) : null)
+                                : null;
+                        const resolvedCountry = profile.country ?? inferredFundCountry ?? undefined;
+                        const baseCountryAllocations = issuerAllocations?.countryAllocations ?? [];
+                        const resolvedCountryAllocations =
+                            target.isUlip && baseCountryAllocations.length === 0 && resolvedCountry === 'India'
+                                ? [{ India: 1 }]
+                                : baseCountryAllocations;
 
                         const issuerTopHoldings = issuerAllocations?.topHoldings ?? [];
                         const yahooTopHoldings = isFundLike ? extractYahooTopHoldings(holdings.holdings) : [];
                         const hasIssuerTopHoldings = issuerTopHoldings.length > 0;
                         const resolvedTopHoldings = hasIssuerTopHoldings ? issuerTopHoldings : yahooTopHoldings;
-
-                        const inferredFundCountry =
-                            isFundLike && !profile.country
-                                ? inferSingleCountryFromFundName(fundName)
-                                : null;
 
                         const priceData: SymbolProcessSuccess['priceData'] = {
                             price: rawPrice,
@@ -2005,7 +2300,7 @@ export class MarketDataService {
                             changePercent: typeof p.regularMarketChangePercent === 'number' && Number.isFinite(p.regularMarketChangePercent) ? p.regularMarketChangePercent : 0,
                             currency,
                             sector: profile.sector,
-                            country: profile.country ?? inferredFundCountry ?? undefined,
+                            country: resolvedCountry,
                             sectorAllocations: resolvedSectorAllocations,
                             countryAllocations: resolvedCountryAllocations,
                             topHoldings: resolvedTopHoldings,
@@ -2020,7 +2315,7 @@ export class MarketDataService {
                             shouldEstimateDividends(symbol, quoteType) &&
                             (!priceData.dividendRate || !priceData.exDividendDate || priceData.exDividendDate < startOfToday || !priceData.estNextDividendAmount)
                         ) {
-                            const details = await estimateDividendDetails(symbol, { rollForwardTo: startOfToday });
+                            const details = await estimateDividendDetails(fetchSymbol, { rollForwardTo: startOfToday });
                             if (details) {
                                 if (!priceData.dividendRate && details.trailingAnnualRate) {
                                     priceData.dividendRate = details.trailingAnnualRate;
@@ -2048,7 +2343,7 @@ export class MarketDataService {
                             interval: '1d' as const,
                         };
 
-                        const chartResult = await apiThrottler.add(() => yahooFinance.chart(symbol, queryOptions)) as any;
+                        const chartResult = await apiThrottler.add(() => yahooFinance.chart(fetchSymbol, queryOptions)) as any;
                         const quotes = chartResult?.quotes || [];
                         const history = this.processHistory(quotes);
 
@@ -2065,7 +2360,7 @@ export class MarketDataService {
 
                 if (validResults.length > 0) {
                     const upserts = validResults.map(({ symbol, isFundLike, hasIssuerTopHoldings, metadataResolved, priceData, history }) => {
-                        const hasHistory = Object.keys(history).length > 0 || !isAmfiSymbol(symbol);
+                        const hasHistory = Object.keys(history).length > 0 || (!isAmfiSymbol(symbol) && !isUlipSymbol(symbol));
                         const updateFields: Record<string, any> = {
                             price: priceData.price,
                             change: priceData.change,
@@ -2364,9 +2659,75 @@ export class MarketDataService {
             }
 
             try {
-                for (let i = 0; i < yahooToFetch.length; i += batchSize) {
-                    const chunk = yahooToFetch.slice(i, i + batchSize);
-                    const quoteArg = !Array.isArray(symbols) && chunk.length === 1 && yahooToFetch.length === 1
+                // Partition ULIP symbols into Yahoo-backed fetch symbols (deduped) and fallback NAV entries.
+                const fetchToStorageSymbols = new Map<string, string[]>();
+                const uniqueFetchSymbols: string[] = [];
+                const seenFetchUpper = new Set<string>();
+                const ulipFallbackOps: Array<{ storageSymbol: string; record: UlipFundRecord }> = [];
+
+                const resolvedTargets = await Promise.all(
+                    yahooToFetch.map(async (sym) => ({ sym, target: await resolveMarketTarget(sym) }))
+                );
+                for (const { sym, target } of resolvedTargets) {
+                    if (target.isUlip && !target.fetchSymbol) {
+                        if (target.ulipRecord?.nav && target.ulipRecord.nav > 0) {
+                            ulipFallbackOps.push({ storageSymbol: sym, record: target.ulipRecord });
+                        }
+                        continue;
+                    }
+                    const fetchSym = target.fetchSymbol ?? sym;
+                    const fetchUpper = fetchSym.toUpperCase();
+                    const list = fetchToStorageSymbols.get(fetchUpper);
+                    if (list) {
+                        list.push(sym);
+                    } else {
+                        fetchToStorageSymbols.set(fetchUpper, [sym]);
+                    }
+                    if (!seenFetchUpper.has(fetchUpper)) {
+                        seenFetchUpper.add(fetchUpper);
+                        uniqueFetchSymbols.push(fetchSym);
+                    }
+                }
+
+                if (ulipFallbackOps.length > 0) {
+                    const now = new Date();
+                    const updatedFallbackSymbols: string[] = [];
+                    const fallbackUpserts = ulipFallbackOps.map(({ storageSymbol, record }) => {
+                        const fb = buildFallbackUlipPriceData(record, now);
+                        updatedFallbackSymbols.push(storageSymbol);
+                        return prisma.marketDataCache.upsert({
+                            where: { symbol: storageSymbol },
+                            update: {
+                                price: fb.price,
+                                change: fb.change,
+                                changePercent: fb.changePercent,
+                                currency: 'INR',
+                                marketTime: fb.marketTime,
+                                lastUpdated: now,
+                            },
+                            create: {
+                                symbol: storageSymbol,
+                                price: fb.price,
+                                change: fb.change,
+                                changePercent: fb.changePercent,
+                                currency: 'INR',
+                                country: fb.country,
+                                countryAllocations: fb.countryAllocations,
+                                marketTime: fb.marketTime,
+                                lastUpdated: now,
+                            },
+                        });
+                    });
+                    await prisma.$transaction(fallbackUpserts);
+                    invalidateMarketCaches({ symbols: updatedFallbackSymbols });
+                    for (const sym of updatedFallbackSymbols) {
+                        settleDeferred(sym, true);
+                    }
+                }
+
+                for (let i = 0; i < uniqueFetchSymbols.length; i += batchSize) {
+                    const chunk = uniqueFetchSymbols.slice(i, i + batchSize);
+                    const quoteArg = !Array.isArray(symbols) && chunk.length === 1 && uniqueFetchSymbols.length === 1
                         ? chunk[0]
                         : chunk;
 
@@ -2388,9 +2749,9 @@ export class MarketDataService {
 
                     const chunkUpdatedSymbols: string[] = [];
                     if (validQuotes.length > 0) {
-                        const upserts = validQuotes.map((q) => {
-                            const sym = q.symbol.trim();
-                            chunkUpdatedSymbols.push(sym);
+                        const upserts = validQuotes.flatMap((q) => {
+                            const fetchedSym = q.symbol.trim();
+                            const targets = fetchToStorageSymbols.get(fetchedSym.toUpperCase()) ?? [fetchedSym];
                             const change = typeof q.regularMarketChange === 'number' && Number.isFinite(q.regularMarketChange)
                                 ? q.regularMarketChange
                                 : 0;
@@ -2401,31 +2762,36 @@ export class MarketDataService {
                                 ? parseMarketTime(q.regularMarketTime, now)
                                 : undefined;
 
-                            const updateData: Record<string, any> = {
-                                price: q.regularMarketPrice,
-                                change,
-                                changePercent,
-                                lastUpdated: now,
-                            };
-                            if (parsedMarketTime) {
-                                updateData.marketTime = parsedMarketTime;
-                            }
-                            if (q.currency) {
-                                updateData.currency = q.currency;
-                            }
-
-                            return prisma.marketDataCache.upsert({
-                                where: { symbol: sym },
-                                update: updateData,
-                                create: {
-                                    symbol: sym,
+                            return targets.map((storageSym) => {
+                                chunkUpdatedSymbols.push(storageSym);
+                                const isUlip = isUlipSymbol(storageSym);
+                                const currency = isUlip ? 'INR' : q.currency;
+                                const updateData: Record<string, any> = {
                                     price: q.regularMarketPrice,
                                     change,
                                     changePercent,
-                                    currency: q.currency || 'USD',
-                                    marketTime: parsedMarketTime ?? now,
                                     lastUpdated: now,
+                                };
+                                if (parsedMarketTime) {
+                                    updateData.marketTime = parsedMarketTime;
                                 }
+                                if (currency) {
+                                    updateData.currency = currency;
+                                }
+
+                                return prisma.marketDataCache.upsert({
+                                    where: { symbol: storageSym },
+                                    update: updateData,
+                                    create: {
+                                        symbol: storageSym,
+                                        price: q.regularMarketPrice,
+                                        change,
+                                        changePercent,
+                                        currency: currency || 'USD',
+                                        marketTime: parsedMarketTime ?? now,
+                                        lastUpdated: now,
+                                    }
+                                });
                             });
                         });
 
@@ -2434,8 +2800,11 @@ export class MarketDataService {
                     }
 
                     const updatedUpper = new Set(chunkUpdatedSymbols.map((s) => s.toUpperCase()));
-                    for (const sym of chunk) {
-                        settleDeferred(sym, updatedUpper.has(sym.toUpperCase()));
+                    for (const fetchSym of chunk) {
+                        const targets = fetchToStorageSymbols.get(fetchSym.toUpperCase()) ?? [fetchSym];
+                        for (const storageSym of targets) {
+                            settleDeferred(storageSym, updatedUpper.has(storageSym.toUpperCase()));
+                        }
                     }
                 }
             } catch (err) {
@@ -2481,7 +2850,7 @@ export class MarketDataService {
      */
     static async getIntradayPrices(rawSymbol: string): Promise<{ date: string, value: number }[]> {
         const symbol = canonicalizeMarketSymbol(rawSymbol);
-        if (isAmfiSymbol(symbol)) {
+        if (isAmfiSymbol(symbol) || isUlipSymbol(symbol) || isKnownUlipYahooSymbol(symbol)) {
             return [];
         }
 

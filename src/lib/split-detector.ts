@@ -2,6 +2,7 @@
 import { prisma } from './prisma.ts';
 import { apiThrottler, yahooFinance } from './market-data.ts';
 import { isAmfiSymbol } from './amfi.ts';
+import { isKnownUlipYahooSymbol, isUlipSymbol } from './ulip.ts';
 import { invalidatePortfolioMutationCaches } from './cache-invalidation.ts';
 
 export class SplitService {
@@ -30,8 +31,10 @@ export class SplitService {
             return;
         }
 
-        // Filter investments with activities (excluding AMFI mutual funds, which do not split) and prepare split fetch promises in parallel
-        const activeInvestments = investments.filter(inv => inv.activities.length > 0 && !isAmfiSymbol(inv.symbol));
+        // Filter investments with activities (excluding AMFI/ULIP funds, which do not split) and prepare split fetch promises in parallel
+        const activeInvestments = investments.filter(
+            inv => inv.activities.length > 0 && !isAmfiSymbol(inv.symbol) && !isUlipSymbol(inv.symbol) && !isKnownUlipYahooSymbol(inv.symbol)
+        );
 
         const fetchSplitPromises = activeInvestments.map(async (inv) => {
             const symbol = inv.symbol;
