@@ -39,7 +39,7 @@ export default function ActivityFormModal({
             onPointerUp={handleOverlayPointerUp}
         >
             <div
-                className={`${styles.modal} ${styles.modalLg}`}
+                className={`${styles.modal} ${styles.modalWide}`}
                 role="dialog"
                 aria-modal="true"
                 aria-labelledby="activity-modal-title"

@@ -38,6 +38,10 @@
     max-width: 780px;
 }
 
+.modalWide {
+    max-width: min(920px, calc(100vw - 2rem));
+}
+
 .modalXl {
     max-width: 1120px;
 }
@@ -869,6 +873,7 @@
     }
 
     .modalLg,
+    .modalWide,
     .modalXl {
         height: 92dvh;
     }
