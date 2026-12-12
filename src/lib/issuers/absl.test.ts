@@ -388,6 +388,26 @@ describe('ABSL Mutual Fund direct-issuer adapter', () => {
             }),
             false
         );
+
+        // ULIP SFIN symbols and known ULIP Yahoo tickers must never be misrouted to ABSL Mutual Fund
+        assert.strictEqual(
+            abslAdapter.canHandle({
+                symbol: 'ULIF029071011BSLIVALUEM109.ULIP',
+                quoteType: 'MUTUALFUND',
+                currency: 'INR',
+                fundName: 'Aditya Birla Sun Life Individual Value Momentum Fund',
+            }),
+            false
+        );
+        assert.strictEqual(
+            abslAdapter.canHandle({
+                symbol: '0P0000WDT0.BO',
+                quoteType: 'MUTUALFUND',
+                currency: 'INR',
+                fundName: 'Aditya BSL-Indiv Value Momentum',
+            }),
+            false
+        );
     });
 
     test('rewriteAbslDownloadUrl and isAllowedAbslDownloadUrl enforce CDN rewrite and SSRF host rules', () => {

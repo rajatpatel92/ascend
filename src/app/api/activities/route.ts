@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { MarketDataService } from '@/lib/market-data';
 import { extractAmfiSchemeCode, formatAmfiSymbol } from '@/lib/amfi';
+import { extractUlipSfinCode, formatUlipSymbol } from '@/lib/ulip';
 import { requireAuth } from '@/lib/api-auth';
 import { invalidatePortfolioMutationCaches } from '@/lib/cache-invalidation';
 
@@ -17,7 +18,12 @@ export async function POST(request: Request) {
         const { symbol: rawSymbol, type, date, quantity, price, fee, platformId, accountId, currency } = body;
         const trimmedSymbol = typeof rawSymbol === 'string' ? rawSymbol.trim() : '';
         const amfiSchemeCode = trimmedSymbol ? extractAmfiSchemeCode(trimmedSymbol) : null;
-        const canonicalSymbol = amfiSchemeCode ? formatAmfiSymbol(amfiSchemeCode) : trimmedSymbol;
+        const ulipSfinCode = !amfiSchemeCode && trimmedSymbol ? extractUlipSfinCode(trimmedSymbol) : null;
+        const canonicalSymbol = amfiSchemeCode
+            ? formatAmfiSymbol(amfiSchemeCode)
+            : ulipSfinCode
+              ? formatUlipSymbol(ulipSfinCode)
+              : trimmedSymbol;
 
         const parsedQty = Number(quantity);
         const parsedPrice = Number(price);

@@ -1,5 +1,6 @@
 import { cellToString, readXls, type Cell } from 'xls-reader';
 import { isAmfiSymbol } from '../amfi.ts';
+import { isKnownUlipYahooSymbol, isUlipSymbol } from '../ulip.ts';
 import { createIssuerRequester, emitIssuerDiagnostic, type IssuerRequestOptions } from './http.ts';
 import {
     buildIndianMfAllocationResult,
@@ -1030,6 +1031,12 @@ export const abslAdapter: EtfIssuerAdapter = {
     id: 'absl',
 
     canHandle(ctx: IssuerLookupContext): boolean {
+        if (isUlipSymbol(ctx.symbol) || isKnownUlipYahooSymbol(ctx.symbol)) {
+            return false;
+        }
+        if (ctx.fundName && /\b(life\s+insurance|absli)\b/i.test(ctx.fundName)) {
+            return false;
+        }
         if (ctx.quoteType) {
             const upperType = ctx.quoteType.trim().toUpperCase();
             if (upperType !== 'ETF' && upperType !== 'MUTUALFUND' && upperType !== 'MUTUAL FUND') {

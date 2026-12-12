@@ -23,6 +23,7 @@ export async function resolve(specifier, context, nextResolve) {
 const { prisma } = await import('./prisma.ts');
 const { Throttler, apiThrottler, estimateNextDividend, MarketDataService, yahooFinance } = await import('./market-data.ts');
 const { resetAmfiCacheForTests } = await import('./amfi.ts');
+const { resetUlipCacheForTests } = await import('./ulip.ts');
 const { flushBackgroundPriceSync, resetSyncStateForTests } = await import('./sync-state.ts');
 const { getCacheVersions, resetCacheVersionsForTests } = await import('./cache-invalidation.ts');
 
@@ -2000,6 +2001,7 @@ test('AMFI Indian Mutual Fund integration in MarketDataService', async (t) => {
 
     t.beforeEach(() => {
         resetAmfiCacheForTests();
+        resetUlipCacheForTests();
         resetSyncStateForTests();
         resetCacheVersionsForTests();
         clearMarketTestCaches();
@@ -2022,6 +2024,7 @@ test('AMFI Indian Mutual Fund integration in MarketDataService', async (t) => {
     t.afterEach(() => {
         globalThis.fetch = originalFetch;
         resetAmfiCacheForTests();
+        resetUlipCacheForTests();
         resetSyncStateForTests();
         resetCacheVersionsForTests();
         clearMarketTestCaches();
@@ -2299,6 +2302,200 @@ test('AMFI Indian Mutual Fund integration in MarketDataService', async (t) => {
 
         const intraday = await MarketDataService.getIntradayPrices('120716.AMFI');
         assert.deepStrictEqual(intraday, []);
+    });
+
+    await t.test('searchSymbols keeps Yahoo 0P...BO ULIPs that have a longname, upgrades known ULIPs to .ULIP SFINs, and deduplicates aliases', async (subT) => {
+        const searchedQueries: string[] = [];
+        subT.mock.method(yahooFinance, 'search', async (q: string) => {
+            searchedQueries.push(q);
+            return {
+                quotes: [
+                    // Broken stub (no longname): must be stripped
+                    { symbol: '0P00005WL6.BO', shortname: '0P00005WL6.BO', exchange: 'BSE', quoteType: 'MUTUALFUND', isYahooFinance: true },
+                    // Mapped ABSLI ULIP whose shortname === symbol and longname has the fund name: must be upgraded & deduplicated
+                    { symbol: '0P0000WDT0.BO', shortname: '0P0000WDT0.BO', longname: 'Aditya BSL-Indiv Value Momentum', exchange: 'BSE', quoteType: 'MUTUALFUND', isYahooFinance: true },
+                    // Unmapped multi-insurer ULIP whose shortname === symbol and longname has the name: must be kept with longname!
+                    { symbol: '0P0001Q2V9.BO', shortname: '0P0001Q2V9.BO', longname: 'HDFC Life Insurance Individual Prime Eq', exchange: 'BSE', quoteType: 'MUTUALFUND', isYahooFinance: true },
+                ],
+            };
+        });
+
+        const results = await MarketDataService.searchSymbols('Aditya Birla Sun Life Individual Value Momentum');
+        assert.strictEqual(results[0]?.symbol, 'ULIF029071011BSLIVALUEM109.ULIP');
+        assert.strictEqual(results[0]?.name, 'Aditya Birla Sun Life Individual Value Momentum Fund');
+        assert.strictEqual(results[0]?.exchange, 'ULIP');
+        assert.strictEqual(results.filter((r) => r.symbol === 'ULIF029071011BSLIVALUEM109.ULIP').length, 1);
+        assert.strictEqual(results.some((r) => r.symbol === '0P0000WDT0.BO'), false);
+        assert.strictEqual(results.some((r) => r.symbol === '0P00005WL6.BO'), false);
+        assert.ok(
+            results.some(
+                (r) =>
+                    r.symbol === '0P0001Q2V9.BO' &&
+                    r.name === 'HDFC Life Insurance Individual Prime Eq'
+            )
+        );
+        assert.ok(searchedQueries.includes('Aditya BSL-Indiv Value Momentum'));
+
+        // Unambiguous SFIN query (with slashes) skips Yahoo completely
+        searchedQueries.length = 0;
+        const sfinResults = await MarketDataService.searchSymbols('ULIF02907/10/11BSLIVALUEM109');
+        assert.strictEqual(searchedQueries.length, 0);
+        assert.strictEqual(sfinResults[0]?.symbol, 'ULIF029071011BSLIVALUEM109.ULIP');
+    });
+
+    await t.test('getPrice, getHistoricalPrices, getDailyHistory, refreshPriceOnly, and getIntradayPrices support .ULIP SFINs via Yahoo .BO backing', async (subT) => {
+        const quoteSyms: unknown[] = [];
+        const summarySyms: string[] = [];
+        const chartSyms: string[] = [];
+
+        subT.mock.method(yahooFinance, 'quote', async (sym: unknown) => {
+            quoteSyms.push(sym);
+            const makeQuote = (ticker: string) =>
+                ticker === 'AAPL'
+                    ? {
+                          symbol: 'AAPL',
+                          regularMarketPrice: 225,
+                          regularMarketChange: 2,
+                          regularMarketChangePercent: 0.9,
+                          currency: 'USD',
+                          regularMarketTime: new Date('2026-12-11T21:00:00Z'),
+                      }
+                    : {
+                          symbol: '0P0000WDT0.BO',
+                          longName: 'Aditya BSL-Indiv Value Momentum',
+                          shortName: '0P0000WDT0.BO',
+                          regularMarketPrice: 54.8371,
+                          regularMarketChange: 0.3629,
+                          regularMarketChangePercent: 0.6662,
+                          currency: 'INR',
+                          quoteType: 'MUTUALFUND',
+                          regularMarketTime: new Date('2026-12-11T10:00:00Z'),
+                      };
+            return Array.isArray(sym) ? sym.map((s) => makeQuote(String(s))) : makeQuote(String(sym));
+        });
+
+        subT.mock.method(yahooFinance, 'quoteSummary', async (sym: string) => {
+            summarySyms.push(sym);
+            return {
+                price: { regularMarketPrice: 54.8371, quoteType: 'MUTUALFUND', currency: 'INR' },
+                summaryProfile: {},
+                topHoldings: {
+                    holdings: [
+                        { symbol: 'HDFCBANK.NS', holdingName: 'HDFC Bank Ltd', holdingPercent: 0.0883 },
+                        { symbol: 'ICICIBANK.NS', holdingName: 'ICICI Bank Ltd', holdingPercent: 0.0772 },
+                    ],
+                    sectorWeightings: [{ financial_services: 0.2517 }, { technology: 0.1121 }],
+                },
+                summaryDetail: {},
+                calendarEvents: {},
+                defaultKeyStatistics: {},
+            };
+        });
+
+        subT.mock.method(yahooFinance, 'chart', async (sym: string) => {
+            chartSyms.push(sym);
+            return {
+                quotes: [
+                    { date: new Date('2025-12-10T00:00:00Z'), close: 48.1 },
+                    { date: new Date('2026-12-10T00:00:00Z'), close: 54.4742 },
+                    { date: new Date('2026-12-11T00:00:00Z'), close: 54.8371 },
+                ],
+                events: { splits: {} },
+            };
+        });
+
+        const upsertedMap = new Map<string, { where?: { symbol?: string }; update?: Record<string, unknown>; create?: Record<string, unknown> }>();
+        subT.mock.method(prisma.marketDataCache, 'findUnique', async () => null);
+        subT.mock.method(prisma.marketDataCache, 'upsert', async (args: { where: { symbol: string }; update: Record<string, unknown>; create: Record<string, unknown> }) => {
+            upsertedMap.set(args.where.symbol, args);
+            return args;
+        });
+        subT.mock.method(prisma, '$transaction', async (ops: unknown[]) => ops);
+
+        // 1. getPrice canonicalizes raw SFIN, fetches Yahoo 0P0000WDT0.BO, stores under URL-safe .ULIP symbol
+        const priceData = await MarketDataService.getPrice('ULIF02907/10/11BSLIVALUEM109', { forceRefresh: true });
+        assert.ok(priceData);
+        assert.strictEqual(priceData.symbol, 'ULIF029071011BSLIVALUEM109.ULIP');
+        assert.strictEqual(priceData.name, 'Aditya Birla Sun Life Individual Value Momentum Fund');
+        assert.strictEqual(priceData.price, 54.8371);
+        assert.strictEqual(priceData.currency, 'INR');
+        assert.strictEqual(priceData.country, 'India');
+        assert.deepStrictEqual(priceData.countryAllocations, [{ India: 1 }]);
+        assert.strictEqual(priceData.topHoldings?.length, 2);
+        assert.strictEqual(priceData.sectorAllocations?.length, 2);
+        assert.deepStrictEqual(quoteSyms, ['0P0000WDT0.BO']);
+        assert.deepStrictEqual(summarySyms, ['0P0000WDT0.BO']);
+        assert.ok(upsertedMap.has('ULIF029071011BSLIVALUEM109.ULIP'));
+
+        // 2. Historical & daily history route through Yahoo chart on 0P0000WDT0.BO and persist under .ULIP
+        const hist = await MarketDataService.getHistoricalPrices('ULIF029071011BSLIVALUEM109.ULIP', true);
+        assert.strictEqual(hist['2026-12-11'], 54.8371);
+        assert.strictEqual(hist['2026-12-10'], 54.4742);
+        assert.deepStrictEqual(chartSyms, ['0P0000WDT0.BO']);
+
+        const daily = await MarketDataService.getDailyHistory(
+            'ULIF029071011BSLIVALUEM109.ULIP',
+            new Date('2026-12-01T00:00:00Z'),
+            true
+        );
+        assert.strictEqual(daily['2026-12-11'], 54.8371);
+        assert.deepStrictEqual(chartSyms, ['0P0000WDT0.BO', '0P0000WDT0.BO']);
+
+        // 3. Intraday returns [] without invoking Yahoo chart
+        const intraday = await MarketDataService.getIntradayPrices('ULIF029071011BSLIVALUEM109.ULIP');
+        assert.deepStrictEqual(intraday, []);
+        assert.strictEqual(chartSyms.length, 2);
+
+        // 4. refreshPriceOnly translates .ULIP -> 0P0000WDT0.BO in Yahoo batch and writes cache under .ULIP
+        upsertedMap.clear();
+        const refreshed = await MarketDataService.refreshPriceOnly(['AAPL', 'ULIF029071011BSLIVALUEM109.ULIP']);
+        assert.strictEqual(refreshed, 2);
+        assert.ok(upsertedMap.has('AAPL'));
+        assert.ok(upsertedMap.has('ULIF029071011BSLIVALUEM109.ULIP'));
+        assert.strictEqual(upsertedMap.get('ULIF029071011BSLIVALUEM109.ULIP')?.update?.price, 54.8371);
+        assert.strictEqual(upsertedMap.get('ULIF029071011BSLIVALUEM109.ULIP')?.update?.currency, 'INR');
+
+        // 5. Fallback NAV path for newer ABSLI ULIP not indexed on Yahoo Finance
+        subT.mock.method(yahooFinance, 'search', async () => ({ quotes: [] }));
+        globalThis.fetch = (async (input: RequestInfo | URL) => {
+            const url = String(input);
+            if (url.includes('/collect/getIndividualFunds')) {
+                return new Response(
+                    JSON.stringify({
+                        status: 10,
+                        FundNames: [
+                            {
+                                SFIN: 'ULIF04312/02/26ABSLFLXCAP109',
+                                FundName: 'ABSLI Flexicap Fund',
+                                CurrentValue: 11.3885,
+                                PrevValue: '11.3100',
+                                StartDate: '11122026',
+                            },
+                        ],
+                    }),
+                    { status: 200, headers: { 'content-type': 'application/json' } }
+                );
+            }
+            if (url.includes('/collect/getGroupFunds')) {
+                return new Response(JSON.stringify({ status: 10, FundNames: [] }), {
+                    status: 200,
+                    headers: { 'content-type': 'application/json' },
+                });
+            }
+            return new Response('Not Found', { status: 404 });
+        }) as typeof fetch;
+
+        upsertedMap.clear();
+        const fallbackPrice = await MarketDataService.getPrice('ULIF043120226ABSLFLXCAP109.ULIP', {
+            forceRefresh: true,
+        });
+        assert.ok(fallbackPrice);
+        assert.strictEqual(fallbackPrice.symbol, 'ULIF043120226ABSLFLXCAP109.ULIP');
+        assert.strictEqual(fallbackPrice.price, 11.3885);
+        assert.strictEqual(fallbackPrice.currency, 'INR');
+        assert.strictEqual(fallbackPrice.country, 'India');
+        assert.deepStrictEqual(fallbackPrice.countryAllocations, [{ India: 1 }]);
+        assert.ok(upsertedMap.has('ULIF043120226ABSLFLXCAP109.ULIP'));
     });
 });
 

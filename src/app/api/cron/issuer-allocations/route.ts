@@ -2,6 +2,7 @@ import { gunzipSync } from 'node:zlib';
 import { NextResponse } from 'next/server';
 import { auth } from '@/auth';
 import { isAmfiSymbol } from '@/lib/amfi';
+import { isUlipSymbol } from '@/lib/ulip';
 import { isValidApiKey, isValidCronSecret } from '@/lib/api-auth';
 import { invalidateMarketCaches } from '@/lib/cache-invalidation';
 import { mergeAndCapHoldings, sanitizeStoredHoldings } from '@/lib/issuers/holdings';
@@ -146,6 +147,7 @@ export async function GET(request: Request) {
             );
             const isFundCandidate =
                 isAmfiSymbol(symbol) ||
+                isUlipSymbol(symbol) ||
                 Boolean(investmentType && /\b(etf|fund|mutual)\b/i.test(investmentType)) ||
                 (!isExplicitEquity &&
                     (Boolean(name && FUND_NAME_HINT_PATTERN.test(name)) || sectorCount >= 2));

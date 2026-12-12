@@ -1,4 +1,5 @@
 import { isAmfiSymbol } from '../amfi.ts';
+import { isKnownUlipYahooSymbol, isUlipSymbol } from '../ulip.ts';
 import {
     createIssuerRequester,
     emitIssuerDiagnostic,
@@ -851,6 +852,9 @@ export const utiAdapter: EtfIssuerAdapter = {
     id: 'uti',
 
     canHandle(ctx: IssuerLookupContext): boolean {
+        if (isUlipSymbol(ctx.symbol) || isKnownUlipYahooSymbol(ctx.symbol)) {
+            return false;
+        }
         if (ctx.quoteType) {
             const upperType = ctx.quoteType.trim().toUpperCase();
             if (upperType !== 'ETF' && upperType !== 'MUTUALFUND' && upperType !== 'MUTUAL FUND') {
