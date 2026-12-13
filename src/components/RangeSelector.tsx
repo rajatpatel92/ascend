@@ -1,6 +1,7 @@
 'use client';
 
-import { useState } from 'react';
+import { useId } from 'react';
+import { SlidingIndicator } from './MotionPrimitives';
 import styles from './RangeSelector.module.css';
 import DateInput from './DateInput';
 
@@ -25,6 +26,9 @@ export default function RangeSelector({
     setCustomEnd,
     className
 }: Props) {
+    const instanceId = useId();
+    const pillLayoutId = `range-selector-pill-${instanceId}`;
+
     return (
         <div className={`${styles.container} ${className || ''}`}>
             <div className={styles.desktopControls}>
@@ -35,14 +39,26 @@ export default function RangeSelector({
                             className={`${styles.rangeButton} ${range === r ? styles.active : ''}`}
                             onClick={() => setRange(r)}
                         >
-                            {r}
+                            {range === r && (
+                                <SlidingIndicator
+                                    layoutId={pillLayoutId}
+                                    className={styles.activePillBg}
+                                />
+                            )}
+                            <span className={styles.rangeLabel}>{r}</span>
                         </button>
                     ))}
                     <button
                         className={`${styles.rangeButton} ${range === 'CUSTOM' ? styles.active : ''}`}
                         onClick={() => setRange('CUSTOM')}
                     >
-                        Custom
+                        {range === 'CUSTOM' && (
+                            <SlidingIndicator
+                                layoutId={pillLayoutId}
+                                className={styles.activePillBg}
+                            />
+                        )}
+                        <span className={styles.rangeLabel}>Custom</span>
                     </button>
                 </div>
             </div>

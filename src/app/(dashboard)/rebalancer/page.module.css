@@ -499,6 +499,7 @@
 }
 
 .modeBtn {
+    position: relative;
     padding: 0.48rem 0.55rem;
     border: none;
     border-radius: 0.45rem;
@@ -535,6 +536,26 @@
 
 :global([data-theme='dark']) .modeBtn[aria-pressed='true'] {
     color: var(--primary-text);
+}
+
+.modeBtnGliding[aria-pressed='true'] {
+    background: transparent;
+    box-shadow: none;
+}
+
+.modePillBg {
+    position: absolute;
+    inset: 0;
+    border-radius: 0.45rem;
+    background: var(--card-bg);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+    z-index: 0;
+    pointer-events: none;
+}
+
+.pillLabel {
+    position: relative;
+    z-index: 1;
 }
 
 .presetRow {
@@ -678,15 +699,19 @@
     color: var(--primary-text);
 }
 
-.tabBtn[aria-selected='true']::after {
-    content: "";
+.tabIndicator {
     position: absolute;
-    inset: auto 0 0;
-    border-block-end: 2px solid var(--primary);
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 2px;
+    border-radius: 9999px;
+    background-color: var(--primary);
+    pointer-events: none;
 }
 
-:global([data-theme='dark']) .tabBtn[aria-selected='true']::after {
-    border-block-end-color: var(--primary);
+:global([data-theme='dark']) .tabIndicator {
+    background-color: var(--primary);
 }
 
 .legendStrip {
@@ -1050,6 +1075,7 @@
 }
 
 .filterPillBtn {
+    position: relative;
     padding: 0.35rem 0.75rem;
     border: none;
     background: transparent;
@@ -1058,7 +1084,7 @@
     font-weight: 600;
     color: #475569;
     cursor: pointer;
-    transition: color 0.15s ease, background-color 0.15s ease;
+    transition: color 0.15s ease;
     font-variant-numeric: tabular-nums;
 }
 
@@ -1067,13 +1093,26 @@
 }
 
 .filterPillBtn[aria-pressed='true'] {
-    background: var(--card-bg);
     color: var(--primary-text);
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
 }
 
 :global([data-theme='dark']) .filterPillBtn[aria-pressed='true'] {
     color: var(--primary-text);
+}
+
+.filterPillBtn:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: -2px;
+}
+
+.filterPillBg {
+    position: absolute;
+    inset: 0;
+    border-radius: 0.5rem;
+    background: var(--card-bg);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+    z-index: 0;
+    pointer-events: none;
 }
 
 .tableResponsive {
@@ -1291,18 +1330,30 @@
 .skeletonCard {
     height: 132px;
     border-radius: 1.125rem;
-    background: linear-gradient(90deg, var(--card-bg) 25%, var(--hover-bg) 50%, var(--card-bg) 75%);
+    background-color: var(--card-bg);
+    background-image: linear-gradient(90deg, transparent 0%, var(--hover-bg) 50%, transparent 100%);
     background-size: 200% 100%;
-    animation: shimmer 1.5s infinite;
     border: 1px solid var(--card-border);
 }
 
 .skeletonRow {
     height: 48px;
-    background: linear-gradient(90deg, var(--card-bg) 25%, var(--hover-bg) 50%, var(--card-bg) 75%);
+    background-color: var(--card-bg);
+    background-image: linear-gradient(90deg, transparent 0%, var(--hover-bg) 50%, transparent 100%);
     background-size: 200% 100%;
-    animation: shimmer 1.5s infinite;
     border-radius: 0.5rem;
+}
+
+:global(:root:not([data-motion='reduced'])) .skeletonCard,
+:global(:root:not([data-motion='reduced'])) .skeletonRow {
+    animation: shimmer 1.5s infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    :global(:root:not([data-motion='standard'])) .skeletonCard,
+    :global(:root:not([data-motion='standard'])) .skeletonRow {
+        animation: none;
+    }
 }
 
 @keyframes shimmer {

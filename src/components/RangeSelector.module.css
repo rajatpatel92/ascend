@@ -33,6 +33,7 @@
 }
 
 .rangeButton {
+    position: relative;
     background: transparent;
     border: 1px solid transparent;
     border-radius: 0.5rem;
@@ -41,17 +42,35 @@
     font-weight: 600;
     color: var(--text-secondary);
     cursor: pointer;
-    transition: all 0.2s;
+    transition: color 0.2s;
 }
 
 .rangeButton:hover {
     color: var(--text-primary);
 }
 
+.rangeButton:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: -2px;
+}
+
 .rangeButton.active {
-    background: var(--card-bg);
     color: var(--primary);
+}
+
+.activePillBg {
+    position: absolute;
+    inset: 0;
+    border-radius: 0.5rem;
+    background: var(--card-bg);
     box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+    z-index: 0;
+    pointer-events: none;
+}
+
+.rangeLabel {
+    position: relative;
+    z-index: 1;
 }
 
 .dateInputs {

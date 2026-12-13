@@ -3,11 +3,15 @@
 
 import React, { useEffect, useState, useMemo, useRef } from 'react';
 import dynamic from 'next/dynamic';
+import { AnimatePresence, m } from 'framer-motion';
 import styles from './page.module.css';
 import { useCurrency } from '@/context/CurrencyContext';
 import ConstituentsGrid from '@/components/ConstituentsGrid';
 import AllocationChart from '@/components/AllocationChart';
 import AnalysisSkeleton from '@/components/AnalysisSkeleton';
+import Skeleton from '@/components/Skeleton';
+import { FadeInContent, SlidingIndicator, TabPanelTransition } from '@/components/MotionPrimitives';
+import { MOTION_EASE_STANDARD } from '@/lib/motion';
 import ReportFilters, { FilterOptions } from '@/components/ReportFilters';
 import usePersistentState from '@/hooks/usePersistentState';
 import { useLiveSync } from '@/hooks/useLiveSync';
@@ -32,12 +36,20 @@ import { PieChart, Globe, Layers, Landmark, Wallet, Building2 } from 'lucide-rea
 
 const WorldAllocationMap = dynamic(() => import('@/components/WorldAllocationMap'), {
     ssr: false,
-    loading: () => <div className={styles.tabLoadingFallback}>Loading geography map...</div>,
+    loading: () => (
+        <div className={styles.tabLoadingFallback} role="status" aria-label="Loading geography map">
+            <Skeleton variant="rect" width="100%" height={280} />
+        </div>
+    ),
 });
 
 const PortfolioHoldingsXRay = dynamic(() => import('@/components/PortfolioHoldingsXRay'), {
     ssr: false,
-    loading: () => <div className={styles.tabLoadingFallback}>Loading holdings X-Ray...</div>,
+    loading: () => (
+        <div className={styles.tabLoadingFallback} role="status" aria-label="Loading holdings X-Ray">
+            <Skeleton variant="rect" width="100%" height={280} />
+        </div>
+    ),
 });
 
 interface SyncStatusInfo {
@@ -924,6 +936,12 @@ export default function AnalysisPage() {
                         <Icon size={15} aria-hidden={true} />
                         <span>{dim.label}</span>
                         {hasActiveFilter && <span className={styles.tabFilterDot} aria-hidden="true" />}
+                        {isSelected && (
+                            <SlidingIndicator
+                                layoutId="allocation-dim-tab"
+                                className={styles.tabIndicator}
+                            />
+                        )}
                     </button>
                 );
             })}
@@ -931,7 +949,7 @@ export default function AnalysisPage() {
     );
 
     return (
-        <div className={styles.container}>
+        <FadeInContent className={styles.container}>
             <header className={styles.header}>
                 <div className={styles.headerTop}>
                     <div>
@@ -952,35 +970,54 @@ export default function AnalysisPage() {
                     )}
                 </div>
 
-                {activeFilterBadges.length > 0 && (
-                    <div className={styles.filterBadges}>
-                        {activeFilterBadges.map(({ key, label }) => {
-                            const displayValue =
-                                key === 'stockKey' && selectedStock
-                                    ? `${selectedStock.name}${selectedStock.ticker ? ` (${selectedStock.ticker})` : ''}`
-                                    : interactiveFilters[key];
-                            return (
-                                <span key={key} className={styles.badge}>
-                                    <span className={styles.badgeLabel}>{label}: {displayValue}</span>
-                                    <button
-                                        type="button"
-                                        aria-label={`Remove ${label} filter`}
-                                        onClick={() => setInteractiveFilters(prev => ({ ...prev, [key]: null }))}
-                                    >
-                                        &times;
-                                    </button>
-                                </span>
-                            );
-                        })}
-                        <button
-                            type="button"
-                            onClick={() => setInteractiveFilters(EMPTY_INTERACTIVE_FILTERS)}
-                            className={styles.clearBtn}
+                <AnimatePresence initial={false}>
+                    {activeFilterBadges.length > 0 && (
+                        <m.div
+                            key="filter-badges"
+                            className={styles.filterBadges}
+                            initial={{ opacity: 0, y: -4 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            exit={{ opacity: 0, y: -4 }}
+                            transition={{ duration: 0.16, ease: MOTION_EASE_STANDARD }}
                         >
-                            Clear Filters
-                        </button>
-                    </div>
-                )}
+                            <AnimatePresence initial={false}>
+                                {activeFilterBadges.map(({ key, label }) => {
+                                    const displayValue =
+                                        key === 'stockKey' && selectedStock
+                                            ? `${selectedStock.name}${selectedStock.ticker ? ` (${selectedStock.ticker})` : ''}`
+                                            : interactiveFilters[key];
+                                    return (
+                                        <m.span
+                                            key={key}
+                                            layout
+                                            initial={{ opacity: 0, scale: 0.94 }}
+                                            animate={{ opacity: 1, scale: 1 }}
+                                            exit={{ opacity: 0, scale: 0.94 }}
+                                            transition={{ duration: 0.14, ease: MOTION_EASE_STANDARD }}
+                                            className={styles.badge}
+                                        >
+                                            <span className={styles.badgeLabel}>{label}: {displayValue}</span>
+                                            <button
+                                                type="button"
+                                                aria-label={`Remove ${label} filter`}
+                                                onClick={() => setInteractiveFilters(prev => ({ ...prev, [key]: null }))}
+                                            >
+                                                &times;
+                                            </button>
+                                        </m.span>
+                                    );
+                                })}
+                            </AnimatePresence>
+                            <button
+                                type="button"
+                                onClick={() => setInteractiveFilters(EMPTY_INTERACTIVE_FILTERS)}
+                                className={styles.clearBtn}
+                            >
+                                Clear Filters
+                            </button>
+                        </m.div>
+                    )}
+                </AnimatePresence>
             </header>
 
             <div className={styles.analysisGrid}>
@@ -988,9 +1025,10 @@ export default function AnalysisPage() {
                     <div className={styles.tablistBar}>
                         {dimensionTabs}
                     </div>
-                    <div
+                    <TabPanelTransition
+                        panelKey={activeDimension}
                         role="tabpanel"
-                        aria-labelledby={`allocation-tab-${activeDimension}`}
+                        ariaLabelledBy={`allocation-tab-${activeDimension}`}
                         className={styles.tabpanel}
                     >
                         {activeDimension === 'country' ? (
@@ -1006,8 +1044,8 @@ export default function AnalysisPage() {
                             />
                         ) : activeDimension === 'holdings' ? (
                             isLoadingHoldings ? (
-                                <div className={styles.tabLoadingFallback} role="status">
-                                    Loading underlying ETF look-through holdings...
+                                <div className={styles.tabLoadingFallback} role="status" aria-label="Loading underlying ETF look-through holdings">
+                                    <Skeleton variant="rect" width="100%" height={280} />
                                 </div>
                             ) : activeHoldingsError ? (
                                 <div className={styles.tabLoadingFallback} role="alert">
@@ -1048,7 +1086,7 @@ export default function AnalysisPage() {
                                 isPreConverted={true}
                             />
                         )}
-                    </div>
+                    </TabPanelTransition>
                 </div>
 
                 {/* Unified Constituents & Portfolio X-Ray / Scope Grid */}
@@ -1060,6 +1098,6 @@ export default function AnalysisPage() {
                     />
                 </div>
             </div>
-        </div>
+        </FadeInContent>
     );
 }

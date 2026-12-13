@@ -12,6 +12,8 @@ import {
     ResponsiveContainer
 } from 'recharts';
 import { useCurrency } from '@/context/CurrencyContext';
+import { useTheme } from '@/context/ThemeContext';
+import { CHART_ANIMATION_DURATION } from '@/lib/motion';
 import { parseLocalDate } from '@/lib/date-utils';
 
 interface Props {
@@ -23,6 +25,8 @@ const parseFlowDate = parseLocalDate;
 
 export default function DividendChart({ data, period }: Props) {
     const { format } = useCurrency();
+    const { resolvedMotion } = useTheme();
+    const chartAnimationActive = resolvedMotion !== 'reduced';
 
     const hasDrip = useMemo(
         () => data.some((d) => (d.drip ?? 0) > 0),
@@ -97,11 +101,11 @@ export default function DividendChart({ data, period }: Props) {
                     )}
                     {hasDrip ? (
                         <>
-                            <Bar dataKey="reinvested" stackId="div" name="Reinvested (DRIP)" fill="#0d9488" />
-                            <Bar dataKey="cash" stackId="div" name="Cash" fill="#8b5cf6" radius={[4, 4, 0, 0]} />
+                            <Bar dataKey="reinvested" stackId="div" name="Reinvested (DRIP)" fill="#0d9488" isAnimationActive={chartAnimationActive} animationDuration={CHART_ANIMATION_DURATION} />
+                            <Bar dataKey="cash" stackId="div" name="Cash" fill="#8b5cf6" radius={[4, 4, 0, 0]} isAnimationActive={chartAnimationActive} animationDuration={CHART_ANIMATION_DURATION} />
                         </>
                     ) : (
-                        <Bar dataKey="amount" name="Dividends" fill="#8b5cf6" radius={[4, 4, 0, 0]} />
+                        <Bar dataKey="amount" name="Dividends" fill="#8b5cf6" radius={[4, 4, 0, 0]} isAnimationActive={chartAnimationActive} animationDuration={CHART_ANIMATION_DURATION} />
                     )}
                 </BarChart>
             </ResponsiveContainer>

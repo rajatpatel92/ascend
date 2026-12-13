@@ -5,6 +5,7 @@ import styles from '../page.module.css';
 import { useSession } from 'next-auth/react';
 import { SUPPORTED_CURRENCIES } from '@/lib/currencies';
 import { emitLiveSyncEvent } from '@/lib/live-sync';
+import { CollapsibleBanner } from '@/components/MotionPrimitives';
 import { MdAccountBalance, MdAdd, MdClose, MdStorefront } from 'react-icons/md';
 
 interface UserRecord {
@@ -349,7 +350,7 @@ export default function AccountsSettingsPage() {
 
     return (
         <div className={styles.stack}>
-            {errorBanner && (
+            <CollapsibleBanner isVisible={Boolean(errorBanner)}>
                 <div role="alert" className={styles.errorBanner}>
                     <span>{errorBanner}</span>
                     <button
@@ -361,9 +362,9 @@ export default function AccountsSettingsPage() {
                         <MdClose size={18} aria-hidden="true" />
                     </button>
                 </div>
-            )}
+            </CollapsibleBanner>
 
-            {successBanner && (
+            <CollapsibleBanner isVisible={Boolean(successBanner)}>
                 <div role="status" className={styles.successBanner}>
                     <span>{successBanner}</span>
                     <button
@@ -375,7 +376,7 @@ export default function AccountsSettingsPage() {
                         <MdClose size={18} aria-hidden="true" />
                     </button>
                 </div>
-            )}
+            </CollapsibleBanner>
 
             <div className={styles.settingsGrid}>
                 {/* Platforms Card */}

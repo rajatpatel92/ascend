@@ -11,6 +11,7 @@ export type ThemePresetId =
 export type ThemeFontId = 'sans' | 'serif' | 'mono' | 'rounded';
 export type ThemeDensity = 'compact' | 'comfortable' | 'spacious';
 export type ThemeRadius = 'sharp' | 'balanced' | 'soft';
+export type ThemeMotion = 'system' | 'standard' | 'reduced';
 
 export interface ThemeColors {
     background: string;
@@ -53,6 +54,7 @@ export interface ThemePreferenceV2 {
     font: ThemeFontId;
     density: ThemeDensity;
     radius: ThemeRadius;
+    motion: ThemeMotion;
     customThemes: CustomThemeDefinition[];
     updatedAt: number;
 }
@@ -96,6 +98,7 @@ export interface ResolvedThemeState {
     font: ThemeFontId;
     density: ThemeDensity;
     radius: ThemeRadius;
+    motion: ThemeMotion;
 }
 
 export const THEME_STORAGE_KEY = 'ascend_theme_v2';
@@ -238,6 +241,7 @@ const VALID_MODES = new Set<ThemeMode>(['system', 'light', 'dark']);
 const VALID_FONTS = new Set<ThemeFontId>(['sans', 'serif', 'mono', 'rounded']);
 const VALID_DENSITIES = new Set<ThemeDensity>(['compact', 'comfortable', 'spacious']);
 const VALID_RADII = new Set<ThemeRadius>(['sharp', 'balanced', 'soft']);
+const VALID_MOTIONS = new Set<ThemeMotion>(['system', 'standard', 'reduced']);
 
 const RADIUS_VALUES: Record<ThemeRadius, { card: number; control: number }> = {
     sharp: { card: 8, control: 6 },
@@ -521,6 +525,7 @@ export function createDefaultThemePreference(legacyTheme?: string | null): Theme
         font: 'sans',
         density: 'comfortable',
         radius: 'balanced',
+        motion: 'system',
         customThemes: [],
         updatedAt: 0,
     };
@@ -614,6 +619,7 @@ export function sanitizeThemePreference(raw: unknown): ThemePreferenceV2 {
         ? (obj.density as ThemeDensity)
         : 'comfortable';
     const radius = VALID_RADII.has(obj.radius as ThemeRadius) ? (obj.radius as ThemeRadius) : 'balanced';
+    const motion = VALID_MOTIONS.has(obj.motion as ThemeMotion) ? (obj.motion as ThemeMotion) : 'system';
 
     const customThemes: CustomThemeDefinition[] = [];
     const seenIds = new Set<string>();
@@ -657,6 +663,7 @@ export function sanitizeThemePreference(raw: unknown): ThemePreferenceV2 {
         font,
         density,
         radius,
+        motion,
         customThemes,
         updatedAt:
             typeof obj.updatedAt === 'number' && Number.isFinite(obj.updatedAt) && obj.updatedAt >= 0
@@ -716,6 +723,7 @@ export function resolveThemeTokens(
         font: pref.font,
         density: pref.density,
         radius,
+        motion: pref.motion,
     };
 }
 

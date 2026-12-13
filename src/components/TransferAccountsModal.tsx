@@ -1,8 +1,10 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import { useIsPresent } from 'framer-motion';
 import { FaArrowDown, FaExchangeAlt, FaTimes, FaSpinner } from 'react-icons/fa';
 import { useModalBehavior } from '@/hooks/useModalBehavior';
+import { ModalOverlay } from './MotionPrimitives';
 import styles from './ActivitiesModal.module.css';
 
 interface TransferAccountsModalProps {
@@ -37,8 +39,9 @@ export default function TransferAccountsModal({ onClose, onSuccess }: TransferAc
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
+    const isPresent = useIsPresent();
     const { handleOverlayPointerDown, handleOverlayPointerUp } = useModalBehavior({
-        isOpen: true,
+        isOpen: isPresent,
         onClose,
         disabled: loading
     });
@@ -106,17 +109,13 @@ export default function TransferAccountsModal({ onClose, onSuccess }: TransferAc
     };
 
     return (
-        <div
-            className={styles.overlay}
+        <ModalOverlay
+            overlayClassName={styles.overlay}
+            panelClassName={`${styles.modal} ${styles.modalMd}`}
             onPointerDown={handleOverlayPointerDown}
             onPointerUp={handleOverlayPointerUp}
+            ariaLabelledBy="transfer-accounts-title"
         >
-            <div
-                className={`${styles.modal} ${styles.modalMd}`}
-                role="dialog"
-                aria-modal="true"
-                aria-labelledby="transfer-accounts-title"
-            >
                 <div className={styles.header}>
                     <div className={styles.headerTitleGroup}>
                         <span className={styles.headerIcon} aria-hidden="true">
@@ -273,7 +272,6 @@ export default function TransferAccountsModal({ onClose, onSuccess }: TransferAc
                         </button>
                     </div>
                 </div>
-            </div>
-        </div>
+        </ModalOverlay>
     );
 }

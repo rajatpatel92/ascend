@@ -22,9 +22,11 @@ import {
     type ThemeDefinition,
     type ThemeDensity,
     type ThemeFontId,
+    type ThemeMotion,
     type ThemeRadius,
 } from '@/lib/themes';
 import CustomThemeStudio from './CustomThemeStudio';
+import { SlidingIndicator } from '@/components/MotionPrimitives';
 import styles from './AppearanceSettings.module.css';
 
 type StudioTarget =
@@ -50,6 +52,12 @@ const RADIUS_OPTIONS: Array<{ id: ThemeRadius; label: string }> = [
     { id: 'soft', label: '20px' },
 ];
 
+const MOTION_OPTIONS: Array<{ id: ThemeMotion; label: string }> = [
+    { id: 'system', label: 'System' },
+    { id: 'standard', label: 'Standard' },
+    { id: 'reduced', label: 'Reduced' },
+];
+
 export default function AppearanceSettings() {
     const {
         mode,
@@ -59,6 +67,8 @@ export default function AppearanceSettings() {
         font,
         density,
         radius,
+        motion,
+        resolvedMotion,
         allThemes,
         setMode,
         setActiveTheme,
@@ -66,6 +76,7 @@ export default function AppearanceSettings() {
         setTypography,
         setDensity,
         setRadius,
+        setMotion,
         saveCustomTheme,
         deleteCustomTheme,
     } = useTheme();
@@ -369,10 +380,10 @@ export default function AppearanceSettings() {
                 </div>
             </section>
 
-            {/* Typography, Density & Corner Radius */}
-            <section className={styles.sectionCard} aria-label="Typography and density">
+            {/* Typography, Density, Shape & Motion */}
+            <section className={styles.sectionCard} aria-label="Typography, density, shape, and motion">
                 <div>
-                    <h2 className={styles.sectionTitle}>Typography, Density &amp; Shape</h2>
+                    <h2 className={styles.sectionTitle}>Typography, Density &amp; Motion</h2>
                     <p className={styles.sectionSubtitle}>
                         Applies globally across dashboards, tables, and mobile PWA views.
                     </p>
@@ -408,7 +419,13 @@ export default function AppearanceSettings() {
                                     aria-pressed={density === d.id}
                                     onClick={() => setDensity(d.id)}
                                 >
-                                    {d.label}
+                                    {density === d.id && (
+                                        <SlidingIndicator
+                                            layoutId="appearance-density"
+                                            className={styles.segPillBg}
+                                        />
+                                    )}
+                                    <span className={styles.segLabel}>{d.label}</span>
                                 </button>
                             ))}
                         </div>
@@ -425,10 +442,44 @@ export default function AppearanceSettings() {
                                     aria-pressed={radius === r.id}
                                     onClick={() => setRadius(r.id)}
                                 >
-                                    {r.label}
+                                    {radius === r.id && (
+                                        <SlidingIndicator
+                                            layoutId="appearance-radius"
+                                            className={styles.segPillBg}
+                                        />
+                                    )}
+                                    <span className={styles.segLabel}>{r.label}</span>
                                 </button>
                             ))}
                         </div>
+                    </div>
+
+                    <div className={styles.prefBlock}>
+                        <span className={styles.prefLabel}>Motion</span>
+                        <div className={styles.segThree} role="group" aria-label="Motion preference">
+                            {MOTION_OPTIONS.map((m) => (
+                                <button
+                                    key={m.id}
+                                    type="button"
+                                    className={styles.segBtn}
+                                    aria-pressed={motion === m.id}
+                                    onClick={() => setMotion(m.id)}
+                                >
+                                    {motion === m.id && (
+                                        <SlidingIndicator
+                                            layoutId="appearance-motion"
+                                            className={styles.segPillBg}
+                                        />
+                                    )}
+                                    <span className={styles.segLabel}>{m.label}</span>
+                                </button>
+                            ))}
+                        </div>
+                        {motion === 'system' && (
+                            <span className={styles.prefHint}>
+                                Following OS preference ({resolvedMotion})
+                            </span>
+                        )}
                     </div>
                 </div>
             </section>

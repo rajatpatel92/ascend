@@ -2,8 +2,10 @@
 'use client';
 
 import { useState, useRef } from 'react';
+import { useIsPresent } from 'framer-motion';
 import { FaCloudUploadAlt, FaCheckCircle, FaSpinner, FaTimes } from 'react-icons/fa';
 import { useModalBehavior } from '@/hooks/useModalBehavior';
+import { ModalOverlay } from './MotionPrimitives';
 import { emitLiveSyncEvent } from '@/lib/live-sync';
 import modalStyles from './ActivitiesModal.module.css';
 import styles from './BulkUploadModal.module.css';
@@ -36,10 +38,11 @@ export default function BulkUploadModal({ onClose, onSuccess }: BulkUploadModalP
     const [error, setError] = useState<string | null>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
 
+    const isPresent = useIsPresent();
     const isBusy = step === 'VALIDATING' || step === 'IMPORTING';
 
     const { handleOverlayPointerDown, handleOverlayPointerUp } = useModalBehavior({
-        isOpen: true,
+        isOpen: isPresent,
         onClose,
         disabled: isBusy
     });
@@ -126,17 +129,13 @@ export default function BulkUploadModal({ onClose, onSuccess }: BulkUploadModalP
     const totalRows = validationResult?.totalRows ?? validRows.length + errorRows.length;
 
     return (
-        <div
-            className={modalStyles.overlay}
+        <ModalOverlay
+            overlayClassName={modalStyles.overlay}
+            panelClassName={`${modalStyles.modal} ${modalStyles.modalMd}`}
             onPointerDown={handleOverlayPointerDown}
             onPointerUp={handleOverlayPointerUp}
+            ariaLabelledBy="bulk-upload-title"
         >
-            <div
-                className={`${modalStyles.modal} ${modalStyles.modalMd}`}
-                role="dialog"
-                aria-modal="true"
-                aria-labelledby="bulk-upload-title"
-            >
                 <div className={modalStyles.header}>
                     <div className={modalStyles.headerTitleGroup}>
                         <span className={modalStyles.headerIcon} aria-hidden="true">
@@ -441,7 +440,6 @@ export default function BulkUploadModal({ onClose, onSuccess }: BulkUploadModalP
                         </div>
                     </div>
                 )}
-            </div>
-        </div>
+        </ModalOverlay>
     );
 }

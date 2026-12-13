@@ -14,6 +14,7 @@ import {
     isMobileNavItemActive,
     type MobileNavItemId,
 } from '@/lib/mobile-nav';
+import { SlidingIndicator } from './MotionPrimitives';
 import styles from './MobileBottomNav.module.css';
 
 export interface MobileBottomNavProps {
@@ -51,6 +52,7 @@ export default function MobileBottomNav({
         <nav className={styles.bottomNav} aria-label="Mobile navigation">
             {items.map((item) => {
                 const isActive = isMobileNavItemActive(item.id, pathname, isDrawerOpen);
+                const showIndicator = item.id === 'more' ? isActive : isActive && !isDrawerOpen;
 
                 if (item.kind === 'action' && item.id === 'quick-add') {
                     return (
@@ -78,6 +80,12 @@ export default function MobileBottomNav({
                             aria-controls="ascend-mobile-sidebar"
                             aria-label="More navigation and settings"
                         >
+                            {showIndicator && (
+                                <SlidingIndicator
+                                    layoutId="mobile-nav-active-bar"
+                                    className={styles.activeBar}
+                                />
+                            )}
                             <span className={styles.iconWrap}>{renderItemIcon(item.id)}</span>
                             <span className={styles.label}>{item.label}</span>
                         </button>
@@ -91,6 +99,12 @@ export default function MobileBottomNav({
                         className={`${styles.navItem} ${isActive ? styles.active : ''}`}
                         aria-current={isActive ? 'page' : undefined}
                     >
+                        {showIndicator && (
+                            <SlidingIndicator
+                                layoutId="mobile-nav-active-bar"
+                                className={styles.activeBar}
+                            />
+                        )}
                         <span className={styles.iconWrap}>{renderItemIcon(item.id)}</span>
                         <span className={styles.label}>{item.label}</span>
                     </Link>

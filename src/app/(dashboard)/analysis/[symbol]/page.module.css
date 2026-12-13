@@ -322,15 +322,19 @@
     color: var(--primary-text);
 }
 
-.tabBtn[aria-selected="true"]::after {
-    content: "";
+.tabIndicator {
     position: absolute;
-    inset: auto 0 0;
-    border-block-end: 2px solid var(--primary);
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 2px;
+    border-radius: 9999px;
+    background-color: var(--primary);
+    pointer-events: none;
 }
 
-:global([data-theme='dark']) .tabBtn[aria-selected="true"]::after {
-    border-block-end-color: var(--primary);
+:global([data-theme='dark']) .tabIndicator {
+    background-color: var(--primary);
 }
 
 .tabCount {
@@ -621,6 +625,7 @@
     height: 100%;
     border-radius: 9999px;
     background: linear-gradient(90deg, var(--primary), var(--success));
+    transition: width var(--motion-slow, 280ms) var(--ease-standard, cubic-bezier(0.22, 1, 0.36, 1));
 }
 
 .rangeMarker {
@@ -632,6 +637,7 @@
     border-radius: 50%;
     background: #ffffff;
     border: 2.5px solid var(--primary);
+    transition: left var(--motion-slow, 280ms) var(--ease-standard, cubic-bezier(0.22, 1, 0.36, 1));
     box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
 }
 

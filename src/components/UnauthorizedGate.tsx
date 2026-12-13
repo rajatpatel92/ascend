@@ -4,6 +4,7 @@ import { useEffect } from 'react';
 import { usePathname } from 'next/navigation';
 import { MdLockOutline, MdLogin } from 'react-icons/md';
 import AscendLogo from './AscendLogo';
+import { PageTransition } from './MotionPrimitives';
 import styles from './UnauthorizedGate.module.css';
 import {
     buildLoginUrl,
@@ -44,7 +45,7 @@ export default function UnauthorizedGate({ reason = 'unauthorized' }: Unauthoriz
 
     return (
         <div className={styles.container} role="alertdialog" aria-modal="true" aria-labelledby="unauthorized-title" aria-describedby="unauthorized-desc">
-            <div className={styles.card}>
+            <PageTransition className={styles.card}>
                 <div className={styles.logoWrap}>
                     <AscendLogo size="md" subtitle="Portfolio Manager" />
                 </div>
@@ -73,7 +74,7 @@ export default function UnauthorizedGate({ reason = 'unauthorized' }: Unauthoriz
                     <MdLogin size={18} aria-hidden="true" />
                     <span>Sign In</span>
                 </button>
-            </div>
+            </PageTransition>
         </div>
     );
 }

@@ -13,9 +13,13 @@ import {
 import ReportFilters, { FilterOptions } from '@/components/ReportFilters';
 import ContributionChart from '@/components/ContributionChart';
 import DividendChart from '@/components/DividendChart';
+import Skeleton from '@/components/Skeleton';
+import { FadeInContent, SlidingIndicator, AnimatedNumber } from '@/components/MotionPrimitives';
 import styles from './page.module.css';
 import { useCurrency } from '@/context/CurrencyContext';
 import { useDate } from '@/context/DateContext';
+import { useTheme } from '@/context/ThemeContext';
+import { CHART_ANIMATION_DURATION } from '@/lib/motion';
 import { ClientCache } from '@/lib/client-cache';
 import { fetchWithStaleWhileRevalidate } from '@/lib/evolution-cache';
 import { getBucketEndMs, parseLocalDate } from '@/lib/date-utils';
@@ -96,6 +100,8 @@ function filterByRange<T extends { date: string }>(
 }
 
 export default function EvolutionPage() {
+    const { resolvedMotion } = useTheme();
+    const chartAnimationActive = resolvedMotion !== 'reduced';
     const [filters, setFilters, isFiltersLoaded] = usePersistentState<FilterOptions | null>('evolution_filters', null);
     const [range, setRange] = usePersistentState('evolution_range', 'ALL');
 
@@ -419,7 +425,13 @@ export default function EvolutionPage() {
                                 className={`${styles.rangeBtn} ${range === r ? styles.rangeBtnActive : ''}`}
                                 onClick={() => setRange(r)}
                             >
-                                {r}
+                                {range === r && (
+                                    <SlidingIndicator
+                                        layoutId="evolution-master-range"
+                                        className={styles.rangePillBg}
+                                    />
+                                )}
+                                <span className={styles.pillLabel}>{r}</span>
                             </button>
                         ))}
                     </div>
@@ -456,7 +468,9 @@ export default function EvolutionPage() {
                     <div className={styles.heroCard}>
                         <div className={styles.heroTop}>
                             <span className={styles.heroLabel}>Ending Portfolio Value</span>
-                            <div className={styles.heroValue}>{format(kpis.endingValue)}</div>
+                            <div className={styles.heroValue}>
+                                <AnimatedNumber value={kpis.endingValue} format={format} />
+                            </div>
                             <span className={styles.heroPill}>
                                 <span aria-hidden="true">{kpis.periodDelta >= 0 ? '▲' : '▼'}</span>
                                 <span>
@@ -556,6 +570,12 @@ export default function EvolutionPage() {
                                             onClick={() => setEvolutionTab(tab.id)}
                                         >
                                             {tab.label}
+                                            {selected && (
+                                                <SlidingIndicator
+                                                    layoutId="evolution-chart-tab"
+                                                    className={styles.tabIndicator}
+                                                />
+                                            )}
                                         </button>
                                     );
                                 })}
@@ -582,13 +602,16 @@ export default function EvolutionPage() {
                         className={styles.evolutionChartWrapper}
                     >
                         {loadingHistory && !data.evolution && (
-                            <div className={styles.loadingOverlay}>Loading portfolio evolution...</div>
+                            <div className={styles.loadingOverlay} role="status" aria-label="Loading portfolio evolution">
+                                <Skeleton variant="rect" width="100%" height="100%" />
+                            </div>
                         )}
                         {!loadingHistory && evolutionChartData.length === 0 && (
                             <div className={styles.emptyChart}>No evolution history available for the selected filters</div>
                         )}
 
-                        <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+                        <FadeInContent style={{ width: '100%', height: '100%' }}>
+                            <ResponsiveContainer width="100%" height="100%" minWidth={0}>
                             {evolutionTab === 'valueVsInvested' ? (
                                 <AreaChart data={evolutionChartData} margin={{ top: 10, right: 12, bottom: 0, left: 6 }}>
                                     <defs>
@@ -651,6 +674,8 @@ export default function EvolutionPage() {
                                         strokeWidth={2.5}
                                         fill="url(#evoValueFill)"
                                         dot={false}
+                                        isAnimationActive={chartAnimationActive}
+                                        animationDuration={CHART_ANIMATION_DURATION}
                                     />
                                     <Area
                                         type="monotone"
@@ -661,6 +686,8 @@ export default function EvolutionPage() {
                                         strokeDasharray="5 4"
                                         fill="transparent"
                                         dot={false}
+                                        isAnimationActive={chartAnimationActive}
+                                        animationDuration={CHART_ANIMATION_DURATION}
                                     />
                                 </AreaChart>
                             ) : (
@@ -729,6 +756,8 @@ export default function EvolutionPage() {
                                         strokeWidth={2}
                                         fill="url(#evoPrincipalFill)"
                                         dot={false}
+                                        isAnimationActive={chartAnimationActive}
+                                        animationDuration={CHART_ANIMATION_DURATION}
                                     />
                                     <Area
                                         type="monotone"
@@ -739,10 +768,13 @@ export default function EvolutionPage() {
                                         strokeWidth={2}
                                         fill="url(#evoGainFill)"
                                         dot={false}
+                                        isAnimationActive={chartAnimationActive}
+                                        animationDuration={CHART_ANIMATION_DURATION}
                                     />
                                 </AreaChart>
                             )}
-                        </ResponsiveContainer>
+                            </ResponsiveContainer>
+                        </FadeInContent>
                     </div>
                 </section>
 
@@ -769,7 +801,15 @@ export default function EvolutionPage() {
                                         className={`${styles.filterButton} ${contributionPeriod === p ? styles.filterButtonActive : ''}`}
                                         onClick={() => setContributionPeriod(p)}
                                     >
-                                        {p.charAt(0).toUpperCase() + p.slice(1)}
+                                        {contributionPeriod === p && (
+                                            <SlidingIndicator
+                                                layoutId="evolution-contrib-period"
+                                                className={styles.filterPillBg}
+                                            />
+                                        )}
+                                        <span className={styles.pillLabel}>
+                                            {p.charAt(0).toUpperCase() + p.slice(1)}
+                                        </span>
                                     </button>
                                 ))}
                             </div>
@@ -777,9 +817,13 @@ export default function EvolutionPage() {
 
                         <div className={styles.subChartBody}>
                             {loadingFlows && !data.contributions ? (
-                                <div className={styles.loading}>Loading cash flows...</div>
+                                <div className={styles.loading} role="status" aria-label="Loading cash flows" style={{ width: '100%', height: '100%' }}>
+                                    <Skeleton variant="rect" width="100%" height="100%" />
+                                </div>
                             ) : filteredContributions.length > 0 ? (
-                                <ContributionChart data={filteredContributions} period={contributionPeriod} />
+                                <FadeInContent style={{ width: '100%', height: '100%' }}>
+                                    <ContributionChart data={filteredContributions} period={contributionPeriod} />
+                                </FadeInContent>
                             ) : (
                                 <div className={styles.loading}>No contribution data for this period</div>
                             )}
@@ -813,7 +857,15 @@ export default function EvolutionPage() {
                                         className={`${styles.filterButton} ${dividendPeriod === p ? styles.filterButtonActive : ''}`}
                                         onClick={() => setDividendPeriod(p)}
                                     >
-                                        {p.charAt(0).toUpperCase() + p.slice(1)}
+                                        {dividendPeriod === p && (
+                                            <SlidingIndicator
+                                                layoutId="evolution-div-period"
+                                                className={styles.filterPillBg}
+                                            />
+                                        )}
+                                        <span className={styles.pillLabel}>
+                                            {p.charAt(0).toUpperCase() + p.slice(1)}
+                                        </span>
                                     </button>
                                 ))}
                             </div>
@@ -821,9 +873,13 @@ export default function EvolutionPage() {
 
                         <div className={styles.subChartBody}>
                             {loadingFlows && !data.dividends ? (
-                                <div className={styles.loading}>Loading dividend history...</div>
+                                <div className={styles.loading} role="status" aria-label="Loading dividend history" style={{ width: '100%', height: '100%' }}>
+                                    <Skeleton variant="rect" width="100%" height="100%" />
+                                </div>
                             ) : filteredDividends.length > 0 ? (
-                                <DividendChart data={filteredDividends} period={dividendPeriod} />
+                                <FadeInContent style={{ width: '100%', height: '100%' }}>
+                                    <DividendChart data={filteredDividends} period={dividendPeriod} />
+                                </FadeInContent>
                             ) : (
                                 <div className={styles.loading}>No dividend data for this period</div>
                             )}

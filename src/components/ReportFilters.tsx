@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { PopoverShell } from './MotionPrimitives';
 import styles from './ReportFilters.module.css';
 import { MdFilterList, MdClose } from 'react-icons/md';
 
@@ -250,71 +251,75 @@ export default function ReportFilters({ onChange, initialFilters }: ReportFilter
                 <span>Filters</span>
             </button>
 
-            {isOpen && (
-                <div className={styles.popover} style={popoverStyle} role="dialog" aria-label="Filter Analysis">
-                    <div className={styles.header}>
-                        <h3>Filter Analysis</h3>
-                        <button
-                            type="button"
-                            className={styles.closeBtn}
-                            onClick={() => setIsOpen(false)}
-                            aria-label="Close filters"
-                        >
-                            <MdClose aria-hidden="true" />
-                        </button>
-                    </div>
+            <PopoverShell
+                isOpen={isOpen}
+                className={styles.popover}
+                style={popoverStyle}
+                role="dialog"
+                ariaLabel="Filter Analysis"
+            >
+                <div className={styles.header}>
+                    <h3>Filter Analysis</h3>
+                    <button
+                        type="button"
+                        className={styles.closeBtn}
+                        onClick={() => setIsOpen(false)}
+                        aria-label="Close filters"
+                    >
+                        <MdClose aria-hidden="true" />
+                    </button>
+                </div>
 
-                    <div className={styles.body}>
-                        <div className={styles.section}>
-                            <div className={styles.sectionHead}>
-                                <h4>Account Types</h4>
-                                <button type="button" onClick={invertAcc} className={styles.linkBtn}>
-                                    Inverse
-                                </button>
-                            </div>
-                            <div className={styles.grid}>
-                                {availableAccTypes.map(type => (
-                                    <label key={type} className={styles.checkbox}>
-                                        <input
-                                            type="checkbox"
-                                            checked={selectedAccTypes.includes(type)}
-                                            onChange={() => toggleAcc(type)}
-                                        />
-                                        <span>{type}</span>
-                                    </label>
-                                ))}
-                            </div>
+                <div className={styles.body}>
+                    <div className={styles.section}>
+                        <div className={styles.sectionHead}>
+                            <h4>Account Types</h4>
+                            <button type="button" onClick={invertAcc} className={styles.linkBtn}>
+                                Inverse
+                            </button>
                         </div>
-
-                        <div className={styles.section}>
-                            <div className={styles.sectionHead}>
-                                <h4>Investment Types</h4>
-                                <button type="button" onClick={invertInv} className={styles.linkBtn}>
-                                    Inverse
-                                </button>
-                            </div>
-                            <div className={styles.grid}>
-                                {availableInvTypes.map(type => (
-                                    <label key={type} className={styles.checkbox}>
-                                        <input
-                                            type="checkbox"
-                                            checked={selectedInvTypes.includes(type)}
-                                            onChange={() => toggleInv(type)}
-                                        />
-                                        <span>{type}</span>
-                                    </label>
-                                ))}
-                            </div>
+                        <div className={styles.grid}>
+                            {availableAccTypes.map(type => (
+                                <label key={type} className={styles.checkbox}>
+                                    <input
+                                        type="checkbox"
+                                        checked={selectedAccTypes.includes(type)}
+                                        onChange={() => toggleAcc(type)}
+                                    />
+                                    <span>{type}</span>
+                                </label>
+                            ))}
                         </div>
                     </div>
 
-                    <div className={styles.actions}>
-                        <button type="button" className={styles.applyBtn} onClick={handleApply}>
-                            Apply Filters
-                        </button>
+                    <div className={styles.section}>
+                        <div className={styles.sectionHead}>
+                            <h4>Investment Types</h4>
+                            <button type="button" onClick={invertInv} className={styles.linkBtn}>
+                                Inverse
+                            </button>
+                        </div>
+                        <div className={styles.grid}>
+                            {availableInvTypes.map(type => (
+                                <label key={type} className={styles.checkbox}>
+                                    <input
+                                        type="checkbox"
+                                        checked={selectedInvTypes.includes(type)}
+                                        onChange={() => toggleInv(type)}
+                                    />
+                                    <span>{type}</span>
+                                </label>
+                            ))}
+                        </div>
                     </div>
                 </div>
-            )}
+
+                <div className={styles.actions}>
+                    <button type="button" className={styles.applyBtn} onClick={handleApply}>
+                        Apply Filters
+                    </button>
+                </div>
+            </PopoverShell>
         </div>
     );
 }

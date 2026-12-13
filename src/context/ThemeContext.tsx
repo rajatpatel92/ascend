@@ -32,6 +32,7 @@ import {
     type ThemeDensity,
     type ThemeFontId,
     type ThemeMode,
+    type ThemeMotion,
     type ThemePolarity,
     type ThemePreferenceV2,
     type ThemeRadius,
@@ -62,6 +63,8 @@ interface ThemeContextType {
     font: ThemeFontId;
     density: ThemeDensity;
     radius: ThemeRadius;
+    motion: ThemeMotion;
+    resolvedMotion: 'standard' | 'reduced';
     allThemes: ThemeDefinition[];
     isPreviewActive: boolean;
 
@@ -71,6 +74,7 @@ interface ThemeContextType {
     setTypography: (font: ThemeFontId) => void;
     setDensity: (density: ThemeDensity) => void;
     setRadius: (radius: ThemeRadius) => void;
+    setMotion: (motion: ThemeMotion) => void;
     saveCustomTheme: (theme: CustomThemeDefinition, applyNow?: boolean) => void;
     deleteCustomTheme: (themeId: string) => void;
     applyPreviewTheme: (preview: ThemePreviewOverride | null) => void;
@@ -79,6 +83,7 @@ interface ThemeContextType {
 
 const THEME_CHANGE_EVENT = 'ascend-theme-change';
 const DARK_MEDIA_QUERY = '(prefers-color-scheme: dark)';
+const REDUCED_MOTION_MEDIA_QUERY = '(prefers-reduced-motion: reduce)';
 const DEFAULT_PREF_JSON = JSON.stringify(createDefaultThemePreference('light'));
 
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
@@ -169,6 +174,25 @@ function subscribeSystemDark(onStoreChange: () => void): () => void {
     return () => mediaQuery.removeEventListener('change', onStoreChange);
 }
 
+function getClientSystemReducedMotionSnapshot(): boolean {
+    if (typeof window === 'undefined' || !window.matchMedia) return false;
+    return window.matchMedia(REDUCED_MOTION_MEDIA_QUERY).matches;
+}
+
+function getServerSystemReducedMotionSnapshot(): boolean {
+    return false;
+}
+
+function subscribeSystemReducedMotion(onStoreChange: () => void): () => void {
+    const mediaQuery =
+        typeof window !== 'undefined' && window.matchMedia
+            ? window.matchMedia(REDUCED_MOTION_MEDIA_QUERY)
+            : null;
+    if (!mediaQuery) return () => {};
+    mediaQuery.addEventListener('change', onStoreChange);
+    return () => mediaQuery.removeEventListener('change', onStoreChange);
+}
+
 function writePreferenceToStorage(nextPref: ThemePreferenceV2, systemIsDark: boolean): void {
     const serialized = JSON.stringify(nextPref);
     cachedRawStorage = serialized;
@@ -200,12 +224,17 @@ function writePreferenceToStorage(nextPref: ThemePreferenceV2, systemIsDark: boo
     window.dispatchEvent(new Event(THEME_CHANGE_EVENT));
 }
 
-function applyResolvedStateToDom(resolved: ResolvedThemeState, mode: ThemeMode): void {
+function applyResolvedStateToDom(
+    resolved: ResolvedThemeState,
+    mode: ThemeMode,
+    resolvedMotion: 'standard' | 'reduced',
+): void {
     const root = document.documentElement;
     root.setAttribute('data-theme', resolved.polarity);
     root.setAttribute('data-theme-preset', resolved.themeId);
     root.setAttribute('data-font', resolved.font);
     root.setAttribute('data-density', resolved.density);
+    root.setAttribute('data-motion', resolvedMotion);
 
     const vars = tokensToCssVars(resolved);
     for (const [prop, val] of Object.entries(vars)) {
@@ -252,6 +281,11 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
         getClientSystemDarkSnapshot,
         getServerSystemDarkSnapshot,
     );
+    const systemPrefersReducedMotion = useSyncExternalStore(
+        subscribeSystemReducedMotion,
+        getClientSystemReducedMotionSnapshot,
+        getServerSystemReducedMotionSnapshot,
+    );
 
     const preference = useMemo<ThemePreferenceV2>(
         () => JSON.parse(rawPrefJson) as ThemePreferenceV2,
@@ -276,14 +310,28 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
                 font: previewOverride.font ?? preference.font,
                 density: previewOverride.density ?? preference.density,
                 radius,
+                motion: preference.motion,
             };
         }
         return resolveThemeTokens(preference, systemIsDark);
     }, [preference, systemIsDark, previewOverride]);
 
+    const resolvedMotion: 'standard' | 'reduced' =
+        preference.motion === 'reduced'
+            ? 'reduced'
+            : preference.motion === 'standard'
+              ? 'standard'
+              : systemPrefersReducedMotion
+                ? 'reduced'
+                : 'standard';
+
     useEffect(() => {
-        applyResolvedStateToDom(resolved, previewOverride ? resolved.polarity : preference.mode);
-    }, [resolved, preference.mode, previewOverride]);
+        applyResolvedStateToDom(
+            resolved,
+            previewOverride ? resolved.polarity : preference.mode,
+            resolvedMotion,
+        );
+    }, [resolved, preference.mode, previewOverride, resolvedMotion]);
 
     // Refresh the pre-paint var cache whenever OS polarity shifts in system mode
     useEffect(() => {
@@ -511,6 +559,13 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
         [updatePreference],
     );
 
+    const setMotion = useCallback(
+        (motion: ThemeMotion) => {
+            updatePreference((prev) => ({ ...prev, motion }));
+        },
+        [updatePreference],
+    );
+
     const saveCustomTheme = useCallback(
         (theme: CustomThemeDefinition, applyNow = true) => {
             updatePreference((prev) => {
@@ -596,6 +651,8 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
                 font: resolved.font,
                 density: resolved.density,
                 radius: resolved.radius,
+                motion: preference.motion,
+                resolvedMotion,
                 allThemes,
                 isPreviewActive: Boolean(previewOverride),
                 setMode,
@@ -604,6 +661,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
                 setTypography,
                 setDensity,
                 setRadius,
+                setMotion,
                 saveCustomTheme,
                 deleteCustomTheme,
                 applyPreviewTheme,

@@ -90,15 +90,19 @@
     color: #60a5fa;
 }
 
-.tabBtn[aria-selected="true"]::after {
-    content: "";
+.tabIndicator {
     position: absolute;
-    inset: auto 0 0;
-    border-block-end: 2px solid #1d4ed8;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 2px;
+    border-radius: 9999px;
+    background-color: #1d4ed8;
+    pointer-events: none;
 }
 
-:global([data-theme='dark']) .tabBtn[aria-selected="true"]::after {
-    border-block-end-color: #60a5fa;
+:global([data-theme='dark']) .tabIndicator {
+    background-color: #60a5fa;
 }
 
 .tabBadge {
@@ -272,6 +276,7 @@
     height: 100%;
     border-radius: 9999px;
     background: linear-gradient(90deg, var(--primary), #60a5fa);
+    transition: width var(--motion-slow, 280ms) var(--ease-standard, cubic-bezier(0.22, 1, 0.36, 1));
 }
 
 /* Dividends Tab */

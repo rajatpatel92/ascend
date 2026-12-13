@@ -4,6 +4,7 @@
 import { FaTimes } from 'react-icons/fa';
 import { MdAddCircleOutline, MdEdit, MdExitToApp } from 'react-icons/md';
 import { useModalBehavior } from '@/hooks/useModalBehavior';
+import { ModalShell } from './MotionPrimitives';
 import AddActivityForm, { type ActivityFormPreset } from './AddActivityForm';
 import styles from './ActivitiesModal.module.css';
 
@@ -29,8 +30,6 @@ export default function ActivityFormModal({
         onClose
     });
 
-    if (!isOpen) return null;
-
     const isEditing = Boolean(initialData);
     const isExitPosition = !isEditing && preset?.mode === 'exit-position';
     const symbolLabel = initialData?.investment?.symbol || preset?.symbol;
@@ -50,17 +49,14 @@ export default function ActivityFormModal({
                 : 'Search a symbol and record a buy, sell, dividend, split, or transfer.';
 
     return (
-        <div
-            className={styles.overlay}
+        <ModalShell
+            isOpen={isOpen}
+            overlayClassName={styles.overlay}
+            panelClassName={`${styles.modal} ${styles.modalWide}`}
             onPointerDown={handleOverlayPointerDown}
             onPointerUp={handleOverlayPointerUp}
+            ariaLabelledBy="activity-modal-title"
         >
-            <div
-                className={`${styles.modal} ${styles.modalWide}`}
-                role="dialog"
-                aria-modal="true"
-                aria-labelledby="activity-modal-title"
-            >
                 <div className={styles.header}>
                     <div className={styles.headerTitleGroup}>
                         <span
@@ -109,7 +105,6 @@ export default function ActivityFormModal({
                     onCancel={onClose}
                     onSuccess={() => onSuccess(isEditing)}
                 />
-            </div>
-        </div>
+        </ModalShell>
     );
 }

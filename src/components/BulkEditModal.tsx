@@ -2,9 +2,11 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import { useIsPresent } from 'framer-motion';
 import { FaSpinner, FaTimes } from 'react-icons/fa';
 import { MdEditNote } from 'react-icons/md';
 import { useModalBehavior } from '@/hooks/useModalBehavior';
+import { ModalOverlay } from './MotionPrimitives';
 import styles from './ActivitiesModal.module.css';
 
 interface BulkEditModalProps {
@@ -40,8 +42,9 @@ export default function BulkEditModal({
         investmentType?: string;
     }>({});
 
+    const isPresent = useIsPresent();
     const { handleOverlayPointerDown, handleOverlayPointerUp } = useModalBehavior({
-        isOpen: true,
+        isOpen: isPresent,
         onClose,
         disabled: loading
     });
@@ -124,17 +127,13 @@ export default function BulkEditModal({
     const selectedFieldCount = Object.keys(updates).length;
 
     return (
-        <div
-            className={styles.overlay}
+        <ModalOverlay
+            overlayClassName={styles.overlay}
+            panelClassName={`${styles.modal} ${styles.modalMd}`}
             onPointerDown={handleOverlayPointerDown}
             onPointerUp={handleOverlayPointerUp}
+            ariaLabelledBy="bulk-edit-title"
         >
-            <div
-                className={`${styles.modal} ${styles.modalMd}`}
-                role="dialog"
-                aria-modal="true"
-                aria-labelledby="bulk-edit-title"
-            >
                 <div className={styles.header}>
                     <div className={styles.headerTitleGroup}>
                         <span className={styles.headerIcon} aria-hidden="true">
@@ -331,7 +330,6 @@ export default function BulkEditModal({
                         )}
                     </div>
                 </div>
-            </div>
-        </div>
+        </ModalOverlay>
     );
 }

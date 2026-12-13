@@ -15,6 +15,9 @@ import styles from './PortfolioChart.module.css';
 import { useCurrency } from '@/context/CurrencyContext';
 import { useDate } from '@/context/DateContext';
 import { useTheme } from '@/context/ThemeContext';
+import { CHART_ANIMATION_DURATION } from '@/lib/motion';
+import { SlidingIndicator } from './MotionPrimitives';
+import Skeleton from './Skeleton';
 import DateInput from './DateInput';
 import { computePerformanceChartMetrics, HistoryPointInput } from '@/lib/performance-chart';
 import {
@@ -82,7 +85,8 @@ export default function PerformanceChart({
     const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
     const { format, currency } = useCurrency();
     const { formatDate } = useDate();
-    const { resolvedTokens } = useTheme();
+    const { resolvedTokens, resolvedMotion } = useTheme();
+    const chartAnimationActive = resolvedMotion !== 'reduced';
 
     useLiveSync({
         onSync: (_reason, event) => {
@@ -304,6 +308,12 @@ export default function PerformanceChart({
                                         onClick={() => setChartMode(tab.id)}
                                     >
                                         {tab.label}
+                                        {selected && (
+                                            <SlidingIndicator
+                                                layoutId="perf-chart-mode-tab"
+                                                className={styles.modeTabIndicator}
+                                            />
+                                        )}
                                     </button>
                                 );
                             })}
@@ -321,7 +331,13 @@ export default function PerformanceChart({
                                         className={`${styles.rangeButton} ${range === r ? styles.active : ''}`}
                                         onClick={() => setRange(r)}
                                     >
-                                        {r}
+                                        {range === r && (
+                                            <SlidingIndicator
+                                                layoutId="perf-chart-range-pill"
+                                                className={styles.rangePillBg}
+                                            />
+                                        )}
+                                        <span className={styles.rangeLabel}>{r}</span>
                                     </button>
                                 ))}
                                 <button
@@ -330,7 +346,13 @@ export default function PerformanceChart({
                                     className={`${styles.rangeButton} ${range === 'CUSTOM' ? styles.active : ''}`}
                                     onClick={() => setRange('CUSTOM')}
                                 >
-                                    Custom
+                                    {range === 'CUSTOM' && (
+                                        <SlidingIndicator
+                                            layoutId="perf-chart-range-pill"
+                                            className={styles.rangePillBg}
+                                        />
+                                    )}
+                                    <span className={styles.rangeLabel}>Custom</span>
                                 </button>
                             </div>
                         </div>
@@ -429,7 +451,11 @@ export default function PerformanceChart({
                 className={styles.chartWrapper}
                 style={{ position: 'relative' }}
             >
-                {loading && <div className={styles.loading}>Loading...</div>}
+                {loading && (
+                    <div className={styles.loading} role="status" aria-label="Loading chart data">
+                        <Skeleton variant="rect" width="100%" height="100%" />
+                    </div>
+                )}
                 {!loading && chartData.length === 0 && (
                     <div className={styles.emptyOverlay}>
                         Please add activity to see performance history
@@ -513,6 +539,8 @@ export default function PerformanceChart({
                                     strokeWidth={2}
                                     fillOpacity={1}
                                     fill="url(#colorValueUnified)"
+                                    isAnimationActive={chartAnimationActive}
+                                    animationDuration={CHART_ANIMATION_DURATION}
                                 />
                                 {range !== '1D' && (
                                     <Area
@@ -523,6 +551,8 @@ export default function PerformanceChart({
                                         strokeWidth={1.5}
                                         strokeDasharray="5 5"
                                         fill="none"
+                                        isAnimationActive={chartAnimationActive}
+                                        animationDuration={CHART_ANIMATION_DURATION}
                                     />
                                 )}
                             </>
@@ -535,6 +565,8 @@ export default function PerformanceChart({
                                 strokeWidth={2}
                                 fillOpacity={1}
                                 fill="url(#splitColorFill)"
+                                isAnimationActive={chartAnimationActive}
+                                animationDuration={CHART_ANIMATION_DURATION}
                             />
                         )}
                     </AreaChart>

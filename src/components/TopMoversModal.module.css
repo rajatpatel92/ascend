@@ -10,12 +10,49 @@
     color: var(--text-primary);
     box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.2), 0 10px 10px -5px rgba(0, 0, 0, 0.08);
     overflow: hidden;
+    opacity: 0;
+    transition-property: opacity, transform, display, overlay;
+    transition-duration: var(--motion-fast, 140ms);
+    transition-timing-function: var(--ease-exit, cubic-bezier(0.4, 0, 1, 1));
+    transition-behavior: allow-discrete;
+}
+
+:global(:root:not([data-motion='reduced'])) .modal {
+    transform: translateY(10px) scale(0.98);
 }
 
 .modal[open] {
     display: flex;
     flex-direction: column;
-    animation: slideUp 0.25s ease-out;
+}
+
+.modal[open]:where(:not([data-closing])) {
+    opacity: 1;
+    transition-duration: var(--motion-base, 200ms);
+    transition-timing-function: var(--ease-standard, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+@starting-style {
+    .modal[open]:where(:not([data-closing])) {
+        opacity: 0;
+    }
+}
+
+:global(:root:not([data-motion='reduced'])) .modal[open]:where(:not([data-closing])) {
+    transform: translateY(0) scale(1);
+}
+
+@starting-style {
+    :global(:root:not([data-motion='reduced'])) .modal[open]:where(:not([data-closing])) {
+        transform: translateY(10px) scale(0.98);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    :global(:root:not([data-motion='standard'])) .modal,
+    :global(:root:not([data-motion='standard'])) .modal[open]:where(:not([data-closing])) {
+        transform: none;
+    }
 }
 
 .modal:modal {
@@ -25,9 +62,26 @@
 .modal::backdrop {
     overflow: hidden;
     overscroll-behavior: contain;
+    background: rgba(9, 9, 11, 0);
+    backdrop-filter: blur(0px);
+    transition-property: background-color, backdrop-filter, display, overlay;
+    transition-duration: var(--motion-fast, 140ms);
+    transition-timing-function: var(--ease-exit, cubic-bezier(0.4, 0, 1, 1));
+    transition-behavior: allow-discrete;
+}
+
+.modal[open]:where(:not([data-closing]))::backdrop {
     background: rgba(9, 9, 11, 0.74);
     backdrop-filter: blur(4px);
-    animation: fadeIn 0.2s ease-out;
+    transition-duration: var(--motion-base, 200ms);
+    transition-timing-function: var(--ease-standard, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+@starting-style {
+    .modal[open]:where(:not([data-closing]))::backdrop {
+        background: rgba(9, 9, 11, 0);
+        backdrop-filter: blur(0px);
+    }
 }
 
 .header {
@@ -233,28 +287,6 @@
     text-align: center;
     color: var(--text-secondary);
     font-size: 0.875rem;
-}
-
-@keyframes fadeIn {
-    from {
-        opacity: 0;
-    }
-
-    to {
-        opacity: 1;
-    }
-}
-
-@keyframes slideUp {
-    from {
-        opacity: 0;
-        transform: translateY(16px);
-    }
-
-    to {
-        opacity: 1;
-        transform: translateY(0);
-    }
 }
 
 @media (max-width: 768px) {

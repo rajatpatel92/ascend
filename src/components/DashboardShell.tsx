@@ -54,6 +54,7 @@ export default function DashboardShell({
 
     const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
     const [quickAddOpen, setQuickAddOpen] = useState(false);
+    const [quickAddMounted, setQuickAddMounted] = useState(false);
     const [invalidatedReason, setInvalidatedReason] = useState<AuthLogoutReason | null>(null);
     const mainRef = useRef<HTMLElement>(null);
     const wasAuthenticatedRef = useRef(initialAuthenticated);
@@ -171,6 +172,7 @@ export default function DashboardShell({
             window.history.replaceState(window.history.state, '', cleanedUrl);
 
             if (canEdit) {
+                setQuickAddMounted(true);
                 setQuickAddOpen(true);
             }
         });
@@ -281,11 +283,12 @@ export default function DashboardShell({
                 isDrawerOpen={mobileDrawerOpen}
                 onOpenQuickAdd={() => {
                     setMobileDrawerOpen(false);
+                    setQuickAddMounted(true);
                     setQuickAddOpen(true);
                 }}
                 onToggleDrawer={() => setMobileDrawerOpen((prev) => !prev)}
             />
-            {canEdit && quickAddOpen && (
+            {canEdit && quickAddMounted && (
                 <ActivityFormModal
                     isOpen={quickAddOpen}
                     onClose={() => setQuickAddOpen(false)}

@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { m, AnimatePresence } from 'framer-motion';
 import {
     MdAdd,
     MdDeleteOutline,
@@ -98,7 +98,8 @@ export default function FireConfigPanel({
     return (
         <AnimatePresence initial={false}>
             {isOpen && (
-                <motion.div
+                <m.div
+                    key="fire-config-panel"
                     initial={{ opacity: 0, height: 0 }}
                     animate={{ opacity: 1, height: 'auto' }}
                     exit={{ opacity: 0, height: 0 }}
@@ -467,7 +468,7 @@ export default function FireConfigPanel({
                             </fieldset>
                         </form>
                     </section>
-                </motion.div>
+                </m.div>
             )}
         </AnimatePresence>
     );
