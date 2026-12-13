@@ -52,7 +52,7 @@
     flex-direction: column;
     gap: 0.5rem;
     min-width: 0;
-    flex: 1;
+    flex: 1 1 320px;
 }
 
 .titleRow {
@@ -131,9 +131,11 @@
     gap: 0.75rem;
     flex-wrap: wrap;
     flex-shrink: 0;
+    max-width: 100%;
 }
 
 .refreshError {
+    flex: 1 0 100%;
     font-size: 0.8125rem;
     font-weight: 500;
     color: #b91c1c;
@@ -1001,7 +1003,7 @@
     align-items: center;
     gap: 0.65rem;
     flex-wrap: wrap;
-    flex: 1;
+    flex: 1 1 480px;
     min-width: 0;
 }
 
@@ -1016,7 +1018,9 @@
     font-weight: 500;
     cursor: pointer;
     min-width: 145px;
+    max-width: 100%;
     min-height: 38px;
+    text-overflow: ellipsis;
     appearance: none;
     background-image: url("data:image/svg+xml;charset=UTF-8,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3e%3cpolyline points='6 9 12 15 18 9'%3e%3c/polyline%3e%3c/svg%3e");
     background-repeat: no-repeat;
@@ -1038,7 +1042,9 @@
     display: flex;
     align-items: center;
     gap: 0.75rem;
+    flex-wrap: wrap;
     flex-shrink: 0;
+    max-width: 100%;
 }
 
 .filterCount {
@@ -1321,6 +1327,35 @@
         padding-top: calc(1rem + env(safe-area-inset-top, 0px));
     }
 
+    .header {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 0.875rem;
+    }
+
+    .headerLeft {
+        flex: none;
+        width: 100%;
+    }
+
+    .titleRow {
+        gap: 0.5rem 0.65rem;
+    }
+
+    .headerActions {
+        width: 100%;
+        gap: 0.6rem;
+    }
+
+    .exitButton,
+    .refreshButton {
+        flex: 1 1 135px;
+        min-height: 44px;
+        justify-content: center;
+        padding: 0.5rem 0.75rem;
+        white-space: nowrap;
+    }
+
     .executiveGrid {
         grid-template-columns: 1fr;
         gap: 1rem;
@@ -1345,8 +1380,44 @@
         font-size: 1.55rem;
     }
 
+    .filterBar {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 0.85rem;
+        padding: 1rem;
+    }
+
+    .filterGroup {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 0.6rem;
+        flex: none;
+        width: 100%;
+    }
+
     .select {
-        flex: 1 1 140px;
+        width: 100%;
+        min-width: 0;
+        min-height: 42px;
+        padding: 0.48rem 1.85rem 0.48rem 0.7rem;
+        font-size: 0.8125rem;
+    }
+
+    .filterMeta {
+        width: 100%;
+        justify-content: space-between;
+        gap: 0.5rem 0.75rem;
+    }
+
+    .addActivityBtn {
+        margin-left: auto;
+        min-height: 40px;
+    }
+}
+
+@media (max-width: 350px) {
+    .filterGroup {
+        grid-template-columns: 1fr;
     }
 }
 
