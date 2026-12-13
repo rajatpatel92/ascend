@@ -1,7 +1,8 @@
 
 Dockerfile
 .dockerignore
-node_modules
+node_modules/*
+!node_modules/xls-reader
 npm-debug.log
 README.md
 .next
