@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { MarketDataService } from '@/lib/market-data';
 import { requireAuth } from '@/lib/api-auth';
 import { ACTIVE_QUANTITY_EPSILON, buildBehaviorMap } from '@/lib/activity-helpers';
+import { canonicalizeSymbolInput } from '@/lib/symbol-holdings';
 import {
     analyzeDividendHistory,
     buildPerShareDividendEventsFromActivities,
@@ -17,7 +18,10 @@ export async function GET(request: Request, props: { params: Promise<{ symbol: s
     if (!authResult.authorized) return authResult.response;
 
     const params = await props.params;
-    const { symbol } = params;
+    const rawSymbol = params.symbol;
+    const symbol = canonicalizeSymbolInput(rawSymbol) || rawSymbol;
+    const canPersistMetadata =
+        authResult.auth.role === 'ADMIN' || authResult.auth.role === 'EDITOR';
 
     try {
         // 1. Fetch Investment and Activities
@@ -38,19 +42,21 @@ export async function GET(request: Request, props: { params: Promise<{ symbol: s
             return NextResponse.json({ error: 'Investment not found' }, { status: 404 });
         }
 
-        // 2. Fetch Market Data
-        const marketData = await MarketDataService.getPrice(symbol);
+        // 2. Fetch Market Data, Historical Prices, and Activity Types concurrently
+        const [marketData, historicalPrices, activityTypes] = await Promise.all([
+            MarketDataService.getPrice(symbol),
+            MarketDataService.getHistoricalPrices(symbol),
+            prisma.activityType.findMany(),
+        ]);
 
-        // Auto-update name if we have a better one from market data
-        if (marketData?.name && marketData.name !== investment.name) {
+        // Auto-update name if we have a better one from market data (editors/admins only)
+        if (canPersistMetadata && marketData?.name && marketData.name !== investment.name) {
             await prisma.investment.update({
                 where: { id: investment.id },
                 data: { name: marketData.name }
             });
             investment.name = marketData.name;
         }
-
-        const historicalPrices = await MarketDataService.getHistoricalPrices(symbol);
 
         // 3. Calculate Stats (Per-account cost basis + split scoping matching /api/portfolio)
         let totalFees = 0;
@@ -66,7 +72,6 @@ export async function GET(request: Request, props: { params: Promise<{ symbol: s
         }> = {};
         const appliedSplits = new Set<string>();
 
-        const activityTypes = await prisma.activityType.findMany();
         const behaviorMap = buildBehaviorMap(activityTypes);
 
         let firstBuyDate: Date | null = null;
@@ -338,6 +343,14 @@ export async function GET(request: Request, props: { params: Promise<{ symbol: s
         return NextResponse.json({
             symbol,
             name: investment.name,
+            investmentType: investment.type,
+            investment: {
+                id: investment.id,
+                symbol: investment.symbol,
+                name: investment.name,
+                type: investment.type,
+                currencyCode: investment.currencyCode,
+            },
             currency: marketData?.currency || investment.currencyCode || 'USD',
             stats: {
                 quantity: totalQuantity,

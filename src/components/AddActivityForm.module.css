@@ -349,6 +349,40 @@
     margin: 0.2rem 0 0;
 }
 
+.fieldError {
+    font-size: 0.78rem;
+    font-weight: 500;
+    color: #b91c1c;
+    margin: 0.15rem 0 0;
+    line-height: 1.35;
+}
+
+:global([data-theme='dark']) .fieldError {
+    color: #f87171;
+}
+
+.accountHint {
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+    margin: 0.15rem 0 0;
+    line-height: 1.35;
+}
+
+.heldHint {
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: var(--primary-text, var(--primary));
+    font-variant-numeric: tabular-nums;
+}
+
+.inputInvalid {
+    border-color: #dc2626 !important;
+}
+
+:global([data-theme='dark']) .inputInvalid {
+    border-color: #f87171 !important;
+}
+
 @media (max-width: 768px) {
     .input,
     .select {

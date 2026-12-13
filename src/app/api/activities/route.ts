@@ -1,10 +1,18 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { MarketDataService } from '@/lib/market-data';
-import { extractAmfiSchemeCode, formatAmfiSymbol } from '@/lib/amfi';
-import { extractUlipSfinCode, formatUlipSymbol } from '@/lib/ulip';
 import { requireAuth } from '@/lib/api-auth';
 import { invalidatePortfolioMutationCaches } from '@/lib/cache-invalidation';
+import { buildBehaviorMap, normalizeActivityType } from '@/lib/activity-helpers';
+import {
+    canonicalizeSymbolInput,
+    computeSymbolHoldings,
+    MAX_SYMBOL_LENGTH,
+    parseStrictActivityDate,
+    parseStrictNumber,
+    requiresExistingHolding,
+    validateHoldingForActivity,
+} from '@/lib/symbol-holdings';
 
 export async function POST(request: Request) {
     const authResult = await requireAuth(request, ['ADMIN', 'EDITOR'], true);
@@ -12,86 +20,234 @@ export async function POST(request: Request) {
         return authResult.response;
     }
 
-
     try {
         const body = await request.json();
         const { symbol: rawSymbol, type, date, quantity, price, fee, platformId, accountId, currency } = body;
-        const trimmedSymbol = typeof rawSymbol === 'string' ? rawSymbol.trim() : '';
-        const amfiSchemeCode = trimmedSymbol ? extractAmfiSchemeCode(trimmedSymbol) : null;
-        const ulipSfinCode = !amfiSchemeCode && trimmedSymbol ? extractUlipSfinCode(trimmedSymbol) : null;
-        const canonicalSymbol = amfiSchemeCode
-            ? formatAmfiSymbol(amfiSchemeCode)
-            : ulipSfinCode
-              ? formatUlipSymbol(ulipSfinCode)
-              : trimmedSymbol;
+        const canonicalSymbol = canonicalizeSymbolInput(rawSymbol);
 
-        const parsedQty = Number(quantity);
-        const parsedPrice = Number(price);
-        if (!canonicalSymbol || !type || !date || !platformId || !currency || !Number.isFinite(parsedQty) || parsedQty <= 0 || price === undefined || price === null || price === '' || !Number.isFinite(parsedPrice) || parsedPrice < 0) {
+        const normalizedType = typeof type === 'string' ? normalizeActivityType(type) : '';
+        const parsedDate = parseStrictActivityDate(date);
+        const parsedQty = parseStrictNumber(quantity);
+        const parsedPrice = parseStrictNumber(price);
+        const parsedFee =
+            fee === undefined || fee === null || fee === '' ? 0 : parseStrictNumber(fee);
+        const trimmedPlatformId = typeof platformId === 'string' ? platformId.trim() : '';
+        const normalizedCurrency =
+            typeof currency === 'string' ? currency.trim().toUpperCase() : '';
+        const normalizedAccountId =
+            typeof accountId === 'string' && accountId.trim() ? accountId.trim() : null;
+
+        if (accountId !== undefined && accountId !== null && typeof accountId !== 'string') {
+            return NextResponse.json({ error: 'Invalid accountId' }, { status: 400 });
+        }
+
+        let providedName: string | undefined;
+        if (body.name !== undefined && body.name !== null) {
+            if (typeof body.name !== 'string') {
+                return NextResponse.json({ error: 'Invalid investment name' }, { status: 400 });
+            }
+            providedName = body.name.trim() || undefined;
+        }
+
+        let providedInvestmentType: string | undefined;
+        if (body.investmentType !== undefined && body.investmentType !== null) {
+            if (typeof body.investmentType !== 'string') {
+                return NextResponse.json({ error: 'Invalid investment type' }, { status: 400 });
+            }
+            providedInvestmentType = body.investmentType.trim() || undefined;
+        }
+
+        if (
+            !canonicalSymbol ||
+            canonicalSymbol.length > MAX_SYMBOL_LENGTH ||
+            !normalizedType ||
+            !parsedDate ||
+            !trimmedPlatformId ||
+            !normalizedCurrency ||
+            parsedQty === null ||
+            parsedQty <= 0 ||
+            parsedPrice === null ||
+            parsedPrice < 0 ||
+            parsedFee === null ||
+            parsedFee < 0
+        ) {
             return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
         }
 
-        // 1. Find or Create Investment
-        let investment = await prisma.investment.findUnique({
+        // Validate account/platform existence and linkage
+        if (normalizedAccountId) {
+            const account = await prisma.account.findUnique({
+                where: { id: normalizedAccountId },
+                select: { id: true, platformId: true },
+            });
+            if (!account) {
+                return NextResponse.json(
+                    { error: 'Selected account does not exist.' },
+                    { status: 400 }
+                );
+            }
+            if (account.platformId !== trimmedPlatformId) {
+                return NextResponse.json(
+                    { error: 'Selected account does not belong to the specified platform.' },
+                    { status: 400 }
+                );
+            }
+        } else {
+            const platform = await prisma.platform.findUnique({
+                where: { id: trimmedPlatformId },
+                select: { id: true },
+            });
+            if (!platform) {
+                return NextResponse.json(
+                    { error: 'Selected platform does not exist.' },
+                    { status: 400 }
+                );
+            }
+        }
+
+        const existingInvestment = await prisma.investment.findUnique({
             where: { symbol: canonicalSymbol },
+            select: { id: true },
         });
 
-        if (!investment) {
-            // Use provided name or fetch details from market data
-            const marketData = await MarketDataService.getPrice(canonicalSymbol);
-            const currencyCode = marketData?.currency || 'USD';
-            const name = body.name || marketData?.name || marketData?.symbol || canonicalSymbol;
+        // Pre-fetch market data outside the DB transaction only for new investments on non-holding-required types
+        const marketData =
+            !existingInvestment && !requiresExistingHolding(normalizedType)
+                ? await MarketDataService.getPrice(canonicalSymbol)
+                : null;
 
-            // Ensure Currency exists
-            const dbCurrency = await prisma.currency.findUnique({ where: { code: currencyCode } });
-            if (!dbCurrency) {
-                // Default rate to 1 if unknown, should be updated via background job or API
-                await prisma.currency.create({
-                    data: { code: currencyCode, rateToBase: 1.0 },
+        const txResult = await prisma.$transaction(async (tx) => {
+            let investment = await tx.investment.findUnique({
+                where: { symbol: canonicalSymbol },
+            });
+
+            if (requiresExistingHolding(normalizedType)) {
+                if (!investment) {
+                    const validation = validateHoldingForActivity({
+                        symbol: canonicalSymbol,
+                        type: normalizedType,
+                        accountId: normalizedAccountId,
+                        holdings: { quantity: 0, byAccount: [], unassignedQuantity: 0 },
+                    });
+                    return {
+                        ok: false as const,
+                        status: 400,
+                        error: validation.message || 'Symbol is not held in your portfolio.',
+                        code: validation.code,
+                    };
+                }
+
+                const [existingActivities, activityTypes] = await Promise.all([
+                    tx.activity.findMany({
+                        where: { investmentId: investment.id },
+                        select: {
+                            id: true,
+                            type: true,
+                            date: true,
+                            quantity: true,
+                            accountId: true,
+                            platformId: true,
+                        },
+                        orderBy: [
+                            { date: 'asc' },
+                            { createdAt: 'asc' },
+                            { id: 'asc' },
+                        ],
+                    }),
+                    tx.activityType.findMany(),
+                ]);
+
+                const behaviorMap = buildBehaviorMap(activityTypes);
+                const holdings = computeSymbolHoldings(existingActivities, behaviorMap);
+                const validation = validateHoldingForActivity({
+                    symbol: canonicalSymbol,
+                    type: normalizedType,
+                    accountId: normalizedAccountId,
+                    holdings,
+                    quantity: parsedQty,
+                    date: parsedDate,
+                    activities: existingActivities,
+                    behaviorMap,
+                });
+
+                if (!validation.valid) {
+                    return {
+                        ok: false as const,
+                        status: 400,
+                        error: validation.message || 'Invalid activity for current holdings.',
+                        code: validation.code,
+                    };
+                }
+            }
+
+            if (!investment) {
+                const currencyCode = (marketData?.currency || 'USD').trim().toUpperCase();
+                const name =
+                    providedName || marketData?.name || marketData?.symbol || canonicalSymbol;
+
+                await tx.currency.upsert({
+                    where: { code: currencyCode },
+                    update: {},
+                    create: { code: currencyCode, rateToBase: 1.0 },
+                });
+
+                investment = await tx.investment.upsert({
+                    where: { symbol: canonicalSymbol },
+                    update: {},
+                    create: {
+                        symbol: canonicalSymbol,
+                        name,
+                        type: providedInvestmentType || 'EQUITY',
+                        currencyCode,
+                    },
+                });
+            } else if (providedName && investment.name === investment.symbol) {
+                investment = await tx.investment.update({
+                    where: { id: investment.id },
+                    data: { name: providedName },
                 });
             }
 
-            investment = await prisma.investment.create({
+            const activity = await tx.activity.create({
                 data: {
-                    symbol: canonicalSymbol,
-                    name,
-                    type: body.investmentType || 'EQUITY',
-                    currencyCode,
+                    investmentId: investment.id,
+                    type: normalizedType,
+                    date: parsedDate,
+                    quantity: parsedQty,
+                    price: parsedPrice,
+                    fee: parsedFee,
+                    currency: normalizedCurrency,
+                    platformId: trimmedPlatformId,
+                    accountId: normalizedAccountId,
                 },
             });
-        } else if (body.name && investment.name === investment.symbol) {
-            // If investment exists but name is just the symbol (fallback), update it with the provided name
-            investment = await prisma.investment.update({
-                where: { id: investment.id },
-                data: { name: body.name }
-            });
-        }
 
-        // 2. Create Activity
-        const activity = await prisma.activity.create({
-            data: {
-                investmentId: investment.id,
-                type,
-                date: new Date(date),
-                quantity: parseFloat(quantity),
-                price: parseFloat(price),
-                fee: fee ? parseFloat(fee) : 0,
-                currency,
-                platformId: platformId,
-                accountId: accountId || null,
-            },
-        });
+            return { ok: true as const, activity };
+        }, { isolationLevel: 'Serializable' });
+
+        if (!txResult.ok) {
+            return NextResponse.json(
+                { error: txResult.error, code: txResult.code },
+                { status: txResult.status }
+            );
+        }
 
         invalidatePortfolioMutationCaches();
 
-        // 3. Trigger Async Market Data Refresh
-        // We don't await this so the UI returns immediately
-        MarketDataService.refreshMarketData(canonicalSymbol).catch(err =>
+        // Trigger Async Market Data Refresh (do not await so UI returns immediately)
+        MarketDataService.refreshMarketData(canonicalSymbol).catch((err) =>
             console.error(`Background refresh failed for ${canonicalSymbol}:`, err)
         );
 
-        return NextResponse.json(activity);
+        return NextResponse.json(txResult.activity);
     } catch (error) {
+        const prismaCode = (error as { code?: string } | null)?.code;
+        if (prismaCode === 'P2034') {
+            return NextResponse.json(
+                { error: 'Concurrent portfolio update conflict. Please retry.' },
+                { status: 409 }
+            );
+        }
         console.error('Error creating activity:', error);
         return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });
     }
@@ -102,7 +258,6 @@ export async function GET(request: Request) {
     if (!authResult.authorized) {
         return authResult.response;
     }
-
 
     try {
         const { searchParams } = new URL(request.url);
