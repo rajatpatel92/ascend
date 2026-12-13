@@ -178,7 +178,7 @@ export default function CustomThemeStudio({
     onBack,
     onSaved,
 }: CustomThemeStudioProps) {
-    const { font, density, radius, saveCustomTheme, applyPreviewTheme } = useTheme();
+    const { font, density, radius, motion, saveCustomTheme, applyPreviewTheme } = useTheme();
     const starter = initialTheme ?? THEME_PRESETS[2];
 
     const [draft, setDraft] = useState<DraftState>(() =>
@@ -219,6 +219,7 @@ export default function CustomThemeStudio({
             font: draft.font,
             density: draft.density,
             radius: draft.radius,
+            motion,
         });
         const selectedFont = FONT_CHOICES.find((f) => f.id === draft.font) ?? FONT_CHOICES[0];
         return {
@@ -226,7 +227,7 @@ export default function CustomThemeStudio({
             '--font-active-body': selectedFont.stack,
             '--font-active-display': selectedFont.stack,
         } as CSSProperties;
-    }, [draft, previewTokens]);
+    }, [draft, previewTokens, motion]);
 
     useEffect(() => {
         if (!previewFullApp) {

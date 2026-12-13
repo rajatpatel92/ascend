@@ -140,16 +140,17 @@
     padding-left: 0.9rem;
 }
 
-.link.active::before {
-    content: '';
+.activeBar {
     position: absolute;
     left: 4px;
-    top: 50%;
-    transform: translateY(-50%);
+    top: 0;
+    bottom: 0;
+    margin: auto 0;
     width: 3px;
     height: 18px;
     border-radius: 9999px;
     background-color: var(--primary);
+    pointer-events: none;
 }
 
 :global([data-theme='dark']) .link {
@@ -166,7 +167,7 @@
     color: var(--primary-text);
 }
 
-:global([data-theme='dark']) .link.active::before {
+:global([data-theme='dark']) .activeBar {
     background-color: var(--primary);
 }
 
@@ -473,7 +474,7 @@
         padding-left: 0.5rem;
     }
 
-    .sidebar.collapsed .link.active::before {
+    .sidebar.collapsed .activeBar {
         display: none;
     }
 
@@ -621,7 +622,13 @@
 }
 
 @media (max-width: 768px) and (prefers-reduced-motion: reduce) {
-    .sidebar {
+    :global(:root:not([data-motion='standard'])) .sidebar {
+        transition: none;
+    }
+}
+
+@media (max-width: 768px) {
+    :global(:root[data-motion='reduced']) .sidebar {
         transition: none;
     }
 }

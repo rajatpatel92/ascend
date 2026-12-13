@@ -12,6 +12,7 @@ import {
 } from 'react-icons/md';
 import { useTheme } from '@/context/ThemeContext';
 import { THEME_PRESETS, type ThemeMode } from '@/lib/themes';
+import { PopoverShell } from './MotionPrimitives';
 import styles from './ThemeQuickSwitcher.module.css';
 
 interface ThemeQuickSwitcherProps {
@@ -101,101 +102,100 @@ export default function ThemeQuickSwitcher({
                 )}
             </button>
 
-            {open && (
-                <div
-                    role="dialog"
-                    aria-label="Quick theme switcher"
-                    className={`${styles.popover} ${collapsed ? styles.popoverCollapsed : ''}`}
-                >
-                    <div className={styles.popoverHeader}>
-                        <span className={styles.popoverTitle}>Theme &amp; Appearance</span>
-                        <span className={styles.polarityTag}>
-                            {mode === 'system' ? `Auto · ${theme}` : theme}
-                        </span>
-                    </div>
-
-                    <div className={styles.modeGroup} role="group" aria-label="Color mode">
-                        {modes.map((m) => (
-                            <button
-                                key={m.id}
-                                type="button"
-                                className={styles.modePill}
-                                aria-pressed={mode === m.id}
-                                onClick={() => setMode(m.id)}
-                            >
-                                {m.icon}
-                                <span>{m.label}</span>
-                            </button>
-                        ))}
-                    </div>
-
-                    <div className={styles.listSection}>
-                        <div className={styles.sectionLabel}>Presets</div>
-                        {THEME_PRESETS.map((preset) => {
-                            const active = resolvedThemeId === preset.id;
-                            return (
-                                <button
-                                    key={preset.id}
-                                    type="button"
-                                    className={`${styles.themeOption} ${active ? styles.themeOptionActive : ''}`}
-                                    aria-pressed={active}
-                                    onClick={() => setActiveTheme(preset.id)}
-                                >
-                                    <span className={styles.optionLeft}>
-                                        <span
-                                            className={styles.optionSwatch}
-                                            style={{ backgroundColor: preset.colors.primary }}
-                                            aria-hidden="true"
-                                        />
-                                        <span className={styles.optionName}>{preset.name}</span>
-                                    </span>
-                                    {active && <MdCheck size={14} aria-hidden="true" />}
-                                </button>
-                            );
-                        })}
-
-                        {preference.customThemes.length > 0 && (
-                            <>
-                                <div className={styles.sectionLabel}>Custom</div>
-                                {preference.customThemes.map((custom) => {
-                                    const active = resolvedThemeId === custom.id;
-                                    return (
-                                        <button
-                                            key={custom.id}
-                                            type="button"
-                                            className={`${styles.themeOption} ${active ? styles.themeOptionActive : ''}`}
-                                            aria-pressed={active}
-                                            onClick={() => setActiveTheme(custom.id)}
-                                        >
-                                            <span className={styles.optionLeft}>
-                                                <span
-                                                    className={styles.optionSwatch}
-                                                    style={{ backgroundColor: custom.colors.primary }}
-                                                    aria-hidden="true"
-                                                />
-                                                <span className={styles.optionName}>{custom.name}</span>
-                                            </span>
-                                            {active && <MdCheck size={14} aria-hidden="true" />}
-                                        </button>
-                                    );
-                                })}
-                            </>
-                        )}
-                    </div>
-
-                    <Link
-                        href="/settings/appearance"
-                        className={styles.studioLink}
-                        onClick={() => {
-                            setOpen(false);
-                            onNavigate?.();
-                        }}
-                    >
-                        <MdTune size={15} aria-hidden="true" />
-                        <span>Open Theme Studio</span>
-                    </Link>
+            <PopoverShell
+                isOpen={open}
+                role="dialog"
+                ariaLabel="Quick theme switcher"
+                className={`${styles.popover} ${collapsed ? styles.popoverCollapsed : ''}`}
+            >
+                <div className={styles.popoverHeader}>
+                    <span className={styles.popoverTitle}>Theme &amp; Appearance</span>
+                    <span className={styles.polarityTag}>
+                        {mode === 'system' ? `Auto · ${theme}` : theme}
+                    </span>
                 </div>
-            )}
+
+                <div className={styles.modeGroup} role="group" aria-label="Color mode">
+                    {modes.map((m) => (
+                        <button
+                            key={m.id}
+                            type="button"
+                            className={styles.modePill}
+                            aria-pressed={mode === m.id}
+                            onClick={() => setMode(m.id)}
+                        >
+                            {m.icon}
+                            <span>{m.label}</span>
+                        </button>
+                    ))}
+                </div>
+
+                <div className={styles.listSection}>
+                    <div className={styles.sectionLabel}>Presets</div>
+                    {THEME_PRESETS.map((preset) => {
+                        const active = resolvedThemeId === preset.id;
+                        return (
+                            <button
+                                key={preset.id}
+                                type="button"
+                                className={`${styles.themeOption} ${active ? styles.themeOptionActive : ''}`}
+                                aria-pressed={active}
+                                onClick={() => setActiveTheme(preset.id)}
+                            >
+                                <span className={styles.optionLeft}>
+                                    <span
+                                        className={styles.optionSwatch}
+                                        style={{ backgroundColor: preset.colors.primary }}
+                                        aria-hidden="true"
+                                    />
+                                    <span className={styles.optionName}>{preset.name}</span>
+                                </span>
+                                {active && <MdCheck size={14} aria-hidden="true" />}
+                            </button>
+                        );
+                    })}
+
+                    {preference.customThemes.length > 0 && (
+                        <>
+                            <div className={styles.sectionLabel}>Custom</div>
+                            {preference.customThemes.map((custom) => {
+                                const active = resolvedThemeId === custom.id;
+                                return (
+                                    <button
+                                        key={custom.id}
+                                        type="button"
+                                        className={`${styles.themeOption} ${active ? styles.themeOptionActive : ''}`}
+                                        aria-pressed={active}
+                                        onClick={() => setActiveTheme(custom.id)}
+                                    >
+                                        <span className={styles.optionLeft}>
+                                            <span
+                                                className={styles.optionSwatch}
+                                                style={{ backgroundColor: custom.colors.primary }}
+                                                aria-hidden="true"
+                                            />
+                                            <span className={styles.optionName}>{custom.name}</span>
+                                        </span>
+                                        {active && <MdCheck size={14} aria-hidden="true" />}
+                                    </button>
+                                );
+                            })}
+                        </>
+                    )}
+                </div>
+
+                <Link
+                    href="/settings/appearance"
+                    className={styles.studioLink}
+                    onClick={() => {
+                        setOpen(false);
+                        onNavigate?.();
+                    }}
+                >
+                    <MdTune size={15} aria-hidden="true" />
+                    <span>Open Theme Studio</span>
+                </Link>
+            </PopoverShell>
         </div>
     );
 }

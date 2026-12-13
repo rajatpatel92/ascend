@@ -14,7 +14,10 @@ import {
 import { useCurrency } from '@/context/CurrencyContext';
 import { useDate } from '@/context/DateContext';
 import { useTheme } from '@/context/ThemeContext';
+import { CHART_ANIMATION_DURATION } from '@/lib/motion';
 import { useLiveSync } from '@/hooks/useLiveSync';
+import { SlidingIndicator } from './MotionPrimitives';
+import Skeleton from './Skeleton';
 import DateInput from './DateInput';
 import styles from './PortfolioChart.module.css';
 
@@ -48,7 +51,8 @@ function getRangeLabel(r: string): string {
 export default function StockChart({ data, currency: assetCurrency, avgPriceHistory, symbol }: StockChartProps) {
     const { format, convert } = useCurrency();
     const { formatDate } = useDate();
-    const { resolvedTokens } = useTheme();
+    const { resolvedTokens, resolvedMotion } = useTheme();
+    const chartAnimationActive = resolvedMotion !== 'reduced';
     const [range, setRange] = useState('1M');
     const [customStart, setCustomStart] = useState('');
     const [customEnd, setCustomEnd] = useState('');
@@ -244,7 +248,13 @@ export default function StockChart({ data, currency: assetCurrency, avgPriceHist
                                         className={`${styles.rangeButton} ${range === r ? styles.active : ''}`}
                                         onClick={() => setRange(r)}
                                     >
-                                        {r}
+                                        {range === r && (
+                                            <SlidingIndicator
+                                                layoutId="stock-chart-range-pill"
+                                                className={styles.rangePillBg}
+                                            />
+                                        )}
+                                        <span className={styles.rangeLabel}>{r}</span>
                                     </button>
                                 ))}
                                 <button
@@ -253,7 +263,13 @@ export default function StockChart({ data, currency: assetCurrency, avgPriceHist
                                     className={`${styles.rangeButton} ${range === 'CUSTOM' ? styles.active : ''}`}
                                     onClick={() => setRange('CUSTOM')}
                                 >
-                                    Custom
+                                    {range === 'CUSTOM' && (
+                                        <SlidingIndicator
+                                            layoutId="stock-chart-range-pill"
+                                            className={styles.rangePillBg}
+                                        />
+                                    )}
+                                    <span className={styles.rangeLabel}>Custom</span>
                                 </button>
                             </div>
                         </div>
@@ -347,7 +363,11 @@ export default function StockChart({ data, currency: assetCurrency, avgPriceHist
             </div>
 
             <div className={styles.chartWrapper} style={{ position: 'relative' }}>
-                {loadingIntraday && <div className={styles.loading}>Loading intraday data...</div>}
+                {loadingIntraday && (
+                    <div className={styles.loading} role="status" aria-label="Loading intraday data">
+                        <Skeleton variant="rect" width="100%" height="100%" />
+                    </div>
+                )}
                 {!loadingIntraday && chartData.length === 0 && (
                     <div className={styles.emptyOverlay}>
                         No historical price data available for this range
@@ -423,6 +443,8 @@ export default function StockChart({ data, currency: assetCurrency, avgPriceHist
                                 fillOpacity={1}
                                 fill="url(#stockPriceGradient)"
                                 name="Price"
+                                isAnimationActive={chartAnimationActive}
+                                animationDuration={CHART_ANIMATION_DURATION}
                             />
 
                             {hasAvgCost && (
@@ -433,6 +455,8 @@ export default function StockChart({ data, currency: assetCurrency, avgPriceHist
                                     strokeWidth={2}
                                     dot={false}
                                     name="avgPrice"
+                                    isAnimationActive={chartAnimationActive}
+                                    animationDuration={CHART_ANIMATION_DURATION}
                                 />
                             )}
                         </AreaChart>

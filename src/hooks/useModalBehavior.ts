@@ -8,10 +8,13 @@ interface ModalBehaviorOptions {
     disabled?: boolean;
 }
 
+let activeScrollLocks = 0;
+let savedBodyOverflow = '';
+
 /**
  * Shared accessibility and interaction behavior for custom dialog overlays:
  * - Escape key closes the modal (unless disabled)
- * - Body scroll is locked while open and restored on unmount
+ * - Body scroll is locked while open and restored cleanly when all modals close
  * - Backdrop click only closes if both pointerdown and pointerup occur on the overlay
  */
 export function useModalBehavior({ isOpen, onClose, disabled = false }: ModalBehaviorOptions) {
@@ -25,8 +28,11 @@ export function useModalBehavior({ isOpen, onClose, disabled = false }: ModalBeh
     useEffect(() => {
         if (!isOpen) return;
 
-        const prevOverflow = document.body.style.overflow;
-        document.body.style.overflow = 'hidden';
+        if (activeScrollLocks === 0) {
+            savedBodyOverflow = document.body.style.overflow;
+            document.body.style.overflow = 'hidden';
+        }
+        activeScrollLocks += 1;
 
         const handleKeyDown = (event: KeyboardEvent) => {
             if (event.key === 'Escape' && !disabled) {
@@ -37,7 +43,10 @@ export function useModalBehavior({ isOpen, onClose, disabled = false }: ModalBeh
 
         document.addEventListener('keydown', handleKeyDown);
         return () => {
-            document.body.style.overflow = prevOverflow;
+            activeScrollLocks = Math.max(0, activeScrollLocks - 1);
+            if (activeScrollLocks === 0) {
+                document.body.style.overflow = savedBodyOverflow;
+            }
             document.removeEventListener('keydown', handleKeyDown);
         };
     }, [isOpen, disabled]);

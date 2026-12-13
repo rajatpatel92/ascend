@@ -4,6 +4,7 @@ import { useId, useState } from 'react';
 import styles from './SidebarOwnerSnapshot.module.css';
 import { useCurrency } from '@/context/CurrencyContext';
 import { useOwnerSnapshot } from '@/hooks/useOwnerSnapshot';
+import { AnimatedNumber } from './MotionPrimitives';
 import {
     OWNER_SNAPSHOT_RANGES,
     RANGE_DISPLAY_LABELS,
@@ -256,7 +257,10 @@ export default function SidebarOwnerSnapshot({
                                                 {owner.name}
                                             </div>
                                             <div className={styles.mobileNetWorth}>
-                                                {formatMoneyCompact(owner.netWorth)}
+                                                <AnimatedNumber
+                                                    value={owner.netWorth}
+                                                    format={formatMoneyCompact}
+                                                />
                                             </div>
                                         </div>
 
@@ -364,7 +368,9 @@ export default function SidebarOwnerSnapshot({
                         aria-expanded={!ownersCollapsed}
                         title={ownersCollapsed ? 'Expand owner breakdown' : 'Collapse owner breakdown'}
                     >
-                        <span>{formatMoneyCompact(data.total.netWorth)}</span>
+                        <span>
+                            <AnimatedNumber value={data.total.netWorth} format={formatMoneyCompact} />
+                        </span>
                         <span className={styles.chevron} aria-hidden="true">
                             {ownersCollapsed ? '▸' : '▾'}
                         </span>

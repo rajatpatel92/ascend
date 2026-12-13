@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useSession } from 'next-auth/react';
@@ -19,6 +19,7 @@ import {
     getVisibleSettingsSections,
     type SettingsSectionId,
 } from '@/lib/settings-nav';
+import { BottomSheetShell } from '@/components/MotionPrimitives';
 import styles from './layout.module.css';
 
 interface SessionUser {
@@ -47,19 +48,6 @@ export default function SettingsLayout({ children }: { children: React.ReactNode
 
     const visibleSections = getVisibleSettingsSections(role);
     const activeSection = getActiveSettingsSection(pathname);
-
-    useEffect(() => {
-        if (!sheetOpen) return;
-
-        const handleKeyDown = (e: KeyboardEvent) => {
-            if (e.key === 'Escape') {
-                setSheetOpen(false);
-            }
-        };
-
-        document.addEventListener('keydown', handleKeyDown);
-        return () => document.removeEventListener('keydown', handleKeyDown);
-    }, [sheetOpen]);
 
     return (
         <div className={styles.container}>
@@ -93,57 +81,50 @@ export default function SettingsLayout({ children }: { children: React.ReactNode
 
             <div className={styles.content}>{children}</div>
 
-            {sheetOpen && (
-                <div
-                    className={styles.sheetBackdrop}
-                    onClick={() => setSheetOpen(false)}
-                    role="dialog"
-                    aria-modal="true"
-                    aria-label="Settings sections"
-                >
-                    <div
-                        className={styles.sheetPanel}
-                        onClick={(e) => e.stopPropagation()}
+            <BottomSheetShell
+                isOpen={sheetOpen}
+                onClose={() => setSheetOpen(false)}
+                backdropClassName={styles.sheetBackdrop}
+                panelClassName={styles.sheetPanel}
+                ariaLabel="Settings sections"
+            >
+                <div className={styles.sheetHeader}>
+                    <span className={styles.sheetTitle}>Settings Sections</span>
+                    <button
+                        type="button"
+                        className={styles.sheetCloseBtn}
+                        onClick={() => setSheetOpen(false)}
                     >
-                        <div className={styles.sheetHeader}>
-                            <span className={styles.sheetTitle}>Settings Sections</span>
-                            <button
-                                type="button"
-                                className={styles.sheetCloseBtn}
+                        Done
+                    </button>
+                </div>
+
+                <nav className={styles.sheetList} aria-label="Settings section picker">
+                    {visibleSections.map((section) => {
+                        const isActive = section.id === activeSection.id;
+                        return (
+                            <Link
+                                key={section.href}
+                                href={section.href}
+                                className={`${styles.sheetItem} ${isActive ? styles.sheetItemActive : ''}`}
+                                aria-current={isActive ? 'page' : undefined}
                                 onClick={() => setSheetOpen(false)}
                             >
-                                Done
-                            </button>
-                        </div>
-
-                        <nav className={styles.sheetList} aria-label="Settings section picker">
-                            {visibleSections.map((section) => {
-                                const isActive = section.id === activeSection.id;
-                                return (
-                                    <Link
-                                        key={section.href}
-                                        href={section.href}
-                                        className={`${styles.sheetItem} ${isActive ? styles.sheetItemActive : ''}`}
-                                        aria-current={isActive ? 'page' : undefined}
-                                        onClick={() => setSheetOpen(false)}
-                                    >
-                                        <div className={styles.sheetItemLeft}>
-                                            <span className={styles.sheetItemIcon}>
-                                                {SECTION_ICONS[section.id]}
-                                            </span>
-                                            <span className={styles.sheetItemText}>
-                                                <span className={styles.sheetItemName}>{section.name}</span>
-                                                <span className={styles.sheetItemDesc}>{section.description}</span>
-                                            </span>
-                                        </div>
-                                        {isActive && <MdCheck size={18} className={styles.sheetCheck} aria-hidden="true" />}
-                                    </Link>
-                                );
-                            })}
-                        </nav>
-                    </div>
-                </div>
-            )}
+                                <div className={styles.sheetItemLeft}>
+                                    <span className={styles.sheetItemIcon}>
+                                        {SECTION_ICONS[section.id]}
+                                    </span>
+                                    <span className={styles.sheetItemText}>
+                                        <span className={styles.sheetItemName}>{section.name}</span>
+                                        <span className={styles.sheetItemDesc}>{section.description}</span>
+                                    </span>
+                                </div>
+                                {isActive && <MdCheck size={18} className={styles.sheetCheck} aria-hidden="true" />}
+                            </Link>
+                        );
+                    })}
+                </nav>
+            </BottomSheetShell>
         </div>
     );
 }

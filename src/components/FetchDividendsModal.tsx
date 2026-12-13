@@ -7,6 +7,7 @@ import { MdCalendarMonth, MdVisibility, MdVisibilityOff } from 'react-icons/md';
 import { useCurrency } from '@/context/CurrencyContext';
 import { useDate } from '@/context/DateContext';
 import { useModalBehavior } from '@/hooks/useModalBehavior';
+import { ModalShell } from './MotionPrimitives';
 import styles from './ActivitiesModal.module.css';
 
 type DividendStep = 'SELECTION' | 'SCANNING' | 'RESULTS';
@@ -120,8 +121,6 @@ export default function FetchDividendsModal({ isOpen, onClose, onSuccess }: Fetc
         () => foundDividends.filter((d) => d.isHidden).length,
         [foundDividends]
     );
-
-    if (!isOpen) return null;
 
     const handleScanDividends = async () => {
         if (selectedScanSymbols.size === 0) return;
@@ -313,17 +312,14 @@ export default function FetchDividendsModal({ isOpen, onClose, onSuccess }: Fetc
         selectableDisplayed.every((d) => reinvestSelection.has(getDivKey(d)));
 
     return (
-        <div
-            className={styles.overlay}
+        <ModalShell
+            isOpen={isOpen}
+            overlayClassName={styles.overlay}
+            panelClassName={`${styles.modal} ${step === 'RESULTS' ? styles.modalXl : styles.modalLg}`}
             onPointerDown={handleOverlayPointerDown}
             onPointerUp={handleOverlayPointerUp}
+            ariaLabelledBy="fetch-dividends-title"
         >
-            <div
-                className={`${styles.modal} ${step === 'RESULTS' ? styles.modalXl : styles.modalLg}`}
-                role="dialog"
-                aria-modal="true"
-                aria-labelledby="fetch-dividends-title"
-            >
                 <div className={styles.header}>
                     <div className={styles.headerTitleGroup}>
                         <span className={styles.headerIcon} aria-hidden="true">
@@ -832,7 +828,6 @@ export default function FetchDividendsModal({ isOpen, onClose, onSuccess }: Fetc
                         </div>
                     </div>
                 )}
-            </div>
-        </div>
+        </ModalShell>
     );
 }

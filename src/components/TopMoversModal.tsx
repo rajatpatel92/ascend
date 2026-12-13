@@ -1,10 +1,39 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 'use client';
 
-import { useState, useMemo, useEffect, useRef } from 'react';
+import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import styles from './TopMoversModal.module.css';
 import { useCurrency } from '@/context/CurrencyContext';
 import Link from 'next/link';
+
+let cachedDisplayTransitionSupport: boolean | undefined;
+
+function canTransitionDisplay(): boolean {
+    if (cachedDisplayTransitionSupport !== undefined) return cachedDisplayTransitionSupport;
+    if (
+        typeof window === 'undefined' ||
+        !window.CSS?.supports?.('transition-behavior', 'allow-discrete') ||
+        !document.body
+    ) {
+        return false;
+    }
+    const probe = document.createElement('div');
+    probe.style.cssText = 'transition: display 1s allow-discrete !important; display: block;';
+    document.body.appendChild(probe);
+    const initialDisplay = getComputedStyle(probe).display;
+    probe.style.display = 'none';
+    cachedDisplayTransitionSupport = initialDisplay === 'block' && getComputedStyle(probe).display === 'block';
+    probe.remove();
+    return cachedDisplayTransitionSupport;
+}
+
+function supportsTopLayerExit(): boolean {
+    return (
+        typeof window !== 'undefined' &&
+        Boolean(window.CSS?.supports?.('overlay', 'auto')) &&
+        canTransitionDisplay()
+    );
+}
 
 export type MoverPeriod = '1D' | '1W' | '1M' | 'YTD';
 
@@ -43,23 +72,73 @@ export default function TopMoversModal({
 }: TopMoversModalProps) {
     const { format, convert } = useCurrency();
     const dialogRef = useRef<HTMLDialogElement>(null);
+    const isClosingRef = useRef(false);
+    const [hasContent, setHasContent] = useState(isOpen);
     const [sortField, setSortField] = useState<SortField>('impactPercent');
     const [sortDirection, setSortDirection] = useState<SortDirection>('desc');
+
+    if (isOpen && !hasContent) {
+        setHasContent(true);
+    }
+    const shouldRenderContent = isOpen || hasContent;
+
+    const closeWithAnimation = useCallback(async (dialog: HTMLDialogElement) => {
+        if (!dialog.open || isClosingRef.current) return;
+        isClosingRef.current = true;
+
+        try {
+            if (!supportsTopLayerExit()) {
+                dialog.setAttribute('data-closing', '');
+                const animations = dialog.getAnimations({ subtree: true });
+                if (animations.length > 0) {
+                    await Promise.race([
+                        Promise.allSettled(animations.map((a) => a.finished)),
+                        new Promise((resolve) => setTimeout(resolve, 400)),
+                    ]);
+                }
+                if (!dialog.hasAttribute('data-closing')) return;
+                dialog.removeAttribute('data-closing');
+            }
+
+            if (dialog.open) {
+                dialog.close();
+            }
+        } finally {
+            isClosingRef.current = false;
+        }
+    }, []);
 
     useEffect(() => {
         const dialog = dialogRef.current;
         if (!dialog) return;
 
-        if (isOpen && !dialog.open) {
-            dialog.showModal();
-        } else if (!isOpen && dialog.open) {
-            dialog.close();
+        if (isOpen) {
+            isClosingRef.current = false;
+            dialog.removeAttribute('data-closing');
+            if (!dialog.open) {
+                dialog.showModal();
+            }
+        } else if (dialog.open) {
+            void closeWithAnimation(dialog);
         }
-    }, [isOpen]);
+    }, [isOpen, closeWithAnimation]);
 
     useEffect(() => {
         const dialog = dialogRef.current;
-        if (!dialog || ('closedBy' in HTMLDialogElement.prototype)) return;
+        if (!dialog) return;
+
+        const handleCancel = (e: Event) => {
+            e.preventDefault();
+            onClose();
+        };
+
+        dialog.addEventListener('cancel', handleCancel);
+        return () => dialog.removeEventListener('cancel', handleCancel);
+    }, [onClose]);
+
+    useEffect(() => {
+        const dialog = dialogRef.current;
+        if (!dialog) return;
 
         const isOutside = (e: PointerEvent) => {
             const rect = dialog.getBoundingClientRect();
@@ -77,7 +156,7 @@ export default function TopMoversModal({
         };
         const onPointerUp = (e: PointerEvent) => {
             if (pressedOutside && isOutside(e)) {
-                dialog.close();
+                onClose();
             }
             pressedOutside = false;
         };
@@ -88,9 +167,10 @@ export default function TopMoversModal({
             dialog.removeEventListener('pointerdown', onPointerDown);
             dialog.removeEventListener('pointerup', onPointerUp);
         };
-    }, []);
+    }, [onClose]);
 
     const sortedConstituents = useMemo(() => {
+        if (!shouldRenderContent) return [];
         const baseVal = portfolioTotalValue > 0 ? portfolioTotalValue : 1;
 
         const data = constituents
@@ -160,7 +240,7 @@ export default function TopMoversModal({
             if (valA > valB) return sortDirection === 'asc' ? 1 : -1;
             return 0;
         });
-    }, [constituents, sortField, sortDirection, portfolioTotalValue, period, convert]);
+    }, [shouldRenderContent, constituents, sortField, sortDirection, portfolioTotalValue, period, convert]);
 
     const handleSort = (field: SortField) => {
         if (sortField === field) {
@@ -192,13 +272,18 @@ export default function TopMoversModal({
         return styles.neutral;
     };
 
+    const handleDialogClose = useCallback(() => {
+        setHasContent(false);
+        onClose();
+    }, [onClose]);
+
     return (
         <dialog
             ref={dialogRef}
             aria-labelledby="top-movers-dialog-title"
-            {...({ closedby: 'any' } as any)}
+            {...({ closedby: 'closerequest' } as any)}
             className={styles.modal}
-            onClose={onClose}
+            onClose={handleDialogClose}
         >
             <div className={styles.header}>
                 <h2 id="top-movers-dialog-title" className={styles.title}>
@@ -214,7 +299,7 @@ export default function TopMoversModal({
                 </button>
             </div>
 
-            {isOpen && (
+            {shouldRenderContent && (
                 <div className={styles.content}>
                     <table className={styles.tableContainer}>
                         <thead>

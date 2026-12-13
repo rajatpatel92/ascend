@@ -105,6 +105,7 @@ test('/api/user/theme allows VIEWER to read, sanitize, and persist per-user them
                 darkPresetId: 'bloomberg-amber',
                 font: 'mono',
                 density: 'compact',
+                motion: 'reduced',
                 customThemes: [
                     {
                         id: 'amber-pro',
@@ -129,6 +130,7 @@ test('/api/user/theme allows VIEWER to read, sanitize, and persist per-user them
     assert.equal(putBody.preference.activeThemeId, 'bloomberg-amber');
     assert.equal(putBody.preference.font, 'mono');
     assert.equal(putBody.preference.density, 'compact');
+    assert.equal(putBody.preference.motion, 'reduced');
     assert.match(putBody.preference.customThemes[0].colors.primary, /^#[0-9a-f]{6}$/);
     assert.ok(store.has('user_theme_v1:viewer-42'));
 
@@ -136,7 +138,19 @@ test('/api/user/theme allows VIEWER to read, sanitize, and persist per-user them
     assert.equal(getRes.status, 200);
     const getBody = await getRes.json();
     assert.equal(getBody.preference.activeThemeId, 'bloomberg-amber');
+    assert.equal(getBody.preference.motion, 'reduced');
     assert.equal(getBody.preference.updatedAt, 99999);
+
+    const badMotionRes = await PUT(
+        new Request('http://localhost/api/user/theme', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ mode: 'dark', motion: 'invalid-value' }),
+        }),
+    );
+    assert.equal(badMotionRes.status, 200);
+    const badMotionBody = await badMotionRes.json();
+    assert.equal(badMotionBody.preference.motion, 'system');
 });
 
 test('/api/user/theme rejects oversized (>32KB) and invalid JSON payloads with 400', async () => {

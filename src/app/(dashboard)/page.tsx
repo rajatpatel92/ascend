@@ -20,6 +20,7 @@ import PerformanceChart from '@/components/PerformanceChart';
 import TopMovers from '@/components/TopMovers';
 import DividendSummary from '@/components/DividendSummary';
 import DashboardSkeleton from '@/components/DashboardSkeleton';
+import { StaggerGroup, StaggerItem, SlidingIndicator, TabPanelTransition, AnimatedNumber } from '@/components/MotionPrimitives';
 import SidebarOwnerSnapshot from '@/components/SidebarOwnerSnapshot';
 
 interface AllocationItem {
@@ -628,14 +629,17 @@ export default function Dashboard() {
         </div>
       </header>
 
-      <div className={styles.dashboardGrid}>
+      <StaggerGroup className={styles.dashboardGrid}>
         {/* Tier 1: Executive Wealth Strip */}
-        <section className={styles.executiveGrid} aria-label="Portfolio summary metrics">
+        <StaggerItem>
+          <section className={styles.executiveGrid} aria-label="Portfolio summary metrics">
           {/* Card 1: Net Worth Hero Card */}
           <div className={styles.heroCard}>
             <div className={styles.heroTop}>
               <div className={styles.heroLabel}>Total Net Worth</div>
-              <div className={styles.heroValue}>{format(totalValue)}</div>
+              <div className={styles.heroValue}>
+                <AnimatedNumber value={totalValue} format={format} />
+              </div>
               <div className={styles.heroChange}>
                 <span>{isPositive ? '▲' : '▼'}</span>
                 <span>{format(Math.abs(dayChange))} ({Math.abs(dayChangePercent).toFixed(2)}%)</span>
@@ -673,7 +677,10 @@ export default function Dashboard() {
             </div>
 
             <div className={`${styles.kpiValue} ${isTotalGrowthPositive ? styles.positiveText : styles.negativeText}`}>
-              {totalGrowth >= 0 ? '+' : ''}{format(totalGrowth)}
+              <AnimatedNumber
+                value={totalGrowth}
+                format={(n) => `${n >= 0 ? '+' : ''}${format(n)}`}
+              />
             </div>
 
             <div className={styles.kpiFooter}>
@@ -747,7 +754,7 @@ export default function Dashboard() {
             </div>
 
             <div className={styles.kpiValue}>
-              {format(metrics.projectedDividends)}
+              <AnimatedNumber value={metrics.projectedDividends} format={format} />
               <span className={styles.kpiUnit}>/ yr</span>
             </div>
 
@@ -766,11 +773,13 @@ export default function Dashboard() {
             </div>
           </div>
         </section>
+        </StaggerItem>
 
         {/* Mobile Household Net Worth Strip */}
         <SidebarOwnerSnapshot variant="mobile-strip" />
 
         {/* Tier 2: Unified Portfolio Performance & Evolution Card */}
+        <StaggerItem>
         <section className={styles.chartSection} aria-label="Portfolio performance and value history">
           <PerformanceChart
             range={range}
@@ -785,8 +794,10 @@ export default function Dashboard() {
             filterAccountTypes={globalFilters?.accountTypes}
           />
         </section>
+        </StaggerItem>
 
         {/* Tier 3: 3-Column Portfolio Pulse Row */}
+        <StaggerItem>
         <section className={styles.pulseGrid} aria-label="Portfolio pulse insights">
           <TopMovers
             constituents={summary.constituents}
@@ -825,15 +836,22 @@ export default function Dashboard() {
                       onClick={() => setAllocTab(tab.id)}
                     >
                       {tab.label}
+                      {selected && (
+                        <SlidingIndicator
+                          layoutId="dashboard-alloc-tab"
+                          className={styles.allocTabIndicator}
+                        />
+                      )}
                     </button>
                   );
                 })}
               </div>
             </div>
 
-            <div
+            <TabPanelTransition
+              panelKey={allocTab}
               role="tabpanel"
-              aria-labelledby={`alloc-snap-tab-${allocTab}`}
+              ariaLabelledBy={`alloc-snap-tab-${allocTab}`}
               tabIndex={0}
               className={styles.allocPanel}
             >
@@ -902,7 +920,7 @@ export default function Dashboard() {
                   No allocation breakdown available for this view
                 </div>
               )}
-            </div>
+            </TabPanelTransition>
           </div>
 
           <DividendSummary
@@ -914,7 +932,8 @@ export default function Dashboard() {
             constituents={summary.constituents}
           />
         </section>
-      </div>
+        </StaggerItem>
+      </StaggerGroup>
     </div>
   );
 }

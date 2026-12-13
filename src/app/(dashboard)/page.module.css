@@ -166,6 +166,16 @@
   cursor: not-allowed;
 }
 
+:global(:root:not([data-motion='reduced'])) .refreshBtn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :global(:root:not([data-motion='standard'])) .refreshBtn:active:not(:disabled) {
+    transform: none;
+  }
+}
+
 .spinIcon {
   animation: spinRefresh 0.9s linear infinite;
 }
@@ -195,6 +205,10 @@
   flex-direction: column;
   gap: 1.5rem;
   width: 100%;
+  min-width: 0;
+}
+
+.dashboardGrid > * {
   min-width: 0;
 }
 
@@ -435,11 +449,13 @@
 .splitCapital {
   background: var(--primary);
   height: 100%;
+  transition: width var(--motion-slow, 280ms) var(--ease-standard, cubic-bezier(0.22, 1, 0.36, 1));
 }
 
 .splitDividends {
   background: var(--success);
   height: 100%;
+  transition: width var(--motion-slow, 280ms) var(--ease-standard, cubic-bezier(0.22, 1, 0.36, 1));
 }
 
 .progressTrack {
@@ -454,6 +470,7 @@
   height: 100%;
   border-radius: 9999px;
   background: linear-gradient(90deg, #10b981, #34d399);
+  transition: width var(--motion-slow, 280ms) var(--ease-standard, cubic-bezier(0.22, 1, 0.36, 1));
 }
 
 .kpiSubRow {
@@ -611,15 +628,19 @@
   color: var(--primary-text);
 }
 
-.allocTabBtn[aria-selected="true"]::after {
-  content: "";
+.allocTabIndicator {
   position: absolute;
-  inset: auto 0 0;
-  border-block-end: 2px solid var(--primary);
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  border-radius: 9999px;
+  background-color: var(--primary);
+  pointer-events: none;
 }
 
-:global([data-theme='dark']) .allocTabBtn[aria-selected="true"]::after {
-  border-block-end-color: var(--primary);
+:global([data-theme='dark']) .allocTabIndicator {
+  background-color: var(--primary);
 }
 
 .allocPanel {
@@ -648,6 +669,7 @@
 .stackedSegment {
   height: 100%;
   min-width: 3px;
+  transition: width var(--motion-slow, 280ms) var(--ease-standard, cubic-bezier(0.22, 1, 0.36, 1));
 }
 
 .allocList {
@@ -731,6 +753,7 @@
 .allocBarFill {
   height: 100%;
   border-radius: 9999px;
+  transition: width var(--motion-slow, 280ms) var(--ease-standard, cubic-bezier(0.22, 1, 0.36, 1));
 }
 
 .allocFooterNote {

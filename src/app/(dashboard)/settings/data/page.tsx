@@ -6,6 +6,7 @@ import { useSession } from 'next-auth/react';
 import { SUPPORTED_CURRENCIES } from '@/lib/currencies';
 import { useLiveSync } from '@/hooks/useLiveSync';
 import { emitLiveSyncEvent, ensureMarketSyncConvergence } from '@/lib/live-sync';
+import { CollapsibleBanner } from '@/components/MotionPrimitives';
 import {
     MdAccountBalanceWallet,
     MdAdd,
@@ -644,7 +645,7 @@ export default function MasterDataSettingsPage() {
 
     return (
         <div className={styles.stack}>
-            {errorBanner && (
+            <CollapsibleBanner isVisible={Boolean(errorBanner)}>
                 <div role="alert" className={styles.errorBanner}>
                     <span>{errorBanner}</span>
                     <button
@@ -656,9 +657,9 @@ export default function MasterDataSettingsPage() {
                         <MdClose size={18} aria-hidden="true" />
                     </button>
                 </div>
-            )}
+            </CollapsibleBanner>
 
-            {successBanner && (
+            <CollapsibleBanner isVisible={Boolean(successBanner)}>
                 <div role="status" className={styles.successBanner}>
                     <span>{successBanner}</span>
                     <button
@@ -670,7 +671,7 @@ export default function MasterDataSettingsPage() {
                         <MdClose size={18} aria-hidden="true" />
                     </button>
                 </div>
-            )}
+            </CollapsibleBanner>
 
             {/* Market Data Sync Console Card */}
             <section className={styles.card} aria-label="Market data synchronization">

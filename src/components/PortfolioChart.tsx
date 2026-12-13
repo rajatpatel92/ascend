@@ -13,6 +13,10 @@ import {
 import styles from './PortfolioChart.module.css';
 import { useCurrency } from '@/context/CurrencyContext';
 import { useDate } from '@/context/DateContext';
+import { useTheme } from '@/context/ThemeContext';
+import { CHART_ANIMATION_DURATION } from '@/lib/motion';
+import { SlidingIndicator } from './MotionPrimitives';
+import Skeleton from './Skeleton';
 import DateInput from './DateInput';
 import { useLiveSync } from '@/hooks/useLiveSync';
 
@@ -55,6 +59,8 @@ export default function PortfolioChart({
     const loadedViewKeyRef = useRef<string | null>(null);
     const { format, currency } = useCurrency();
     const { formatDate } = useDate();
+    const { resolvedMotion } = useTheme();
+    const chartAnimationActive = resolvedMotion !== 'reduced';
 
     useLiveSync({
         enabled: !externalData,
@@ -204,14 +210,26 @@ export default function PortfolioChart({
                                         className={`${styles.rangeButton} ${range === r ? styles.active : ''}`}
                                         onClick={() => setRange(r)}
                                     >
-                                        {r}
+                                        {range === r && (
+                                            <SlidingIndicator
+                                                layoutId="portfolio-chart-range-pill"
+                                                className={styles.rangePillBg}
+                                            />
+                                        )}
+                                        <span className={styles.rangeLabel}>{r}</span>
                                     </button>
                                 ))}
                                 <button
                                     className={`${styles.rangeButton} ${range === 'CUSTOM' ? styles.active : ''}`}
                                     onClick={() => setRange('CUSTOM')}
                                 >
-                                    Custom
+                                    {range === 'CUSTOM' && (
+                                        <SlidingIndicator
+                                            layoutId="portfolio-chart-range-pill"
+                                            className={styles.rangePillBg}
+                                        />
+                                    )}
+                                    <span className={styles.rangeLabel}>Custom</span>
                                 </button>
                             </div>
                         </div>
@@ -249,7 +267,11 @@ export default function PortfolioChart({
             </div>
 
             <div className={styles.chartWrapper} style={{ position: 'relative' }}>
-                {loading && <div className={styles.loading}>Loading...</div>}
+                {loading && (
+                    <div className={styles.loading} role="status" aria-label="Loading chart data">
+                        <Skeleton variant="rect" width="100%" height="100%" />
+                    </div>
+                )}
                 {!loading && chartData.length === 0 && (
                     <div style={{
                         position: 'absolute',
@@ -318,6 +340,8 @@ export default function PortfolioChart({
                             strokeWidth={1.5}
                             fillOpacity={1}
                             fill="url(#colorValue)"
+                            isAnimationActive={chartAnimationActive}
+                            animationDuration={CHART_ANIMATION_DURATION}
                         />
                     </AreaChart>
                 </ResponsiveContainer>

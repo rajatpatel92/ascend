@@ -56,6 +56,7 @@
 }
 
 .rangeBtn {
+    position: relative;
     padding: 0.35rem 0.72rem;
     border: none;
     background: transparent;
@@ -64,7 +65,7 @@
     font-weight: 600;
     color: #475569;
     cursor: pointer;
-    transition: color 0.15s ease, background-color 0.15s ease;
+    transition: color 0.15s ease;
 }
 
 :global([data-theme='dark']) .rangeBtn {
@@ -85,13 +86,26 @@
 }
 
 .rangeBtnActive {
-    background: var(--card-bg);
     color: var(--primary-text);
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
 }
 
 :global([data-theme='dark']) .rangeBtnActive {
     color: var(--primary-text);
+}
+
+.rangePillBg {
+    position: absolute;
+    inset: 0;
+    border-radius: 0.5rem;
+    background: var(--card-bg);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+    z-index: 0;
+    pointer-events: none;
+}
+
+.pillLabel {
+    position: relative;
+    z-index: 1;
 }
 
 .mobileRangeWrap {
@@ -452,15 +466,19 @@
     color: var(--primary-text);
 }
 
-.tabBtn[aria-selected="true"]::after {
-    content: "";
+.tabIndicator {
     position: absolute;
-    inset: auto 0 0;
-    border-block-end: 2px solid var(--primary);
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 2px;
+    border-radius: 9999px;
+    background-color: var(--primary);
+    pointer-events: none;
 }
 
-:global([data-theme='dark']) .tabBtn[aria-selected="true"]::after {
-    border-block-end-color: var(--primary);
+:global([data-theme='dark']) .tabIndicator {
+    background-color: var(--primary);
 }
 
 .evolutionMetaStrip {
@@ -615,6 +633,7 @@
 }
 
 .filterButton {
+    position: relative;
     background: transparent;
     border: none;
     border-radius: 0.45rem;
@@ -623,7 +642,7 @@
     font-weight: 600;
     color: #475569;
     cursor: pointer;
-    transition: color 0.15s ease, background-color 0.15s ease;
+    transition: color 0.15s ease;
 }
 
 :global([data-theme='dark']) .filterButton {
@@ -644,13 +663,21 @@
 }
 
 .filterButtonActive {
-    background: var(--card-bg);
     color: var(--primary-text);
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
 }
 
 :global([data-theme='dark']) .filterButtonActive {
     color: var(--primary-text);
+}
+
+.filterPillBg {
+    position: absolute;
+    inset: 0;
+    border-radius: 0.45rem;
+    background: var(--card-bg);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+    z-index: 0;
+    pointer-events: none;
 }
 
 .subChartBody {

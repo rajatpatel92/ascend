@@ -1,9 +1,13 @@
 'use client';
 
-import { useState, useEffect, useCallback, useRef, useSyncExternalStore } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useSession, signOut } from 'next-auth/react';
+import { AnimatePresence, m } from 'framer-motion';
+import { BACKDROP_VARIANTS, createSidebarNavVariants } from '@/lib/motion';
+import { SlidingIndicator } from './MotionPrimitives';
+import { useTheme } from '@/context/ThemeContext';
 import styles from './Sidebar.module.css';
 import AscendLogo from './AscendLogo';
 import SidebarOwnerSnapshot from './SidebarOwnerSnapshot';
@@ -95,6 +99,16 @@ export default function Sidebar({
 }: SidebarProps = {}) {
     const pathname = usePathname();
     const { currency, setCurrency } = useCurrency();
+    const { resolvedMotion } = useTheme();
+    const reducedMotion = resolvedMotion === 'reduced';
+    const settingsNavVariants = useMemo(
+        () => createSidebarNavVariants(reducedMotion, 1),
+        [reducedMotion]
+    );
+    const mainNavVariants = useMemo(
+        () => createSidebarNavVariants(reducedMotion, -1),
+        [reducedMotion]
+    );
     const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
     const [isCollapsed, setIsCollapsed] = useState(false);
     const [browsingAppNav, setBrowsingAppNav] = useState(false);
@@ -117,7 +131,6 @@ export default function Sidebar({
         try {
             const saved = localStorage.getItem(SIDEBAR_COLLAPSE_KEY);
             if (saved === 'true') {
-                // eslint-disable-next-line react-hooks/set-state-in-effect
                 setIsCollapsed(true);
             }
         } catch {
@@ -233,13 +246,20 @@ export default function Sidebar({
             )}
 
             {/* Overlay */}
-            {resolvedOpen && (
-                <div
-                    className={styles.overlay}
-                    onClick={() => setDrawerOpen(false)}
-                    aria-hidden="true"
-                />
-            )}
+            <AnimatePresence>
+                {resolvedOpen && (
+                    <m.div
+                        key="sidebar-overlay"
+                        className={styles.overlay}
+                        variants={BACKDROP_VARIANTS}
+                        initial="initial"
+                        animate="animate"
+                        exit="exit"
+                        onClick={() => setDrawerOpen(false)}
+                        aria-hidden="true"
+                    />
+                )}
+            </AnimatePresence>
 
             <aside
                 ref={asideRef}
@@ -280,93 +300,123 @@ export default function Sidebar({
                     </button>
                 </div>
 
-                {showSettingsNav ? (
-                    <nav className={styles.nav} aria-label="Settings navigation">
-                        <div className={styles.navSection}>
-                            <button
-                                type="button"
-                                className={styles.backToAppBtn}
-                                onClick={() => setBrowsingAppNav(true)}
-                                title={collapsedDesktop ? 'Back to App navigation' : undefined}
-                                aria-label="Back to App navigation"
-                            >
-                                <span className={styles.iconWrapper}>
-                                    <MdArrowBack size={17} aria-hidden="true" />
-                                </span>
-                                <span className={styles.backToAppLabel}>Back to App</span>
-                            </button>
-                        </div>
+                <AnimatePresence mode="wait" initial={false}>
+                    {showSettingsNav ? (
+                        <m.nav
+                            key="settings-nav"
+                            className={styles.nav}
+                            aria-label="Settings navigation"
+                            variants={settingsNavVariants}
+                            initial="initial"
+                            animate="animate"
+                            exit="exit"
+                        >
+                            <div className={styles.navSection}>
+                                <button
+                                    type="button"
+                                    className={styles.backToAppBtn}
+                                    onClick={() => setBrowsingAppNav(true)}
+                                    title={collapsedDesktop ? 'Back to App navigation' : undefined}
+                                    aria-label="Back to App navigation"
+                                >
+                                    <span className={styles.iconWrapper}>
+                                        <MdArrowBack size={17} aria-hidden="true" />
+                                    </span>
+                                    <span className={styles.backToAppLabel}>Back to App</span>
+                                </button>
+                            </div>
 
-                        <div className={styles.navSection}>
-                            <div className={styles.sectionTitle}>Settings</div>
-                            {settingsSections.map((item) => {
-                                const isActive =
-                                    pathname === item.href ||
-                                    (item.href !== '/settings' && Boolean(pathname?.startsWith(`${item.href}/`)));
-
-                                return (
-                                    <Link
-                                        key={item.href}
-                                        href={item.href}
-                                        className={`${styles.link} ${isActive ? styles.active : ''}`}
-                                        onClick={() => {
-                                            setBrowsingAppNav(false);
-                                            setDrawerOpen(false);
-                                        }}
-                                        title={collapsedDesktop ? item.name : undefined}
-                                        aria-current={isActive ? 'page' : undefined}
-                                    >
-                                        <span className={styles.iconWrapper}>{SETTINGS_ICON_MAP[item.id]}</span>
-                                        <span className={styles.linkLabel}>{item.name}</span>
-                                    </Link>
-                                );
-                            })}
-                        </div>
-                    </nav>
-                ) : (
-                    <nav className={styles.nav} aria-label="Main navigation">
-                        {sections.map((section) => (
-                            <div key={section.title} className={styles.navSection}>
-                                <div className={styles.sectionTitle}>{section.title}</div>
-                                {section.items.map((item) => {
-                                    const isActive = item.exact
-                                        ? pathname === item.href
-                                        : pathname === item.href || Boolean(pathname?.startsWith(`${item.href}/`));
-                                    const isSettingsItem = item.href === '/settings';
+                            <div className={styles.navSection}>
+                                <div className={styles.sectionTitle}>Settings</div>
+                                {settingsSections.map((item) => {
+                                    const isActive =
+                                        pathname === item.href ||
+                                        (item.href !== '/settings' && Boolean(pathname?.startsWith(`${item.href}/`)));
 
                                     return (
                                         <Link
                                             key={item.href}
                                             href={item.href}
                                             className={`${styles.link} ${isActive ? styles.active : ''}`}
-                                            onClick={(e) => {
-                                                if (isSettingsItem && inSettingsRoute) {
-                                                    e.preventDefault();
-                                                    setBrowsingAppNav(false);
-                                                    return;
-                                                }
+                                            onClick={() => {
                                                 setBrowsingAppNav(false);
                                                 setDrawerOpen(false);
                                             }}
                                             title={collapsedDesktop ? item.name : undefined}
                                             aria-current={isActive ? 'page' : undefined}
                                         >
-                                            <span className={styles.iconWrapper}>{item.icon}</span>
-                                            <span className={styles.linkLabel}>{item.name}</span>
-                                            {isSettingsItem && (
-                                                <MdChevronRight
-                                                    size={16}
-                                                    className={styles.linkTrailingIcon}
-                                                    aria-hidden="true"
+                                            {isActive && (
+                                                <SlidingIndicator
+                                                    layoutId="sidebar-settings-active-bar"
+                                                    className={styles.activeBar}
                                                 />
                                             )}
+                                            <span className={styles.iconWrapper}>{SETTINGS_ICON_MAP[item.id]}</span>
+                                            <span className={styles.linkLabel}>{item.name}</span>
                                         </Link>
                                     );
                                 })}
                             </div>
-                        ))}
-                    </nav>
-                )}
+                        </m.nav>
+                    ) : (
+                        <m.nav
+                            key="main-nav"
+                            className={styles.nav}
+                            aria-label="Main navigation"
+                            variants={mainNavVariants}
+                            initial="initial"
+                            animate="animate"
+                            exit="exit"
+                        >
+                            {sections.map((section) => (
+                                <div key={section.title} className={styles.navSection}>
+                                    <div className={styles.sectionTitle}>{section.title}</div>
+                                    {section.items.map((item) => {
+                                        const isActive = item.exact
+                                            ? pathname === item.href
+                                            : pathname === item.href || Boolean(pathname?.startsWith(`${item.href}/`));
+                                        const isSettingsItem = item.href === '/settings';
+
+                                        return (
+                                            <Link
+                                                key={item.href}
+                                                href={item.href}
+                                                className={`${styles.link} ${isActive ? styles.active : ''}`}
+                                                onClick={(e) => {
+                                                    if (isSettingsItem && inSettingsRoute) {
+                                                        e.preventDefault();
+                                                        setBrowsingAppNav(false);
+                                                        return;
+                                                    }
+                                                    setBrowsingAppNav(false);
+                                                    setDrawerOpen(false);
+                                                }}
+                                                title={collapsedDesktop ? item.name : undefined}
+                                                aria-current={isActive ? 'page' : undefined}
+                                            >
+                                                {isActive && (
+                                                    <SlidingIndicator
+                                                        layoutId="sidebar-main-active-bar"
+                                                        className={styles.activeBar}
+                                                    />
+                                                )}
+                                                <span className={styles.iconWrapper}>{item.icon}</span>
+                                                <span className={styles.linkLabel}>{item.name}</span>
+                                                {isSettingsItem && (
+                                                    <MdChevronRight
+                                                        size={16}
+                                                        className={styles.linkTrailingIcon}
+                                                        aria-hidden="true"
+                                                    />
+                                                )}
+                                            </Link>
+                                        );
+                                    })}
+                                </div>
+                            ))}
+                        </m.nav>
+                    )}
+                </AnimatePresence>
 
                 <SidebarOwnerSnapshot collapsed={collapsedDesktop} />
 

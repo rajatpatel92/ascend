@@ -15,6 +15,9 @@ import {
     Cell
 } from 'recharts';
 import styles from '../page.module.css';
+import { useTheme } from '@/context/ThemeContext';
+import { CHART_ANIMATION_DURATION } from '@/lib/motion';
+import { SlidingIndicator } from '@/components/MotionPrimitives';
 import {
     buildGlidePathSeries,
     type PlannedRebalanceRow,
@@ -56,6 +59,8 @@ export default function RebalancerCharts({
     dimension = 'TICKER',
     formatCurrency
 }: RebalancerChartsProps) {
+    const { resolvedMotion } = useTheme();
+    const chartAnimationActive = resolvedMotion !== 'reduced';
     const [activeTab, setActiveTab] = useState<ChartTab>('allocation');
     const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
     const glideSchedule = useMemo(() => validateGlidePathSchedule(targets), [targets]);
@@ -176,6 +181,12 @@ export default function RebalancerCharts({
                                     onClick={() => setActiveTab(tab.id)}
                                 >
                                     {tab.label}
+                                    {selected && (
+                                        <SlidingIndicator
+                                            layoutId="rebalancer-chart-tab"
+                                            className={styles.tabIndicator}
+                                        />
+                                    )}
                                 </button>
                             );
                         })}
@@ -292,9 +303,9 @@ export default function RebalancerCharts({
                                         );
                                     }}
                                 />
-                                <Bar dataKey="currentPercent" name="Current %" fill="#2563eb" radius={[4, 4, 0, 0]} maxBarSize={24} />
-                                <Bar dataKey="targetPercent" name="Target %" fill="#10b981" radius={[4, 4, 0, 0]} maxBarSize={24} />
-                                <Bar dataKey="postTradePercent" name="Post-Trade %" fill="#f59e0b" radius={[4, 4, 0, 0]} maxBarSize={18} />
+                                <Bar dataKey="currentPercent" name="Current %" fill="#2563eb" radius={[4, 4, 0, 0]} maxBarSize={24} isAnimationActive={chartAnimationActive} animationDuration={CHART_ANIMATION_DURATION} />
+                                <Bar dataKey="targetPercent" name="Target %" fill="#10b981" radius={[4, 4, 0, 0]} maxBarSize={24} isAnimationActive={chartAnimationActive} animationDuration={CHART_ANIMATION_DURATION} />
+                                <Bar dataKey="postTradePercent" name="Post-Trade %" fill="#f59e0b" radius={[4, 4, 0, 0]} maxBarSize={18} isAnimationActive={chartAnimationActive} animationDuration={CHART_ANIMATION_DURATION} />
                             </BarChart>
                         </ResponsiveContainer>
                     )
@@ -355,7 +366,7 @@ export default function RebalancerCharts({
                                         );
                                     }}
                                 />
-                                <Bar dataKey="driftPercent" name="Drift %" radius={[4, 4, 4, 4]} maxBarSize={32}>
+                                <Bar dataKey="driftPercent" name="Drift %" radius={[4, 4, 4, 4]} maxBarSize={32} isAnimationActive={chartAnimationActive} animationDuration={CHART_ANIMATION_DURATION}>
                                     {driftChartData.map((entry) => {
                                         let fill = '#94a3b8';
                                         if (entry.driftPercent > tolerancePercent + 1e-9) fill = '#ef4444';
@@ -422,6 +433,8 @@ export default function RebalancerCharts({
                                         strokeWidth={2.25}
                                         dot={{ r: 3.5 }}
                                         activeDot={{ r: 5 }}
+                                        isAnimationActive={chartAnimationActive}
+                                        animationDuration={CHART_ANIMATION_DURATION}
                                     />
                                 ))}
                             </LineChart>

@@ -1,19 +1,33 @@
 /* Skeleton.module.css */
 .skeleton {
     background-color: var(--card-border);
+    background-image: linear-gradient(
+        90deg,
+        transparent 0%,
+        color-mix(in oklab, var(--hover-bg) 75%, var(--card-bg)) 50%,
+        transparent 100%
+    );
+    background-size: 200% 100%;
     border-radius: 0.25rem;
-    animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
 }
 
-@keyframes pulse {
+:global(:root:not([data-motion='reduced'])) .skeleton {
+    animation: shimmer 1.6s ease-in-out infinite;
+}
 
-    0%,
-    100% {
-        opacity: 1;
+@media (prefers-reduced-motion: reduce) {
+    :global(:root:not([data-motion='standard'])) .skeleton {
+        animation: none;
+    }
+}
+
+@keyframes shimmer {
+    0% {
+        background-position: 200% 0;
     }
 
-    50% {
-        opacity: .5;
+    100% {
+        background-position: -200% 0;
     }
 }
 

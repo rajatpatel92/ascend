@@ -5,6 +5,7 @@ import { signIn, useSession } from 'next-auth/react';
 import { useSearchParams } from 'next/navigation';
 import styles from './page.module.css';
 import AscendLogo from '@/components/AscendLogo';
+import { PageTransition } from '@/components/MotionPrimitives';
 import {
     REMEMBER_ME_STORAGE_KEY,
     getAuthReasonMessage,
@@ -67,7 +68,7 @@ function LoginForm() {
 
     return (
         <div className={styles.container}>
-            <div className={styles.card}>
+            <PageTransition className={styles.card}>
                 <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', marginBottom: '1.5rem', gap: '0.5rem' }}>
                     <AscendLogo size="lg" subtitle="Portfolio Manager" />
                 </div>
@@ -121,7 +122,7 @@ function LoginForm() {
                         {isSubmitting ? 'Signing In…' : 'Sign In'}
                     </button>
                 </form>
-            </div>
+            </PageTransition>
         </div>
     );
 }

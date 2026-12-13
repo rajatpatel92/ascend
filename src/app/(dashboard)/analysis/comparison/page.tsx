@@ -15,10 +15,14 @@ import {
 import { ClientCache } from '@/lib/client-cache';
 import { parseLocalDate } from '@/lib/date-utils';
 import ReportFilters, { FilterOptions } from '@/components/ReportFilters';
+import Skeleton from '@/components/Skeleton';
+import { FadeInContent, SlidingIndicator } from '@/components/MotionPrimitives';
 import usePersistentState from '@/hooks/usePersistentState';
 import { useLiveSync } from '@/hooks/useLiveSync';
 import { useCurrency } from '@/context/CurrencyContext';
 import { useDate } from '@/context/DateContext';
+import { useTheme } from '@/context/ThemeContext';
+import { CHART_ANIMATION_DURATION } from '@/lib/motion';
 import styles from './page.module.css';
 
 interface PortfolioPoint {
@@ -92,6 +96,8 @@ function computeMaxDrawdown(values: number[]): number {
 }
 
 export default function ComparePage() {
+    const { resolvedMotion } = useTheme();
+    const chartAnimationActive = resolvedMotion !== 'reduced';
     const [isLoading, setIsLoading] = useState(false);
     const [fetchError, setFetchError] = useState<string | null>(null);
     const [portfolioData, setPortfolioData] = useState<PortfolioPoint[]>([]);
@@ -500,6 +506,12 @@ export default function ComparePage() {
                                                 onClick={() => setChartMode(tab.id)}
                                             >
                                                 {tab.label}
+                                                {selected && (
+                                                    <SlidingIndicator
+                                                        layoutId="comparison-chart-tab"
+                                                        className={styles.tabIndicator}
+                                                    />
+                                                )}
                                             </button>
                                         );
                                     })}
@@ -516,7 +528,13 @@ export default function ComparePage() {
                                             className={`${styles.rangeBtn} ${timeRange === r ? styles.rangeBtnActive : ''}`}
                                             onClick={() => setTimeRange(r)}
                                         >
-                                            {r}
+                                            {timeRange === r && (
+                                                <SlidingIndicator
+                                                    layoutId="comparison-time-range"
+                                                    className={styles.rangePillBg}
+                                                />
+                                            )}
+                                            <span className={styles.pillLabel}>{r}</span>
                                         </button>
                                     ))}
                                 </div>
@@ -561,12 +579,17 @@ export default function ComparePage() {
                             tabIndex={0}
                             className={styles.chartWrapper}
                         >
-                            {isLoading && <div className={styles.loadingOverlay}>Calculating performance...</div>}
+                            {isLoading && (
+                                <div className={styles.loadingOverlay} role="status" aria-label="Calculating performance">
+                                    <Skeleton variant="rect" width="100%" height="100%" />
+                                </div>
+                            )}
                             {!isLoading && chartData.length === 0 && (
                                 <div className={styles.emptyChart}>No comparison data available for the selected range</div>
                             )}
 
-                            <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+                            <FadeInContent style={{ width: '100%', height: '100%' }}>
+                                <ResponsiveContainer width="100%" height="100%" minWidth={0}>
                                 {chartMode === 'spread' ? (
                                     <AreaChart data={chartData} margin={{ top: 10, right: 12, bottom: 0, left: 4 }}>
                                         <defs>
@@ -633,6 +656,8 @@ export default function ComparePage() {
                                             strokeWidth={2.25}
                                             fill="url(#alphaSpreadFill)"
                                             dot={false}
+                                            isAnimationActive={chartAnimationActive}
+                                            animationDuration={CHART_ANIMATION_DURATION}
                                         />
                                     </AreaChart>
                                 ) : (
@@ -712,6 +737,8 @@ export default function ComparePage() {
                                             strokeWidth={2.5}
                                             fill="url(#portfolioCompareFill)"
                                             dot={false}
+                                            isAnimationActive={chartAnimationActive}
+                                            animationDuration={CHART_ANIMATION_DURATION}
                                         />
                                         <Area
                                             type="monotone"
@@ -721,10 +748,13 @@ export default function ComparePage() {
                                             strokeWidth={2}
                                             fill="transparent"
                                             dot={false}
+                                            isAnimationActive={chartAnimationActive}
+                                            animationDuration={CHART_ANIMATION_DURATION}
                                         />
                                     </AreaChart>
                                 )}
-                            </ResponsiveContainer>
+                                </ResponsiveContainer>
+                            </FadeInContent>
                         </div>
                     </div>
 
@@ -753,6 +783,12 @@ export default function ComparePage() {
                                             onClick={() => setAttributionTab(tab.id)}
                                         >
                                             {tab.label}
+                                            {selected && (
+                                                <SlidingIndicator
+                                                    layoutId="comparison-attr-tab"
+                                                    className={styles.tabIndicator}
+                                                />
+                                            )}
                                         </button>
                                     );
                                 })}

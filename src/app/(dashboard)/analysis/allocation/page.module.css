@@ -142,15 +142,19 @@
     color: #60a5fa;
 }
 
-.tabBtn[aria-selected="true"]::after {
-    content: "";
+.tabIndicator {
     position: absolute;
-    inset: auto 0 0;
-    border-block-end: 2px solid var(--primary);
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 2px;
+    border-radius: 9999px;
+    background-color: var(--primary);
+    pointer-events: none;
 }
 
-:global([data-theme='dark']) .tabBtn[aria-selected="true"]::after {
-    border-block-end-color: #60a5fa;
+:global([data-theme='dark']) .tabIndicator {
+    background-color: #60a5fa;
 }
 
 .tabFilterDot {

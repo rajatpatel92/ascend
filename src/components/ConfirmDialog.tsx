@@ -3,6 +3,7 @@
 import { FaSpinner, FaTimes } from 'react-icons/fa';
 import { MdWarningAmber } from 'react-icons/md';
 import { useModalBehavior } from '@/hooks/useModalBehavior';
+import { ModalShell } from './MotionPrimitives';
 import styles from './ActivitiesModal.module.css';
 
 interface ConfirmDialogProps {
@@ -36,20 +37,15 @@ export default function ConfirmDialog({
         disabled: loading
     });
 
-    if (!isOpen) return null;
-
     return (
-        <div
-            className={styles.overlay}
+        <ModalShell
+            isOpen={isOpen}
+            overlayClassName={styles.overlay}
+            panelClassName={`${styles.modal} ${styles.modalSm}`}
             onPointerDown={handleOverlayPointerDown}
             onPointerUp={handleOverlayPointerUp}
+            ariaLabelledBy="confirm-dialog-title"
         >
-            <div
-                className={`${styles.modal} ${styles.modalSm}`}
-                role="dialog"
-                aria-modal="true"
-                aria-labelledby="confirm-dialog-title"
-            >
                 <div className={styles.header}>
                     <div className={styles.headerTitleGroup}>
                         <span
@@ -111,7 +107,6 @@ export default function ConfirmDialog({
                         </button>
                     </div>
                 </div>
-            </div>
-        </div>
+        </ModalShell>
     );
 }

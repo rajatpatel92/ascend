@@ -5,6 +5,7 @@ import Link from 'next/link';
 import styles from './page.module.css';
 import { useCurrency } from '@/context/CurrencyContext';
 import ReportFilters, { type FilterOptions } from '@/components/ReportFilters';
+import { FadeInContent, AnimatedNumber, SlidingIndicator, CollapsibleBanner } from '@/components/MotionPrimitives';
 import usePersistentState from '@/hooks/usePersistentState';
 import { useLiveSync } from '@/hooks/useLiveSync';
 import { emitLiveSyncEvent } from '@/lib/live-sync';
@@ -727,7 +728,7 @@ export default function RebalancerPage() {
                 </div>
             </header>
 
-            {errorBanner && (
+            <CollapsibleBanner isVisible={Boolean(errorBanner)}>
                 <div role="alert" className={styles.errorBanner}>
                     <span>{errorBanner}</span>
                     <button
@@ -739,9 +740,9 @@ export default function RebalancerPage() {
                         <MdClose size={18} aria-hidden="true" />
                     </button>
                 </div>
-            )}
+            </CollapsibleBanner>
 
-            {successBanner && (
+            <CollapsibleBanner isVisible={Boolean(successBanner)}>
                 <div role="status" className={styles.successBanner}>
                     <span>{successBanner}</span>
                     <button
@@ -753,7 +754,7 @@ export default function RebalancerPage() {
                         <MdClose size={18} aria-hidden="true" />
                     </button>
                 </div>
-            )}
+            </CollapsibleBanner>
 
             <div className={styles.pageGrid}>
                 {/* Expandable Target, Profile & Glide Path Studio */}
@@ -800,13 +801,15 @@ export default function RebalancerPage() {
                         </div>
                     </>
                 ) : (
-                    <>
+                    <FadeInContent className={styles.pageGrid}>
                         {/* Tier 1: 4-Card KPI Strip */}
                         <section className={styles.kpiStrip} aria-label="Rebalance summary metrics">
                             <article className={styles.heroCard}>
                                 <div className={styles.heroTop}>
                                     <span className={styles.heroLabel}>Evaluated Portfolio Value</span>
-                                    <div className={styles.heroValue}>{format(summary.totalValue)}</div>
+                                    <div className={styles.heroValue}>
+                                        <AnimatedNumber value={summary.totalValue} format={format} />
+                                    </div>
                                     <span className={styles.heroPill}>
                                         {actionableCount === 0
                                             ? `Balanced Within ±${tolerancePercent}%`
@@ -952,19 +955,31 @@ export default function RebalancerPage() {
                                                 <div className={styles.modeToggle} role="group" aria-label="Rebalance dimension">
                                                     <button
                                                         type="button"
-                                                        className={styles.modeBtn}
+                                                        className={`${styles.modeBtn} ${styles.modeBtnGliding}`}
                                                         aria-pressed={dimension === 'TICKER'}
                                                         onClick={() => setDimension('TICKER')}
                                                     >
-                                                        By Ticker
+                                                        {dimension === 'TICKER' && (
+                                                            <SlidingIndicator
+                                                                layoutId="rebalancer-dimension-toggle"
+                                                                className={styles.modePillBg}
+                                                            />
+                                                        )}
+                                                        <span className={styles.pillLabel}>By Ticker</span>
                                                     </button>
                                                     <button
                                                         type="button"
-                                                        className={styles.modeBtn}
+                                                        className={`${styles.modeBtn} ${styles.modeBtnGliding}`}
                                                         aria-pressed={dimension === 'CATEGORY'}
                                                         onClick={() => setDimension('CATEGORY')}
                                                     >
-                                                        By Asset Type
+                                                        {dimension === 'CATEGORY' && (
+                                                            <SlidingIndicator
+                                                                layoutId="rebalancer-dimension-toggle"
+                                                                className={styles.modePillBg}
+                                                            />
+                                                        )}
+                                                        <span className={styles.pillLabel}>By Asset Type</span>
                                                     </button>
                                                 </div>
                                             </fieldset>
@@ -975,19 +990,31 @@ export default function RebalancerPage() {
                                                 <div className={styles.modeToggle} role="group" aria-label="Rebalance execution mode">
                                                     <button
                                                         type="button"
-                                                        className={styles.modeBtn}
+                                                        className={`${styles.modeBtn} ${styles.modeBtnGliding}`}
                                                         aria-pressed={rebalanceMode === 'FULL'}
                                                         onClick={() => setRebalanceMode('FULL')}
                                                     >
-                                                        Full (Buy &amp; Sell)
+                                                        {rebalanceMode === 'FULL' && (
+                                                            <SlidingIndicator
+                                                                layoutId="rebalancer-mode-toggle"
+                                                                className={styles.modePillBg}
+                                                            />
+                                                        )}
+                                                        <span className={styles.pillLabel}>Full (Buy &amp; Sell)</span>
                                                     </button>
                                                     <button
                                                         type="button"
-                                                        className={styles.modeBtn}
+                                                        className={`${styles.modeBtn} ${styles.modeBtnGliding}`}
                                                         aria-pressed={rebalanceMode === 'BUY_ONLY'}
                                                         onClick={() => setRebalanceMode('BUY_ONLY')}
                                                     >
-                                                        Cash Inflow (Buy-Only)
+                                                        {rebalanceMode === 'BUY_ONLY' && (
+                                                            <SlidingIndicator
+                                                                layoutId="rebalancer-mode-toggle"
+                                                                className={styles.modePillBg}
+                                                            />
+                                                        )}
+                                                        <span className={styles.pillLabel}>Cash Inflow (Buy-Only)</span>
                                                     </button>
                                                 </div>
 
@@ -1053,19 +1080,31 @@ export default function RebalancerPage() {
                                                     <div className={styles.modeToggle} role="group" aria-label="Share quantity precision">
                                                         <button
                                                             type="button"
-                                                            className={styles.modeBtn}
+                                                            className={`${styles.modeBtn} ${styles.modeBtnGliding}`}
                                                             aria-pressed={!wholeShares}
                                                             onClick={() => setWholeShares(false)}
                                                         >
-                                                            Fractional
+                                                            {!wholeShares && (
+                                                                <SlidingIndicator
+                                                                    layoutId="rebalancer-shares-toggle"
+                                                                    className={styles.modePillBg}
+                                                                />
+                                                            )}
+                                                            <span className={styles.pillLabel}>Fractional</span>
                                                         </button>
                                                         <button
                                                             type="button"
-                                                            className={styles.modeBtn}
+                                                            className={`${styles.modeBtn} ${styles.modeBtnGliding}`}
                                                             aria-pressed={wholeShares}
                                                             onClick={() => setWholeShares(true)}
                                                         >
-                                                            Whole Shares
+                                                            {wholeShares && (
+                                                                <SlidingIndicator
+                                                                    layoutId="rebalancer-shares-toggle"
+                                                                    className={styles.modePillBg}
+                                                                />
+                                                            )}
+                                                            <span className={styles.pillLabel}>Whole Shares</span>
                                                         </button>
                                                     </div>
                                                 </div>
@@ -1148,7 +1187,13 @@ export default function RebalancerPage() {
                                                         aria-pressed={checklistFilter === tab.id}
                                                         onClick={() => setChecklistFilter(tab.id)}
                                                     >
-                                                        {tab.label}
+                                                        {checklistFilter === tab.id && (
+                                                            <SlidingIndicator
+                                                                layoutId="rebalancer-checklist-filter"
+                                                                className={styles.filterPillBg}
+                                                            />
+                                                        )}
+                                                        <span className={styles.pillLabel}>{tab.label}</span>
                                                     </button>
                                                 ))}
                                             </div>
@@ -1457,7 +1502,7 @@ export default function RebalancerPage() {
                                 </section>
                             </>
                         )}
-                    </>
+                    </FadeInContent>
                 )}
             </div>
         </div>

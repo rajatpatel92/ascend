@@ -6,6 +6,7 @@ import { MdAutorenew } from 'react-icons/md';
 import { useCurrency } from '@/context/CurrencyContext';
 import { useDate } from '@/context/DateContext';
 import { useModalBehavior } from '@/hooks/useModalBehavior';
+import { ModalShell } from './MotionPrimitives';
 import { ClientCache } from '@/lib/client-cache';
 import { formatQuantity } from '@/lib/format';
 import type { DripConfidence, DripMatchCandidate, DripScanSummary } from '@/lib/drip-migration';
@@ -191,23 +192,18 @@ export default function DripMigrationModal({
         }
     };
 
-    if (!isOpen) return null;
-
     const highCount = summary?.highCount ?? candidates.filter((c) => c.confidence === 'HIGH').length;
     const mediumCount = summary?.mediumCount ?? candidates.filter((c) => c.confidence === 'MEDIUM').length;
 
     return (
-        <div
-            className={modalStyles.overlay}
+        <ModalShell
+            isOpen={isOpen}
+            overlayClassName={modalStyles.overlay}
+            panelClassName={`${modalStyles.modal} ${modalStyles.modalXl}`}
             onPointerDown={handleOverlayPointerDown}
             onPointerUp={handleOverlayPointerUp}
+            ariaLabelledBy="drip-migration-title"
         >
-            <div
-                className={`${modalStyles.modal} ${modalStyles.modalXl}`}
-                role="dialog"
-                aria-modal="true"
-                aria-labelledby="drip-migration-title"
-            >
                 <div className={modalStyles.header}>
                     <div className={modalStyles.headerTitleGroup}>
                         <span className={`${modalStyles.headerIcon} ${styles.headerIconTeal}`} aria-hidden="true">
@@ -551,7 +547,6 @@ export default function DripMigrationModal({
                         )}
                     </div>
                 </div>
-            </div>
-        </div>
+        </ModalShell>
     );
 }

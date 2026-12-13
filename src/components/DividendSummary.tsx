@@ -5,6 +5,7 @@ import React, { useState, useMemo, useRef } from 'react';
 import styles from './DividendSummary.module.css';
 import { useCurrency } from '@/context/CurrencyContext';
 import { useDate } from '@/context/DateContext';
+import { SlidingIndicator, TabPanelTransition } from './MotionPrimitives';
 import Link from 'next/link';
 
 interface DividendSummaryProps {
@@ -141,6 +142,12 @@ export default function DividendSummary({
                                 {tab.count !== undefined && tab.count > 0 && (
                                     <span className={styles.tabBadge}>{tab.count}</span>
                                 )}
+                                {selected && (
+                                    <SlidingIndicator
+                                        layoutId="dividend-summary-tab"
+                                        className={styles.tabIndicator}
+                                    />
+                                )}
                             </button>
                         );
                     })}
@@ -153,9 +160,10 @@ export default function DividendSummary({
             </div>
 
             {activeTab === 'holdings' ? (
-                <div
+                <TabPanelTransition
+                    panelKey="holdings"
                     role="tabpanel"
-                    aria-labelledby="radar-tab-holdings"
+                    ariaLabelledBy="radar-tab-holdings"
                     tabIndex={0}
                     className={styles.panel}
                 >
@@ -205,11 +213,12 @@ export default function DividendSummary({
                     ) : (
                         <div className={styles.emptyState}>No active holdings match current filters</div>
                     )}
-                </div>
+                </TabPanelTransition>
             ) : (
-                <div
+                <TabPanelTransition
+                    panelKey="dividends"
                     role="tabpanel"
-                    aria-labelledby="radar-tab-dividends"
+                    ariaLabelledBy="radar-tab-dividends"
                     tabIndex={0}
                     className={styles.panel}
                 >
@@ -281,7 +290,7 @@ export default function DividendSummary({
                             <div className={styles.empty}>No upcoming dividends in the next 45 days</div>
                         )}
                     </div>
-                </div>
+                </TabPanelTransition>
             )}
         </div>
     );

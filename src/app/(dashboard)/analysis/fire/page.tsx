@@ -13,9 +13,12 @@ import {
 } from 'recharts';
 import { MdClose, MdTune } from 'react-icons/md';
 import { useCurrency } from '@/context/CurrencyContext';
+import { useTheme } from '@/context/ThemeContext';
+import { CHART_ANIMATION_DURATION } from '@/lib/motion';
 import usePersistentState from '@/hooks/usePersistentState';
 import { useLiveSync } from '@/hooks/useLiveSync';
 import ReportFilters, { type FilterOptions } from '@/components/ReportFilters';
+import { SlidingIndicator, TabPanelTransition, CollapsibleBanner } from '@/components/MotionPrimitives';
 import {
     calculateFilteredFireBaseline,
     type FirePortfolioSnapshot
@@ -60,6 +63,8 @@ function formatMonthYear(yearMonth: string): string {
 
 export default function FireAnalysisPage() {
     const { currency, convert, format, rates, loading: currencyLoading } = useCurrency();
+    const { resolvedMotion } = useTheme();
+    const chartAnimationActive = resolvedMotion !== 'reduced';
 
     // Theme awareness for chart grid/axis strokes
     const [isDark, setIsDark] = useState(false);
@@ -741,13 +746,13 @@ export default function FireAnalysisPage() {
                 </div>
             </header>
 
-            {fetchError && (
+            <CollapsibleBanner isVisible={Boolean(fetchError)}>
                 <div className={styles.errorBanner} role="alert">
                     <span>{fetchError}</span>
                 </div>
-            )}
+            </CollapsibleBanner>
 
-            {profileError && (
+            <CollapsibleBanner isVisible={Boolean(profileError)}>
                 <div className={styles.errorBanner} role="alert">
                     <span>{profileError}</span>
                     <button
@@ -759,9 +764,9 @@ export default function FireAnalysisPage() {
                         <MdClose size={18} aria-hidden="true" />
                     </button>
                 </div>
-            )}
+            </CollapsibleBanner>
 
-            {successBanner && (
+            <CollapsibleBanner isVisible={Boolean(successBanner)}>
                 <div className={styles.successBanner} role="status">
                     <span>{successBanner}</span>
                     <button
@@ -773,7 +778,7 @@ export default function FireAnalysisPage() {
                         <MdClose size={18} aria-hidden="true" />
                     </button>
                 </div>
-            )}
+            </CollapsibleBanner>
 
             <div className={styles.pageGrid}>
                 {/* Collapsible Simulation Parameters & Profile Studio */}
@@ -1012,6 +1017,12 @@ export default function FireAnalysisPage() {
                                         onClick={() => setActiveTab('chart')}
                                     >
                                         Projection Chart
+                                        {activeTab === 'chart' && (
+                                            <SlidingIndicator
+                                                layoutId="fire-view-tab"
+                                                className={styles.tabIndicator}
+                                            />
+                                        )}
                                     </button>
                                     <button
                                         ref={tableTabRef}
@@ -1024,6 +1035,12 @@ export default function FireAnalysisPage() {
                                         onClick={() => setActiveTab('table')}
                                     >
                                         Yearly Breakdown Table
+                                        {activeTab === 'table' && (
+                                            <SlidingIndicator
+                                                layoutId="fire-view-tab"
+                                                className={styles.tabIndicator}
+                                            />
+                                        )}
                                     </button>
                                 </div>
                             </div>
@@ -1055,7 +1072,7 @@ export default function FireAnalysisPage() {
                             tabIndex={activeTab === 'chart' ? 0 : undefined}
                         >
                             {activeTab === 'chart' && (
-                                <div className={styles.panelInner}>
+                                <TabPanelTransition panelKey="chart" className={styles.panelInner}>
                                     <div className={styles.chartWrap}>
                                         <ResponsiveContainer width="100%" height="100%" minWidth={0}>
                                             <BarChart
@@ -1133,6 +1150,8 @@ export default function FireAnalysisPage() {
                                                     stackId="wealth"
                                                     fill="#2563eb"
                                                     radius={[0, 0, 0, 0]}
+                                                    isAnimationActive={chartAnimationActive}
+                                                    animationDuration={CHART_ANIMATION_DURATION}
                                                 />
                                                 <Bar
                                                     dataKey="gains"
@@ -1140,11 +1159,13 @@ export default function FireAnalysisPage() {
                                                     stackId="wealth"
                                                     fill="#10b981"
                                                     radius={[3, 3, 0, 0]}
+                                                    isAnimationActive={chartAnimationActive}
+                                                    animationDuration={CHART_ANIMATION_DURATION}
                                                 />
                                             </BarChart>
                                         </ResponsiveContainer>
                                     </div>
-                                </div>
+                                </TabPanelTransition>
                             )}
                         </div>
 
@@ -1156,7 +1177,7 @@ export default function FireAnalysisPage() {
                             hidden={activeTab !== 'table'}
                         >
                             {activeTab === 'table' && (
-                                <div className={styles.panelInner}>
+                                <TabPanelTransition panelKey="table" className={styles.panelInner}>
                                     <div className={styles.tableToolbar}>
                                         <div className={styles.filterGroup} role="group" aria-label="Filter breakdown by phase">
                                             {(['ALL', 'Accumulation', 'Retirement'] as const).map((option) => (
@@ -1238,7 +1259,7 @@ export default function FireAnalysisPage() {
                                             </table>
                                         </div>
                                     </div>
-                                </div>
+                                </TabPanelTransition>
                             )}
                         </div>
                     </section>

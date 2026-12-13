@@ -20,12 +20,13 @@ import {
     MdSwapHoriz,
     MdUploadFile
 } from 'react-icons/md';
-import { FaSpinner } from 'react-icons/fa';
 import { useCurrency } from '@/context/CurrencyContext';
 import { useDate } from '@/context/DateContext';
 import { useLiveSync } from '@/hooks/useLiveSync';
 import { emitLiveSyncEvent } from '@/lib/live-sync';
 import DateInput from '@/components/DateInput';
+import Skeleton from '@/components/Skeleton';
+import { FadeInContent, CollapsibleBanner } from '@/components/MotionPrimitives';
 import ActivityFormModal from '@/components/ActivityFormModal';
 import FetchDividendsModal from '@/components/FetchDividendsModal';
 import BulkUploadModal from '@/components/BulkUploadModal';
@@ -617,7 +618,7 @@ export default function ActivitiesPage() {
             </header>
 
             {/* Feedback Banners */}
-            {errorBanner && (
+            <CollapsibleBanner isVisible={Boolean(errorBanner)}>
                 <div className={styles.errorBanner} role="alert">
                     <span>{errorBanner}</span>
                     <button
@@ -629,9 +630,9 @@ export default function ActivitiesPage() {
                         <MdClose size={18} aria-hidden="true" />
                     </button>
                 </div>
-            )}
+            </CollapsibleBanner>
 
-            {successBanner && (
+            <CollapsibleBanner isVisible={Boolean(successBanner)}>
                 <div className={styles.successBanner} role="status">
                     <span>{successBanner}</span>
                     <button
@@ -643,7 +644,7 @@ export default function ActivitiesPage() {
                         <MdClose size={18} aria-hidden="true" />
                     </button>
                 </div>
-            )}
+            </CollapsibleBanner>
 
             {/* Tier 1 Summary KPI Strip */}
             <section className={styles.kpiStrip} aria-label="Filtered activity summary">
@@ -964,9 +965,10 @@ export default function ActivitiesPage() {
                     </div>
 
                     {isLoading ? (
-                        <div className={styles.emptyState}>
-                            <FaSpinner className={styles.spinner} aria-hidden="true" />
-                            <p className={styles.emptyDesc}>Loading activities...</p>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem', padding: '0.75rem 0' }} role="status" aria-label="Loading activities">
+                            {[0, 1, 2, 3, 4, 5].map((i) => (
+                                <Skeleton key={i} variant="rect" width="100%" height={48} style={{ borderRadius: '0.65rem' }} />
+                            ))}
                         </div>
                     ) : paginatedActivities.length === 0 ? (
                         <div className={styles.emptyState}>
@@ -990,7 +992,7 @@ export default function ActivitiesPage() {
                             )}
                         </div>
                     ) : (
-                        <>
+                        <FadeInContent>
                             {/* Desktop Table */}
                             <div className={styles.tableContainer}>
                                 <table className={styles.table}>
@@ -1230,8 +1232,8 @@ export default function ActivitiesPage() {
                                         </article>
                                     );
                                 })}
-                            </div>
-                        </>
+                                </div>
+                        </FadeInContent>
                     )}
 
                     {/* Pagination */}
@@ -1323,54 +1325,63 @@ export default function ActivitiesPage() {
                 }}
             />
 
-            {showImportModal && (
-                <BulkUploadModal
-                    onClose={() => setShowImportModal(false)}
-                    onSuccess={(importedCount) => {
-                        setShowImportModal(false);
-                        setSuccessBanner(
-                            importedCount
-                                ? `Imported ${importedCount} ${importedCount === 1 ? 'activity' : 'activities'}.`
-                                : 'Activities imported successfully.'
-                        );
-                    }}
-                />
-            )}
+            <AnimatePresence>
+                {showImportModal && (
+                    <BulkUploadModal
+                        key="bulk-upload-modal"
+                        onClose={() => setShowImportModal(false)}
+                        onSuccess={(importedCount) => {
+                            setShowImportModal(false);
+                            setSuccessBanner(
+                                importedCount
+                                    ? `Imported ${importedCount} ${importedCount === 1 ? 'activity' : 'activities'}.`
+                                    : 'Activities imported successfully.'
+                            );
+                        }}
+                    />
+                )}
+            </AnimatePresence>
 
-            {showBulkEditModal && (
-                <BulkEditModal
-                    count={selectedActivities.size}
-                    selectedIds={Array.from(selectedActivities)}
-                    uniqueSymbolsCount={selectedUniqueSymbolsCount}
-                    onClose={() => setShowBulkEditModal(false)}
-                    onSuccess={(updatedCount) => {
-                        setShowBulkEditModal(false);
-                        setSelectedActivities(new Set());
-                        setSuccessBanner(
-                            `Updated ${updatedCount ?? selectedActivities.size} ${(updatedCount ?? selectedActivities.size) === 1 ? 'activity' : 'activities'}.`
-                        );
-                        void fetchActivities();
-                        notifyActivitiesChanged('activities-bulk-updated');
-                    }}
-                />
-            )}
+            <AnimatePresence>
+                {showBulkEditModal && (
+                    <BulkEditModal
+                        key="bulk-edit-modal"
+                        count={selectedActivities.size}
+                        selectedIds={Array.from(selectedActivities)}
+                        uniqueSymbolsCount={selectedUniqueSymbolsCount}
+                        onClose={() => setShowBulkEditModal(false)}
+                        onSuccess={(updatedCount) => {
+                            setShowBulkEditModal(false);
+                            setSelectedActivities(new Set());
+                            setSuccessBanner(
+                                `Updated ${updatedCount ?? selectedActivities.size} ${(updatedCount ?? selectedActivities.size) === 1 ? 'activity' : 'activities'}.`
+                            );
+                            void fetchActivities();
+                            notifyActivitiesChanged('activities-bulk-updated');
+                        }}
+                    />
+                )}
+            </AnimatePresence>
 
-            {showTransferModal && (
-                <TransferAccountsModal
-                    onClose={() => setShowTransferModal(false)}
-                    onSuccess={(transferredCount) => {
-                        setShowTransferModal(false);
-                        setAccountsRefreshKey((prev) => prev + 1);
-                        setSuccessBanner(
-                            transferredCount
-                                ? `Transferred ${transferredCount} ${transferredCount === 1 ? 'holding' : 'holdings'} successfully.`
-                                : 'Account transfer completed successfully.'
-                        );
-                        void fetchActivities();
-                        notifyActivitiesChanged('accounts-transferred');
-                    }}
-                />
-            )}
+            <AnimatePresence>
+                {showTransferModal && (
+                    <TransferAccountsModal
+                        key="transfer-accounts-modal"
+                        onClose={() => setShowTransferModal(false)}
+                        onSuccess={(transferredCount) => {
+                            setShowTransferModal(false);
+                            setAccountsRefreshKey((prev) => prev + 1);
+                            setSuccessBanner(
+                                transferredCount
+                                    ? `Transferred ${transferredCount} ${transferredCount === 1 ? 'holding' : 'holdings'} successfully.`
+                                    : 'Account transfer completed successfully.'
+                            );
+                            void fetchActivities();
+                            notifyActivitiesChanged('accounts-transferred');
+                        }}
+                    />
+                )}
+            </AnimatePresence>
 
             <ConfirmDialog
                 isOpen={Boolean(deleteTarget)}

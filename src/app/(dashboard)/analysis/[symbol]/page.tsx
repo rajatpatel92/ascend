@@ -13,6 +13,7 @@ import { ClientCache } from '@/lib/client-cache';
 import { emitLiveSyncEvent } from '@/lib/live-sync';
 import StockChart from '@/components/StockChart';
 import SymbolSkeleton from '@/components/SymbolSkeleton';
+import { FadeInContent, SlidingIndicator, TabPanelTransition, AnimatedNumber, CollapsibleBanner } from '@/components/MotionPrimitives';
 import ActivityFormModal from '@/components/ActivityFormModal';
 import type { ActivityFormPreset } from '@/components/AddActivityForm';
 import { ACTIVE_QUANTITY_EPSILON } from '@/lib/activity-helpers';
@@ -586,7 +587,7 @@ function AnalysisContent() {
     };
 
     return (
-        <div className={styles.container}>
+        <FadeInContent className={styles.container}>
             <div className={styles.backLinkContainer}>
                 <Link href={backHref} className={styles.backLink} onClick={handleBack}>
                     <MdArrowBack size={16} />
@@ -656,7 +657,7 @@ function AnalysisContent() {
                 )}
             </header>
 
-            {actionSuccess && (
+            <CollapsibleBanner isVisible={Boolean(actionSuccess)}>
                 <div className={styles.successBanner} role="status">
                     <span>{actionSuccess}</span>
                     <button
@@ -668,7 +669,7 @@ function AnalysisContent() {
                         <MdClose size={18} aria-hidden="true" />
                     </button>
                 </div>
-            )}
+            </CollapsibleBanner>
 
             <div className={styles.tablistBar}>
                 <div
@@ -689,6 +690,12 @@ function AnalysisContent() {
                         onClick={() => setActiveTab('overview')}
                     >
                         Overview
+                        {activeTab === 'overview' && (
+                            <SlidingIndicator
+                                layoutId="symbol-detail-tab"
+                                className={styles.tabIndicator}
+                            />
+                        )}
                     </button>
                     <button
                         ref={el => { tabRefs.current[1] = el; }}
@@ -703,15 +710,22 @@ function AnalysisContent() {
                     >
                         Activities
                         <span className={styles.tabCount}>{data.activities.length}</span>
+                        {activeTab === 'activities' && (
+                            <SlidingIndicator
+                                layoutId="symbol-detail-tab"
+                                className={styles.tabIndicator}
+                            />
+                        )}
                     </button>
                 </div>
             </div>
 
             {activeTab === 'overview' && (
-                <div
+                <TabPanelTransition
+                    panelKey="overview"
                     role="tabpanel"
                     id="symbol-panel-overview"
-                    aria-labelledby="symbol-tab-overview"
+                    ariaLabelledBy="symbol-tab-overview"
                     className={styles.content}
                 >
                     {/* Tier 1: Executive Wealth Strip */}
@@ -720,7 +734,10 @@ function AnalysisContent() {
                             <div className={styles.heroTop}>
                                 <span className={styles.heroLabel}>Position Value</span>
                                 <div className={styles.heroValue}>
-                                    {format(convert(data.stats.currentValue, data.currency))}
+                                    <AnimatedNumber
+                                        value={convert(data.stats.currentValue, data.currency)}
+                                        format={format}
+                                    />
                                 </div>
                                 <div className={styles.heroChange}>
                                     <span>{isPositive ? '▲ +' : '▼ '}{format(convert(data.stats.absoluteReturn, data.currency))}</span>
@@ -1254,14 +1271,15 @@ function AnalysisContent() {
                             </section>
                         )}
                     </div>
-                </div>
+                </TabPanelTransition>
             )}
 
             {activeTab === 'activities' && (
-                <div
+                <TabPanelTransition
+                    panelKey="activities"
                     role="tabpanel"
                     id="symbol-panel-activities"
-                    aria-labelledby="symbol-tab-activities"
+                    ariaLabelledBy="symbol-tab-activities"
                     className={styles.content}
                 >
                     <section className={styles.tableCard}>
@@ -1444,7 +1462,7 @@ function AnalysisContent() {
                             </table>
                         </div>
                     </section>
-                </div>
+                </TabPanelTransition>
             )}
 
             <ActivityFormModal
@@ -1477,7 +1495,7 @@ function AnalysisContent() {
                     });
                 }}
             />
-        </div>
+        </FadeInContent>
     );
 }
 

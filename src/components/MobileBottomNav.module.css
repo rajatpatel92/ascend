@@ -66,16 +66,17 @@
         font-weight: 600;
     }
 
-    .navItem.active::before {
-        content: '';
+    .activeBar {
         position: absolute;
         top: 2px;
-        left: 50%;
-        transform: translateX(-50%);
+        left: 0;
+        right: 0;
+        margin: 0 auto;
         width: 20px;
         height: 2.5px;
         border-radius: 9999px;
         background-color: var(--primary);
+        pointer-events: none;
     }
 
     :global([data-theme='dark']) .navItem.active {
@@ -83,7 +84,7 @@
         background-color: var(--primary-soft);
     }
 
-    :global([data-theme='dark']) .navItem.active::before {
+    :global([data-theme='dark']) .activeBar {
         background-color: var(--primary);
     }
 
@@ -148,12 +149,23 @@
 }
 
 @media (max-width: 768px) and (prefers-reduced-motion: reduce) {
-    .navItem,
-    .quickAddButton {
+    :global(:root:not([data-motion='standard'])) .navItem,
+    :global(:root:not([data-motion='standard'])) .quickAddButton {
         transition: none;
     }
 
-    .quickAddButton:active {
+    :global(:root:not([data-motion='standard'])) .quickAddButton:active {
+        transform: none;
+    }
+}
+
+@media (max-width: 768px) {
+    :global(:root[data-motion='reduced']) .navItem,
+    :global(:root[data-motion='reduced']) .quickAddButton {
+        transition: none;
+    }
+
+    :global(:root[data-motion='reduced']) .quickAddButton:active {
         transform: none;
     }
 }

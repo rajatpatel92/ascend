@@ -6,7 +6,8 @@ import dynamic from 'next/dynamic';
 import styles from './TopMovers.module.css';
 import { useCurrency } from '@/context/CurrencyContext';
 import Link from 'next/link';
-import { motion, AnimatePresence } from 'framer-motion';
+import { m, AnimatePresence } from 'framer-motion';
+import { SlidingIndicator } from './MotionPrimitives';
 import type { MoverPeriod } from './TopMoversModal';
 
 const TopMoversModal = dynamic(() => import('./TopMoversModal'), {
@@ -38,6 +39,7 @@ function getPeriodChange(constituent: any, period: MoverPeriod) {
 export default function TopMovers({ constituents, portfolioTotalValue, portfolioDayChange }: TopMoversProps) {
     const { format, convert } = useCurrency();
     const [showModal, setShowModal] = useState(false);
+    const [hasOpenedModal, setHasOpenedModal] = useState(false);
     const [period, setPeriod] = useState<MoverPeriod>('1D');
 
     const heldConstituents = useMemo(
@@ -106,7 +108,7 @@ export default function TopMovers({ constituents, portfolioTotalValue, portfolio
         const impactSign = c.impactPercent > 0 ? '+' : '';
 
         return (
-            <motion.li
+            <m.li
                 key={c.symbol}
                 className={styles.item}
                 initial={{ opacity: 0 }}
@@ -143,7 +145,7 @@ export default function TopMovers({ constituents, portfolioTotalValue, portfolio
                         </span>
                     </div>
                 </Link>
-            </motion.li>
+            </m.li>
         );
     };
 
@@ -164,7 +166,13 @@ export default function TopMovers({ constituents, portfolioTotalValue, portfolio
                                         className={`${styles.periodBtn} ${isActive ? styles.periodBtnActive : ''}`}
                                         onClick={() => setPeriod(opt)}
                                     >
-                                        {opt}
+                                        {isActive && (
+                                            <SlidingIndicator
+                                                layoutId="top-movers-period-pill"
+                                                className={styles.periodPillBg}
+                                            />
+                                        )}
+                                        <span className={styles.periodLabel}>{opt}</span>
                                     </button>
                                 );
                             })}
@@ -172,7 +180,10 @@ export default function TopMovers({ constituents, portfolioTotalValue, portfolio
                     </div>
                     <button
                         type="button"
-                        onClick={() => setShowModal(true)}
+                        onClick={() => {
+                            setHasOpenedModal(true);
+                            setShowModal(true);
+                        }}
                         className={styles.viewAllBtn}
                     >
                         View All
@@ -207,7 +218,7 @@ export default function TopMovers({ constituents, portfolioTotalValue, portfolio
                 </div>
             </div>
 
-            {showModal && (
+            {hasOpenedModal && (
                 <TopMoversModal
                     isOpen={showModal}
                     onClose={() => setShowModal(false)}

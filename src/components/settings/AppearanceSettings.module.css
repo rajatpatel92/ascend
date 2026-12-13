@@ -123,11 +123,11 @@
     font-weight: 600;
 }
 
-/* Typography, Density & Shape */
+/* Typography, Density, Shape & Motion */
 .prefGrid {
     display: grid;
-    grid-template-columns: 1.5fr 1fr 1fr;
-    gap: 1rem;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1rem 1.25rem;
     align-items: start;
 }
 
@@ -142,6 +142,11 @@
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.05em;
+    color: var(--text-secondary);
+}
+
+.prefHint {
+    font-size: 0.72rem;
     color: var(--text-secondary);
 }
 
@@ -185,6 +190,7 @@
 }
 
 .segBtn {
+    position: relative;
     min-height: 34px;
     padding: 0.3rem 0.45rem;
     border: none;
@@ -195,11 +201,25 @@
     font-size: 0.78rem;
     font-weight: 600;
     cursor: pointer;
+    transition: color 0.15s ease;
 }
 
 .segBtn[aria-pressed='true'] {
-    background: var(--primary);
     color: var(--on-primary, #ffffff);
+}
+
+.segPillBg {
+    position: absolute;
+    inset: 0;
+    border-radius: 0.4rem;
+    background: var(--primary);
+    z-index: 0;
+    pointer-events: none;
+}
+
+.segLabel {
+    position: relative;
+    z-index: 1;
 }
 
 /* Preset & Custom Gallery Grid */

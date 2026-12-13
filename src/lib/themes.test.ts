@@ -84,6 +84,7 @@ test('sanitizeThemePreference rejects CSS injection payloads and caps custom the
         font: 'comic-sans',
         density: 'ultra',
         radius: 'circle',
+        motion: 'bounce',
         customThemes: Array.from({ length: 20 }, (_, i) => ({
             id: `custom-${i}`,
             name: `Theme <script>${i}\u0007`,
@@ -106,6 +107,7 @@ test('sanitizeThemePreference rejects CSS injection payloads and caps custom the
     assert.equal(clean.font, 'sans');
     assert.equal(clean.density, 'comfortable');
     assert.equal(clean.radius, 'balanced');
+    assert.equal(clean.motion, 'system');
     assert.equal(clean.customThemes.length, 12);
     assert.equal(clean.customThemes[0].name, 'Theme script0');
     assert.match(clean.customThemes[0].colors.primary, /^#[0-9a-f]{6}$/);
@@ -168,6 +170,7 @@ test('resolveThemeTokens pairs light/dark presets in system mode and produces sa
         font: 'mono',
         density: 'compact',
         radius: 'sharp',
+        motion: 'reduced',
     });
 
     const lightResolved = resolveThemeTokens(pref, false);
@@ -175,7 +178,12 @@ test('resolveThemeTokens pairs light/dark presets in system mode and produces sa
     assert.equal(lightResolved.themeId, 'warm-paper');
     assert.equal(lightResolved.font, 'mono');
     assert.equal(lightResolved.density, 'compact');
+    assert.equal(lightResolved.motion, 'reduced');
     assert.equal(lightResolved.tokens.radiusCardPx, 8);
+
+    const standardPref = sanitizeThemePreference({ motion: 'standard' });
+    assert.equal(standardPref.motion, 'standard');
+    assert.equal(createDefaultThemePreference('light').motion, 'system');
 
     const darkResolved = resolveThemeTokens(pref, true);
     assert.equal(darkResolved.polarity, 'dark');

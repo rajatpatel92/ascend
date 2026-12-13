@@ -4,6 +4,8 @@ import React, { useState } from 'react';
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from 'recharts';
 import { ChevronDown, ChevronUp, Sparkles } from 'lucide-react';
 import { useCurrency } from '@/context/CurrencyContext';
+import { useTheme } from '@/context/ThemeContext';
+import { CHART_ANIMATION_DURATION } from '@/lib/motion';
 import styles from './AllocationChart.module.css';
 
 interface DataPoint {
@@ -60,6 +62,8 @@ export default function AllocationChart(props: AllocationChartProps) {
         isPreConverted
     } = props;
     const { format, convert } = useCurrency();
+    const { resolvedMotion } = useTheme();
+    const chartAnimationActive = resolvedMotion !== 'reduced';
     const [showAllCategories, setShowAllCategories] = useState(false);
 
     const chartData = data
@@ -145,6 +149,8 @@ export default function AllocationChart(props: AllocationChartProps) {
                                         onClick={handlePieClick}
                                         cursor="pointer"
                                         stroke="none"
+                                        isAnimationActive={chartAnimationActive}
+                                        animationDuration={CHART_ANIMATION_DURATION}
                                     >
                                         {chartData.map((entry, index) => {
                                             const isSelected = selectedName === entry.name;

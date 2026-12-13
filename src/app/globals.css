@@ -50,6 +50,12 @@
   --radius-card: 14px;
   --radius-control: 10px;
 
+  --motion-fast: 140ms;
+  --motion-base: 200ms;
+  --motion-slow: 280ms;
+  --ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+
   --density-card-pad: 1.5rem;
   --density-gap: 1.25rem;
   --density-row-py: 0.75rem;
@@ -255,6 +261,20 @@
     --success: CanvasText !important;
     --danger: CanvasText !important;
     --warning: CanvasText !important;
+  }
+}
+
+:root[data-motion='reduced'] {
+  --motion-fast: 80ms;
+  --motion-base: 100ms;
+  --motion-slow: 120ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion='standard']) {
+    --motion-fast: 80ms;
+    --motion-base: 100ms;
+    --motion-slow: 120ms;
   }
 }
 
