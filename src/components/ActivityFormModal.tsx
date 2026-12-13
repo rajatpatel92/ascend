@@ -2,14 +2,15 @@
 'use client';
 
 import { FaTimes } from 'react-icons/fa';
-import { MdAddCircleOutline, MdEdit } from 'react-icons/md';
+import { MdAddCircleOutline, MdEdit, MdExitToApp } from 'react-icons/md';
 import { useModalBehavior } from '@/hooks/useModalBehavior';
-import AddActivityForm from './AddActivityForm';
+import AddActivityForm, { type ActivityFormPreset } from './AddActivityForm';
 import styles from './ActivitiesModal.module.css';
 
 interface ActivityFormModalProps {
     isOpen: boolean;
     initialData?: any;
+    preset?: ActivityFormPreset | null;
     accountsRefreshKey?: number;
     onClose: () => void;
     onSuccess: (isEdit: boolean) => void;
@@ -18,6 +19,7 @@ interface ActivityFormModalProps {
 export default function ActivityFormModal({
     isOpen,
     initialData,
+    preset,
     accountsRefreshKey,
     onClose,
     onSuccess
@@ -30,7 +32,22 @@ export default function ActivityFormModal({
     if (!isOpen) return null;
 
     const isEditing = Boolean(initialData);
-    const symbolLabel = initialData?.investment?.symbol;
+    const isExitPosition = !isEditing && preset?.mode === 'exit-position';
+    const symbolLabel = initialData?.investment?.symbol || preset?.symbol;
+
+    const titleText = isEditing
+        ? 'Edit Activity'
+        : isExitPosition
+            ? 'Exit Position'
+            : 'Add Activity';
+
+    const subtitleText = isEditing
+        ? 'Update transaction date, quantity, price, fees, or account.'
+        : isExitPosition
+            ? 'Record a sell order to exit or trim your position. Select an account to populate held shares.'
+            : symbolLabel
+                ? `Record a buy, sell, dividend, DRIP, split, or transfer for ${symbolLabel}.`
+                : 'Search a symbol and record a buy, sell, dividend, split, or transfer.';
 
     return (
         <div
@@ -46,23 +63,32 @@ export default function ActivityFormModal({
             >
                 <div className={styles.header}>
                     <div className={styles.headerTitleGroup}>
-                        <span className={styles.headerIcon} aria-hidden="true">
-                            {isEditing ? <MdEdit /> : <MdAddCircleOutline />}
+                        <span
+                            className={`${styles.headerIcon} ${
+                                isExitPosition ? styles.headerIconDanger : ''
+                            }`}
+                            aria-hidden="true"
+                        >
+                            {isEditing ? (
+                                <MdEdit />
+                            ) : isExitPosition ? (
+                                <MdExitToApp />
+                            ) : (
+                                <MdAddCircleOutline />
+                            )}
                         </span>
                         <div className={styles.headerText}>
                             <div className={styles.titleRow}>
                                 <h2 id="activity-modal-title" className={styles.title}>
-                                    {isEditing ? 'Edit Activity' : 'Add Activity'}
+                                    {titleText}
                                 </h2>
-                                {isEditing && symbolLabel && (
-                                    <span className={`${styles.pill} ${styles.pillInfo}`}>{symbolLabel}</span>
+                                {symbolLabel && (
+                                    <span className={`${styles.pill} ${styles.pillInfo}`}>
+                                        {symbolLabel}
+                                    </span>
                                 )}
                             </div>
-                            <p className={styles.subtitle}>
-                                {isEditing
-                                    ? 'Update transaction date, quantity, price, fees, or account.'
-                                    : 'Search a symbol and record a buy, sell, dividend, split, or transfer.'}
-                            </p>
+                            <p className={styles.subtitle}>{subtitleText}</p>
                         </div>
                     </div>
                     <button
@@ -78,6 +104,7 @@ export default function ActivityFormModal({
                 <AddActivityForm
                     inModal
                     initialData={initialData}
+                    preset={preset}
                     accountsRefreshKey={accountsRefreshKey}
                     onCancel={onClose}
                     onSuccess={() => onSuccess(isEditing)}

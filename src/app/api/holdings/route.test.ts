@@ -33,18 +33,33 @@ export async function resolve(specifier, context, nextResolve) {
 }
 `));
 
+interface MockHoldingsPrisma {
+    activity?: {
+        findMany?: (args: { where?: unknown }) => Promise<Array<Record<string, unknown>>>;
+    };
+    activityType?: {
+        findMany?: () => Promise<Array<{ name: string; behavior: string }>>;
+    };
+}
+
 const prismaDelegate: {
-    currentMock: any;
+    currentMock: MockHoldingsPrisma | null;
 } = {
     currentMock: null
 };
 
-(globalThis as any).prisma = {
+const globalMocks = globalThis as unknown as {
+    mockAuth: () => Promise<{ user: { id: string; role: string } } | null>;
+    prisma: Record<string, unknown>;
+};
+
+globalMocks.prisma = {
     activity: {
-        findMany: async (...args: any[]) => prismaDelegate.currentMock?.activity?.findMany?.(...args) ?? []
+        findMany: async (args: { where?: unknown }) =>
+            prismaDelegate.currentMock?.activity?.findMany?.(args) ?? []
     },
     activityType: {
-        findMany: async (...args: any[]) => prismaDelegate.currentMock?.activityType?.findMany?.(...args) ?? []
+        findMany: async () => prismaDelegate.currentMock?.activityType?.findMany?.() ?? []
     }
 };
 
@@ -53,12 +68,12 @@ const { GET } = await import('./route.ts');
 test('GET /api/holdings', async (t) => {
     t.beforeEach(() => {
         prismaDelegate.currentMock = null;
-        (globalThis as any).mockAuth = () => Promise.resolve({ user: { id: '1', role: 'USER' } });
+        globalMocks.mockAuth = () => Promise.resolve({ user: { id: '1', role: 'USER' } });
         process.env.MCP_API_KEY = 'test-mcp-key';
     });
 
     await t.test('returns 401 Unauthorized when session is missing and x-api-key is invalid/missing', async () => {
-        (globalThis as any).mockAuth = () => Promise.resolve(null);
+        globalMocks.mockAuth = () => Promise.resolve(null);
         const req = new Request('http://localhost/api/holdings?symbol=AAPL');
         const res = await GET(req);
         assert.strictEqual(res.status, 401);
@@ -68,7 +83,7 @@ test('GET /api/holdings', async (t) => {
     });
 
     await t.test('allows request with valid MCP_API_KEY header when session is missing', async () => {
-        (globalThis as any).mockAuth = () => Promise.resolve(null);
+        globalMocks.mockAuth = () => Promise.resolve(null);
         prismaDelegate.currentMock = {
             activity: {
                 findMany: async () => [{ type: 'BUY', quantity: 10 }]
@@ -98,23 +113,23 @@ test('GET /api/holdings', async (t) => {
     });
 
     await t.test('calculates correct quantity with default activity behaviors (BUY, SELL, TRANSFER_IN, TRANSFER_OUT)', async () => {
-        let requestedWhere: any = null;
+        let requestedWhere: unknown = null;
 
         prismaDelegate.currentMock = {
             activity: {
-                findMany: async (args: any) => {
+                findMany: async (args: { where?: unknown }) => {
                     requestedWhere = args.where;
                     return [
                         { type: 'BUY', quantity: 10 },
                         { type: 'SELL', quantity: 3 },
                         { type: 'TRANSFER_IN', quantity: 5 },
                         { type: 'TRANSFER_OUT', quantity: 2 },
-                        { type: 'DIVIDEND', quantity: 100 } // Should be treated as NEUTRAL
+                        { type: 'DIVIDEND', quantity: 100 }
                     ];
                 }
             },
             activityType: {
-                findMany: async () => [] // Returns empty, triggers default behavior map setup
+                findMany: async () => []
             }
         };
 
@@ -125,7 +140,6 @@ test('GET /api/holdings', async (t) => {
         assert.deepStrictEqual(requestedWhere, { investment: { symbol: 'AAPL' } });
 
         const data = await res.json();
-        // 10 (BUY) - 3 (SELL) + 5 (TRANSFER_IN) - 2 (TRANSFER_OUT) = 10
         assert.strictEqual(data.quantity, 10);
     });
 
@@ -155,8 +169,8 @@ test('GET /api/holdings', async (t) => {
 
     await t.test('returns 500 status when database query fails', async () => {
         const originalConsoleError = console.error;
-        let loggedError: any = null;
-        console.error = (...args: any[]) => {
+        let loggedError: unknown[] | null = null;
+        console.error = (...args: unknown[]) => {
             loggedError = args;
         };
 
@@ -237,7 +251,41 @@ test('GET /api/holdings', async (t) => {
         const res = await GET(new Request('http://localhost/api/holdings?symbol=NVDA'));
         assert.strictEqual(res.status, 200);
         const data = await res.json();
-        // (5 + 3) * 10 = 80 shares (not 8 * 100 = 800)
         assert.strictEqual(data.quantity, 80);
+    });
+
+    await t.test('returns per-account byAccount breakdown, unassignedQuantity, and respects excludeActivityId', async () => {
+        prismaDelegate.currentMock = {
+            activity: {
+                findMany: async () => [
+                    { id: 'a1', type: 'BUY', accountId: 'acc-1', platformId: 'plat-1', date: new Date('2024-01-01T00:00:00Z'), quantity: 10 },
+                    { id: 'a2', type: 'BUY', accountId: 'acc-2', platformId: 'plat-2', date: new Date('2024-01-02T00:00:00Z'), quantity: 5 },
+                    { id: 'a3', type: 'BUY', accountId: null, platformId: 'plat-1', date: new Date('2024-01-03T00:00:00Z'), quantity: 2 },
+                    { id: 'a4', type: 'SELL', accountId: 'acc-1', platformId: 'plat-1', date: new Date('2024-02-01T00:00:00Z'), quantity: 4 }
+                ]
+            },
+            activityType: {
+                findMany: async () => []
+            }
+        };
+
+        const res = await GET(new Request('http://localhost/api/holdings?symbol=AAPL'));
+        assert.strictEqual(res.status, 200);
+        const data = await res.json();
+        assert.strictEqual(data.quantity, 13);
+        assert.strictEqual(data.unassignedQuantity, 2);
+        assert.deepStrictEqual(data.byAccount, [
+            { accountId: 'acc-1', platformId: 'plat-1', quantity: 6 },
+            { accountId: 'acc-2', platformId: 'plat-2', quantity: 5 }
+        ]);
+
+        const excludedRes = await GET(new Request('http://localhost/api/holdings?symbol=AAPL&excludeActivityId=a4'));
+        assert.strictEqual(excludedRes.status, 200);
+        const excludedData = await excludedRes.json();
+        assert.strictEqual(excludedData.quantity, 17);
+        assert.deepStrictEqual(excludedData.byAccount, [
+            { accountId: 'acc-1', platformId: 'plat-1', quantity: 10 },
+            { accountId: 'acc-2', platformId: 'plat-2', quantity: 5 }
+        ]);
     });
 });

@@ -2,6 +2,14 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/api-auth';
 import { invalidatePortfolioMutationCaches } from '@/lib/cache-invalidation';
+import { buildBehaviorMap } from '@/lib/activity-helpers';
+import {
+    canonicalizeSymbolInput,
+    computeSymbolHoldings,
+    parseStrictActivityDate,
+    parseStrictNumber,
+    validateHoldingForActivity,
+} from '@/lib/symbol-holdings';
 
 export async function POST(request: Request) {
     const authResult = await requireAuth(request, ['ADMIN', 'EDITOR'], true);
@@ -19,39 +27,150 @@ export async function POST(request: Request) {
         const activitiesToCreate = [];
 
         // 1. Collect Unique Keys for Bulk Queries
-        const uniqueSymbols = [...new Set(dividends.map(div => div.symbol))];
-        const uniqueAccountIds = [...new Set(dividends.filter(div => !!div.accountId).map(div => div.accountId))];
+        const uniqueSymbols = [
+            ...new Set(
+                dividends
+                    .map((div) => canonicalizeSymbolInput(div?.symbol) || (typeof div?.symbol === 'string' ? div.symbol.trim() : ''))
+                    .filter(Boolean)
+            ),
+        ];
+        const uniqueAccountIds = [
+            ...new Set(
+                dividends
+                    .filter((div) => typeof div?.accountId === 'string' && div.accountId.trim())
+                    .map((div) => div.accountId.trim())
+            ),
+        ];
 
         // 2. Bulk Fetch Required Data
-        const [investments, accounts] = await Promise.all([
+        const [investments, accounts, activityTypes] = await Promise.all([
             prisma.investment.findMany({
                 where: { symbol: { in: uniqueSymbols } }
             }),
             prisma.account.findMany({
                 where: { id: { in: uniqueAccountIds } }
-            })
+            }),
+            prisma.activityType.findMany(),
         ]);
 
+        const investmentIds = investments.map((inv) => inv.id);
+        const existingActivities = investmentIds.length > 0
+            ? await prisma.activity.findMany({
+                  where: { investmentId: { in: investmentIds } },
+                  select: {
+                      id: true,
+                      investmentId: true,
+                      type: true,
+                      date: true,
+                      quantity: true,
+                      accountId: true,
+                      platformId: true,
+                  },
+                  orderBy: [
+                      { date: 'asc' },
+                      { createdAt: 'asc' },
+                      { id: 'asc' },
+                  ],
+              })
+            : [];
+
         // 3. Create Lookup Maps
-        const investmentMap = new Map(investments.map(inv => [inv.symbol, inv]));
-        const accountMap = new Map(accounts.map(acc => [acc.id, acc]));
+        const investmentMap = new Map(investments.map((inv) => [inv.symbol, inv]));
+        const accountMap = new Map(accounts.map((acc) => [acc.id, acc]));
+        const behaviorMap = buildBehaviorMap(activityTypes);
+        const activitiesByInvestment = new Map<string, typeof existingActivities>();
+        for (const act of existingActivities) {
+            const list = activitiesByInvestment.get(act.investmentId) || [];
+            list.push(act);
+            activitiesByInvestment.set(act.investmentId, list);
+        }
 
         for (const div of dividends) {
             try {
-                // 1. Find Investment from Map
-                const investment = investmentMap.get(div.symbol);
+                const symbolKey = canonicalizeSymbolInput(div?.symbol);
+                const investment = investmentMap.get(symbolKey);
 
                 if (!investment) {
-                    results.push({ symbol: div.symbol, status: 'error', message: 'Investment not found' });
+                    results.push({ symbol: div?.symbol, status: 'error', message: 'Investment not found' });
                     continue;
                 }
 
-                // 2. Find Account and Platform from Map
-                let platformId = null;
-                if (div.accountId) {
-                    const account = accountMap.get(div.accountId);
-                    if (account) {
-                        platformId = account.platformId;
+                const parsedDate = parseStrictActivityDate(div?.date);
+                const parsedQty = parseStrictNumber(div?.quantity);
+                const parsedRate = parseStrictNumber(div?.rate);
+                const accountId = typeof div?.accountId === 'string' ? div.accountId.trim() : '';
+                const currency =
+                    typeof div?.currency === 'string' && div.currency.trim()
+                        ? div.currency.trim().toUpperCase()
+                        : investment.currencyCode;
+
+                if (!parsedDate || parsedQty === null || parsedQty <= 0 || parsedRate === null || parsedRate < 0) {
+                    results.push({ symbol: div?.symbol, status: 'error', message: 'Invalid dividend fields' });
+                    continue;
+                }
+
+                const account = accountId ? accountMap.get(accountId) : undefined;
+                if (!account) {
+                    results.push({
+                        symbol: div?.symbol,
+                        status: 'error',
+                        message: `Please select a valid account that holds ${investment.symbol}.`,
+                    });
+                    continue;
+                }
+
+                const invActivities = activitiesByInvestment.get(investment.id) || [];
+                const holdings = computeSymbolHoldings(invActivities, behaviorMap, {
+                    asOfDate: parsedDate,
+                });
+                const divValidation = validateHoldingForActivity({
+                    symbol: investment.symbol,
+                    type: 'DIVIDEND',
+                    accountId: account.id,
+                    holdings,
+                    date: parsedDate,
+                    activities: invActivities,
+                    behaviorMap,
+                });
+
+                if (!divValidation.valid) {
+                    results.push({
+                        symbol: div?.symbol,
+                        status: 'error',
+                        message: divValidation.message || `${investment.symbol} is not held in the selected account.`,
+                    });
+                    continue;
+                }
+
+                let reinvestQty: number | null = null;
+                let parsedReinvestPrice: number | null = null;
+                if (div?.reinvest) {
+                    parsedReinvestPrice = parseStrictNumber(div?.price);
+                    const parsedAmount = parseStrictNumber(div?.amount);
+                    if (
+                        parsedReinvestPrice !== null &&
+                        parsedReinvestPrice > 0 &&
+                        parsedAmount !== null &&
+                        parsedAmount > 0
+                    ) {
+                        const dripValidation = validateHoldingForActivity({
+                            symbol: investment.symbol,
+                            type: 'DRIP',
+                            accountId: account.id,
+                            holdings,
+                            date: parsedDate,
+                            activities: invActivities,
+                            behaviorMap,
+                        });
+                        if (!dripValidation.valid) {
+                            results.push({
+                                symbol: div?.symbol,
+                                status: 'error',
+                                message: dripValidation.message || `${investment.symbol} is not held in the selected account.`,
+                            });
+                            continue;
+                        }
+                        reinvestQty = Math.round((parsedAmount / parsedReinvestPrice) * 10000) / 10000;
                     }
                 }
 
@@ -59,38 +178,34 @@ export async function POST(request: Request) {
                 activitiesToCreate.push({
                     investmentId: investment.id,
                     type: 'DIVIDEND',
-                    date: new Date(div.date),
-                    quantity: div.quantity,
-                    price: div.rate, // Storing rate in price field
+                    date: parsedDate,
+                    quantity: parsedQty,
+                    price: parsedRate,
                     fee: 0,
-                    currency: div.currency,
-                    accountId: div.accountId || null,
-                    platformId: platformId
+                    currency,
+                    accountId: account.id,
+                    platformId: account.platformId,
                 });
 
                 // 4. Handle Reinvestment (DRIP) - Leg 2 share acquisition
-                if (div.reinvest && div.price > 0) {
-                    const rawQty = div.amount / div.price;
-                    const reinvestQty = Math.round(rawQty * 10000) / 10000;
-
+                if (reinvestQty !== null && reinvestQty > 0 && parsedReinvestPrice !== null) {
                     activitiesToCreate.push({
                         investmentId: investment.id,
                         type: 'DRIP',
-                        date: new Date(div.date),
+                        date: parsedDate,
                         quantity: reinvestQty,
-                        price: div.price,
+                        price: parsedReinvestPrice,
                         fee: 0,
-                        currency: div.currency,
-                        accountId: div.accountId || null,
-                        platformId: platformId
+                        currency,
+                        accountId: account.id,
+                        platformId: account.platformId,
                     });
                 }
 
-                results.push({ symbol: div.symbol, status: 'success' });
-
+                results.push({ symbol: div?.symbol, status: 'success' });
             } catch (err) {
-                console.error(`Error processing dividend for ${div.symbol}:`, err);
-                results.push({ symbol: div.symbol, status: 'error', message: 'Internal error' });
+                console.error(`Error processing dividend for ${div?.symbol}:`, err);
+                results.push({ symbol: div?.symbol, status: 'error', message: 'Internal error' });
             }
         }
 
@@ -103,7 +218,6 @@ export async function POST(request: Request) {
         }
 
         return NextResponse.json({ results });
-
     } catch (error) {
         console.error('Error batch adding dividends:', error);
         return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });

@@ -5,7 +5,7 @@ import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import Link from 'next/link';
-import { MdArrowBack, MdRefresh } from 'react-icons/md';
+import { MdAdd, MdArrowBack, MdClose, MdEdit, MdExitToApp, MdRefresh } from 'react-icons/md';
 import { useCurrency } from '@/context/CurrencyContext';
 import { useDate } from '@/context/DateContext';
 import { useLiveSync } from '@/hooks/useLiveSync';
@@ -13,6 +13,9 @@ import { ClientCache } from '@/lib/client-cache';
 import { emitLiveSyncEvent } from '@/lib/live-sync';
 import StockChart from '@/components/StockChart';
 import SymbolSkeleton from '@/components/SymbolSkeleton';
+import ActivityFormModal from '@/components/ActivityFormModal';
+import type { ActivityFormPreset } from '@/components/AddActivityForm';
+import { ACTIVE_QUANTITY_EPSILON } from '@/lib/activity-helpers';
 import { formatQuantity } from '@/lib/format';
 import { computeActivityNetAmount } from '@/lib/activities-filters';
 import { sanitizeStoredHoldings } from '@/lib/issuers/holdings';
@@ -31,6 +34,14 @@ interface AccountAllocation {
 interface AnalysisData {
     symbol: string;
     name: string;
+    investmentType?: string;
+    investment?: {
+        id: string;
+        symbol: string;
+        name: string;
+        type: string;
+        currencyCode: string;
+    };
     currency: string;
     stats: {
         quantity: number;
@@ -104,7 +115,8 @@ function AnalysisContent() {
     const from = searchParams.get('from');
     const { data: session } = useSession();
     const userRole = (session?.user as { role?: string } | undefined)?.role || 'VIEWER';
-    const canRefresh = userRole === 'ADMIN' || userRole === 'EDITOR';
+    const canEdit = userRole === 'ADMIN' || userRole === 'EDITOR';
+    const canRefresh = canEdit;
 
     const [dataState, setDataState] = useState<{ symbol: string; data: AnalysisData } | null>(null);
     const data = dataState && dataState.symbol === symbolStr ? dataState.data : null;
@@ -132,7 +144,20 @@ function AnalysisContent() {
     const [filterAccountType, setFilterAccountType] = useState('');
     const [filterPlatform, setFilterPlatform] = useState('');
 
+    // Activity add/edit & Exit Position modal state
+    const [showActivityModal, setShowActivityModal] = useState(false);
+    const [editingActivity, setEditingActivity] = useState<any | null>(null);
+    const [activityPreset, setActivityPreset] = useState<ActivityFormPreset | null>(null);
+    const [actionSuccess, setActionSuccess] = useState<string | null>(null);
+
     const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+    useEffect(() => {
+        setShowActivityModal(false);
+        setEditingActivity(null);
+        setActivityPreset(null);
+        setActionSuccess(null);
+    }, [symbolStr]);
 
     useLiveSync({
         enabled: Boolean(symbolStr),
@@ -347,6 +372,52 @@ function AnalysisContent() {
         return normalizedTopHoldings.reduce((sum, { entry }) => sum + entry.weight, 0);
     }, [normalizedTopHoldings]);
 
+    const sectorAllocations = useMemo(() => {
+        return (
+            data?.stats?.sectorAllocations
+                ?.flatMap((obj) =>
+                    Object.entries(obj).map(([key, value]) => ({
+                        name: key.replace(/_/g, ' ').replace(/\b\w/g, (l) => l.toUpperCase()),
+                        value: (value as number) * 100,
+                    }))
+                )
+                .sort((a, b) => b.value - a.value) || []
+        );
+    }, [data]);
+
+    const countryAllocations = useMemo(() => {
+        return (
+            data?.stats?.countryAllocations
+                ?.flatMap((obj) =>
+                    obj && typeof obj === 'object'
+                        ? Object.entries(obj).map(([key, value]) => ({
+                              name: key,
+                              value: (value as number) * 100,
+                          }))
+                        : []
+                )
+                .filter((item) => Number.isFinite(item.value) && item.value > 0)
+                .sort((a, b) => b.value - a.value) || []
+        );
+    }, [data]);
+
+    const accountAllocations = useMemo(() => {
+        const accounts = data?.allocation?.accounts || [];
+        const totalAllocValue = accounts.reduce((sum, acc) => sum + acc.value, 0);
+        return accounts
+            .map((acc) => {
+                const user = users.find((u) => u.username === acc.name);
+                const displayName = user?.name || acc.name;
+                return {
+                    name: `${displayName} · ${acc.type}`,
+                    quantity: acc.quantity,
+                    value: acc.value,
+                    percent: totalAllocValue > 0 ? (acc.value / totalAllocValue) * 100 : 0,
+                };
+            })
+            .sort((a, b) => b.value - a.value);
+    }, [data, users]);
+
     if (!data) return <SymbolSkeleton />;
 
     if ('error' in data) {
@@ -366,43 +437,7 @@ function AnalysisContent() {
     }
 
     const isPositive = data.stats.absoluteReturn >= 0;
-
-    const sectorAllocations = data.stats.sectorAllocations
-        ?.flatMap(obj =>
-            Object.entries(obj).map(([key, value]) => ({
-                name: key.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase()),
-                value: (value as number) * 100,
-            }))
-        )
-        .sort((a, b) => b.value - a.value) || [];
-
-    const countryAllocations = data.stats.countryAllocations
-        ?.flatMap(obj =>
-            obj && typeof obj === 'object'
-                ? Object.entries(obj).map(([key, value]) => ({
-                      name: key,
-                      value: (value as number) * 100,
-                  }))
-                : []
-        )
-        .filter(item => Number.isFinite(item.value) && item.value > 0)
-        .sort((a, b) => b.value - a.value) || [];
-
     const holdingValueConverted = convert(data.stats.currentValue || 0, data.currency);
-
-    const totalAllocValue = data.allocation.accounts.reduce((sum, acc) => sum + acc.value, 0);
-    const accountAllocations = data.allocation.accounts
-        .map(acc => {
-            const user = users.find(u => u.username === acc.name);
-            const displayName = user?.name || acc.name;
-            return {
-                name: `${displayName} · ${acc.type}`,
-                quantity: acc.quantity,
-                value: acc.value,
-                percent: totalAllocValue > 0 ? (acc.value / totalAllocValue) * 100 : 0,
-            };
-        })
-        .sort((a, b) => b.value - a.value);
 
     const handleRefresh = async () => {
         if (!canRefresh || !data || isRefreshing) return;
@@ -497,12 +532,57 @@ function AnalysisContent() {
         : null;
 
     const hasActiveFilters = Boolean(filterType || filterAccount || filterAccountType || filterPlatform);
+    const hasActivePosition = data.stats.quantity > ACTIVE_QUANTITY_EPSILON;
+    const isOfflineMode = offlineCachedAt !== null;
 
     const clearFilters = () => {
         setFilterType('');
         setFilterAccount('');
         setFilterAccountType('');
         setFilterPlatform('');
+    };
+
+    const buildSymbolPreset = (mode: 'add' | 'exit-position'): ActivityFormPreset => ({
+        symbol: data.symbol,
+        symbolName: data.name,
+        investmentType: data.investmentType || data.investment?.type,
+        currency: data.currency,
+        type: mode === 'exit-position' ? 'SELL' : 'BUY',
+        price: data.stats.marketPrice > 0 ? data.stats.marketPrice : undefined,
+        lockSymbol: true,
+        mode,
+    });
+
+    const handleExitPosition = () => {
+        if (!canEdit || !hasActivePosition || isOfflineMode) return;
+        setActionSuccess(null);
+        setEditingActivity(null);
+        setActivityPreset(buildSymbolPreset('exit-position'));
+        setShowActivityModal(true);
+    };
+
+    const handleAddActivity = () => {
+        if (!canEdit || isOfflineMode) return;
+        setActionSuccess(null);
+        setEditingActivity(null);
+        setActivityPreset(buildSymbolPreset('add'));
+        setShowActivityModal(true);
+    };
+
+    const handleEditActivity = (activity: any) => {
+        if (!canEdit || isOfflineMode) return;
+        setActionSuccess(null);
+        setActivityPreset(null);
+        setEditingActivity({
+            ...activity,
+            investment: activity.investment ?? {
+                symbol: data.symbol,
+                name: data.name,
+                type: data.investmentType || data.investment?.type || 'EQUITY',
+                currencyCode: data.investment?.currencyCode || data.currency,
+            },
+        });
+        setShowActivityModal(true);
     };
 
     return (
@@ -539,27 +619,56 @@ function AnalysisContent() {
                     </div>
                 </div>
 
-                {canRefresh && (
+                {(canRefresh || canEdit) && (
                     <div className={styles.headerActions}>
                         {refreshError && (
                             <span className={styles.refreshError} role="status">
                                 {refreshError}
                             </span>
                         )}
-                        <button
-                            type="button"
-                            id="refresh-btn"
-                            className={styles.refreshButton}
-                            onClick={handleRefresh}
-                            disabled={isRefreshing}
-                            title="Refresh Market Data"
-                        >
-                            <MdRefresh size={18} className={isRefreshing ? styles.spinning : undefined} />
-                            <span>{isRefreshing ? 'Refreshing...' : 'Refresh Quote'}</span>
-                        </button>
+                        {canEdit && hasActivePosition && (
+                            <button
+                                type="button"
+                                id="exit-position-btn"
+                                className={styles.exitButton}
+                                onClick={handleExitPosition}
+                                disabled={isOfflineMode}
+                                title={isOfflineMode ? 'Unavailable while offline' : 'Record a sell order for this position'}
+                            >
+                                <MdExitToApp size={18} aria-hidden="true" />
+                                <span>Exit Position</span>
+                            </button>
+                        )}
+                        {canRefresh && (
+                            <button
+                                type="button"
+                                id="refresh-btn"
+                                className={styles.refreshButton}
+                                onClick={handleRefresh}
+                                disabled={isRefreshing}
+                                title="Refresh Market Data"
+                            >
+                                <MdRefresh size={18} className={isRefreshing ? styles.spinning : undefined} />
+                                <span>{isRefreshing ? 'Refreshing...' : 'Refresh Quote'}</span>
+                            </button>
+                        )}
                     </div>
                 )}
             </header>
+
+            {actionSuccess && (
+                <div className={styles.successBanner} role="status">
+                    <span>{actionSuccess}</span>
+                    <button
+                        type="button"
+                        className={styles.bannerDismiss}
+                        onClick={() => setActionSuccess(null)}
+                        aria-label="Dismiss notification"
+                    >
+                        <MdClose size={18} aria-hidden="true" />
+                    </button>
+                </div>
+            )}
 
             <div className={styles.tablistBar}>
                 <div
@@ -1218,6 +1327,18 @@ function AnalysisContent() {
                                         Clear filters
                                     </button>
                                 )}
+                                {canEdit && (
+                                    <button
+                                        type="button"
+                                        className={styles.addActivityBtn}
+                                        onClick={handleAddActivity}
+                                        disabled={isOfflineMode}
+                                        title={isOfflineMode ? 'Unavailable while offline' : `Add activity for ${data.symbol}`}
+                                    >
+                                        <MdAdd size={18} aria-hidden="true" />
+                                        <span>Add Activity</span>
+                                    </button>
+                                )}
                             </div>
                         </div>
 
@@ -1233,18 +1354,23 @@ function AnalysisContent() {
                                         <th className={styles.alignRight}>Total</th>
                                         <th>Account</th>
                                         <th>Platform</th>
+                                        {canEdit && <th className={styles.alignRight}>Actions</th>}
                                     </tr>
                                 </thead>
                                 <tbody>
                                     {filteredActivities.length === 0 ? (
                                         <tr>
-                                            <td colSpan={8} className={styles.emptyState}>
-                                                No activities match the selected filters.
+                                            <td colSpan={canEdit ? 9 : 8} className={styles.emptyState}>
+                                                {data.activities.length === 0
+                                                    ? 'No activities recorded for this symbol yet.'
+                                                    : 'No activities match the selected filters.'}
                                             </td>
                                         </tr>
                                     ) : (
                                         filteredActivities.map((activity: any) => {
-                                            const isSplit = activity.type === 'STOCK_SPLIT';
+                                            const isSplit =
+                                                activity.type === 'STOCK_SPLIT' ||
+                                                activity.type === 'SPLIT';
                                             const actCurrency = activity.currency || data.currency;
                                             const convertedPrice = convert(activity.price, actCurrency);
                                             const convertedFee = activity.fee ? convert(activity.fee, actCurrency) : 0;
@@ -1253,9 +1379,14 @@ function AnalysisContent() {
 
                                             const user = users.find(u => u.username === activity.account?.name);
                                             const displayName = user?.name || activity.account?.name;
+                                            const rowCanEdit = canEdit && !isOfflineMode;
 
                                             return (
-                                                <tr key={activity.id}>
+                                                <tr
+                                                    key={activity.id}
+                                                    className={rowCanEdit ? styles.rowInteractive : undefined}
+                                                    onClick={() => rowCanEdit && handleEditActivity(activity)}
+                                                >
                                                     <td>{formatDate(activity.date)}</td>
                                                     <td>
                                                         <span className={`${styles.badge} ${styles[activity.type] || ''}`}>
@@ -1288,6 +1419,23 @@ function AnalysisContent() {
                                                             {activity.platform?.name || '—'}
                                                         </span>
                                                     </td>
+                                                    {canEdit && (
+                                                        <td
+                                                            className={styles.alignRight}
+                                                            onClick={(e) => e.stopPropagation()}
+                                                        >
+                                                            <button
+                                                                type="button"
+                                                                className={styles.rowEditBtn}
+                                                                onClick={() => handleEditActivity(activity)}
+                                                                disabled={isOfflineMode}
+                                                                title="Edit activity"
+                                                                aria-label={`Edit ${data.symbol} ${activity.type} activity on ${formatDate(activity.date)}`}
+                                                            >
+                                                                <MdEdit size={17} aria-hidden="true" />
+                                                            </button>
+                                                        </td>
+                                                    )}
                                                 </tr>
                                             );
                                         })
@@ -1298,6 +1446,37 @@ function AnalysisContent() {
                     </section>
                 </div>
             )}
+
+            <ActivityFormModal
+                isOpen={showActivityModal}
+                initialData={editingActivity}
+                preset={activityPreset}
+                onClose={() => {
+                    setShowActivityModal(false);
+                    setEditingActivity(null);
+                    setActivityPreset(null);
+                }}
+                onSuccess={(isEdit) => {
+                    const wasExit = !isEdit && activityPreset?.mode === 'exit-position';
+                    setShowActivityModal(false);
+                    setEditingActivity(null);
+                    setActivityPreset(null);
+                    setActionSuccess(
+                        isEdit
+                            ? 'Activity updated successfully.'
+                            : wasExit
+                                ? 'Sell activity recorded successfully.'
+                                : 'Activity added successfully.'
+                    );
+                    emitLiveSyncEvent('ACTIVITIES_CHANGED', {
+                        reason: isEdit
+                            ? 'symbol-activity-updated'
+                            : wasExit
+                                ? 'symbol-position-exited'
+                                : 'symbol-activity-created',
+                    });
+                }}
+            />
         </div>
     );
 }

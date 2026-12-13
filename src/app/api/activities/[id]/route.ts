@@ -2,6 +2,16 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/api-auth';
 import { invalidatePortfolioMutationCaches } from '@/lib/cache-invalidation';
+import { buildBehaviorMap, normalizeActivityType } from '@/lib/activity-helpers';
+import {
+    computeSymbolHoldings,
+    isSellActivityType,
+    parseStrictActivityDate,
+    parseStrictNumber,
+    requiresExistingHolding,
+    validateHoldingForActivity,
+    validateLedgerNoOversell,
+} from '@/lib/symbol-holdings';
 
 export async function PUT(
     request: Request,
@@ -17,30 +27,240 @@ export async function PUT(
         const body = await request.json();
         const { date, type, quantity, price, fee, currency, platformId, accountId } = body;
 
-        const parsedQty = Number(quantity);
-        const parsedPrice = Number(price);
-        if (!date || !type || !currency || !platformId || !Number.isFinite(parsedQty) || parsedQty <= 0 || price === undefined || price === null || price === '' || !Number.isFinite(parsedPrice) || parsedPrice < 0) {
+        const parsedDate = parseStrictActivityDate(date);
+        const parsedQty = parseStrictNumber(quantity);
+        const parsedPrice = parseStrictNumber(price);
+        const parsedFee =
+            fee === undefined || fee === null || fee === '' ? 0 : parseStrictNumber(fee);
+        const normalizedType = typeof type === 'string' ? normalizeActivityType(type) : '';
+        const normalizedCurrency =
+            typeof currency === 'string' ? currency.trim().toUpperCase() : '';
+        const trimmedPlatformId = typeof platformId === 'string' ? platformId.trim() : '';
+        const normalizedAccountId =
+            typeof accountId === 'string' && accountId.trim() ? accountId.trim() : null;
+
+        if (accountId !== undefined && accountId !== null && typeof accountId !== 'string') {
+            return NextResponse.json({ error: 'Invalid accountId' }, { status: 400 });
+        }
+
+        if (
+            !parsedDate ||
+            !normalizedType ||
+            !normalizedCurrency ||
+            !trimmedPlatformId ||
+            parsedQty === null ||
+            parsedQty <= 0 ||
+            parsedPrice === null ||
+            parsedPrice < 0 ||
+            parsedFee === null ||
+            parsedFee < 0
+        ) {
             return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
         }
 
-        const activity = await prisma.activity.update({
-            where: { id: id }, // ID is String (UUID)
-            data: {
-                date: new Date(date),
-                type,
-                quantity: parseFloat(quantity),
-                price: parseFloat(price),
-                fee: fee ? parseFloat(fee) : 0,
-                currency,
-                platformId: platformId, // PlatformID is String (UUID)
-                accountId: accountId || null,
-            },
-        });
+        // Validate account/platform existence and linkage
+        if (normalizedAccountId) {
+            const account = await prisma.account.findUnique({
+                where: { id: normalizedAccountId },
+                select: { id: true, platformId: true },
+            });
+            if (!account) {
+                return NextResponse.json(
+                    { error: 'Selected account does not exist.' },
+                    { status: 400 }
+                );
+            }
+            if (account.platformId !== trimmedPlatformId) {
+                return NextResponse.json(
+                    { error: 'Selected account does not belong to the specified platform.' },
+                    { status: 400 }
+                );
+            }
+        } else {
+            const platform = await prisma.platform.findUnique({
+                where: { id: trimmedPlatformId },
+                select: { id: true },
+            });
+            if (!platform) {
+                return NextResponse.json(
+                    { error: 'Selected platform does not exist.' },
+                    { status: 400 }
+                );
+            }
+        }
+
+        const txResult = await prisma.$transaction(async (tx) => {
+            const existing = await tx.activity.findUnique({
+                where: { id },
+                include: { investment: true },
+            });
+
+            if (!existing) {
+                return {
+                    ok: false as const,
+                    status: 404,
+                    error: 'Activity not found',
+                };
+            }
+
+            const existingNormalizedType = normalizeActivityType(existing.type);
+            const typeChanged = existingNormalizedType !== normalizedType;
+            const accountChanged = (existing.accountId || null) !== normalizedAccountId;
+            const qtyChanged = Math.abs(existing.quantity - parsedQty) > 1e-9;
+            const existingDay = existing.date ? new Date(existing.date).toISOString().split('T')[0] : '';
+            const nextDay = parsedDate.toISOString().split('T')[0];
+            const dateChanged = existingDay !== nextDay;
+
+            const needsSellValidation = isSellActivityType(normalizedType);
+            const needsHoldingValidation =
+                requiresExistingHolding(normalizedType) &&
+                (typeChanged || accountChanged || dateChanged);
+
+            if (
+                needsSellValidation ||
+                needsHoldingValidation ||
+                typeChanged ||
+                accountChanged ||
+                qtyChanged ||
+                dateChanged
+            ) {
+                const [siblingActivities, activityTypes] = await Promise.all([
+                    tx.activity.findMany({
+                        where: { investmentId: existing.investmentId },
+                        select: {
+                            id: true,
+                            type: true,
+                            date: true,
+                            quantity: true,
+                            accountId: true,
+                            platformId: true,
+                        },
+                        orderBy: [
+                            { date: 'asc' },
+                            { createdAt: 'asc' },
+                            { id: 'asc' },
+                        ],
+                    }),
+                    tx.activityType.findMany(),
+                ]);
+
+                const behaviorMap = buildBehaviorMap(activityTypes);
+                const existingBehavior =
+                    behaviorMap.get(existing.type) ||
+                    behaviorMap.get(existingNormalizedType) ||
+                    'NEUTRAL';
+                const newBehavior = behaviorMap.get(normalizedType) || 'NEUTRAL';
+
+                if (needsSellValidation || needsHoldingValidation) {
+                    const useHistoricalDateScope =
+                        !isSellActivityType(normalizedType) &&
+                        !typeChanged &&
+                        !accountChanged;
+                    const holdings = computeSymbolHoldings(siblingActivities, behaviorMap, {
+                        excludeActivityId: id,
+                        asOfDate: useHistoricalDateScope ? parsedDate : undefined,
+                    });
+                    const validation = validateHoldingForActivity({
+                        symbol: existing.investment.symbol,
+                        type: normalizedType,
+                        accountId: normalizedAccountId,
+                        holdings,
+                        quantity: parsedQty,
+                        date: parsedDate,
+                        activities: siblingActivities,
+                        behaviorMap,
+                        excludeActivityId: id,
+                    });
+                    if (!validation.valid) {
+                        return {
+                            ok: false as const,
+                            status: 400,
+                            error: validation.message || 'Invalid activity for current holdings.',
+                            code: validation.code,
+                        };
+                    }
+                }
+
+                if (
+                    (existingBehavior === 'ADD' ||
+                        existingBehavior === 'SPLIT' ||
+                        newBehavior === 'ADD' ||
+                        newBehavior === 'SPLIT') &&
+                    (typeChanged || accountChanged || qtyChanged || dateChanged)
+                ) {
+                    const simulated = siblingActivities.map((a) =>
+                        a.id === id
+                            ? {
+                                  ...a,
+                                  type: normalizedType,
+                                  date: parsedDate,
+                                  quantity: parsedQty,
+                                  accountId: normalizedAccountId,
+                              }
+                            : a
+                    );
+                    const affectsAllAccounts =
+                        existingBehavior === 'SPLIT' || newBehavior === 'SPLIT';
+                    const targetAccountIds = affectsAllAccounts
+                        ? undefined
+                        : new Set([
+                              existing.accountId || '__unassigned__',
+                              normalizedAccountId || '__unassigned__',
+                          ]);
+                    const ledgerCheck = validateLedgerNoOversell(
+                        simulated,
+                        behaviorMap,
+                        existing.investment.symbol,
+                        targetAccountIds ? { targetAccountIds } : undefined
+                    );
+                    if (!ledgerCheck.valid) {
+                        return {
+                            ok: false as const,
+                            status: 400,
+                            error:
+                                ledgerCheck.message ||
+                                'Edit would leave downstream activities without held shares.',
+                            code: ledgerCheck.code,
+                        };
+                    }
+                }
+            }
+
+            const activity = await tx.activity.update({
+                where: { id },
+                data: {
+                    date: parsedDate,
+                    type: normalizedType,
+                    quantity: parsedQty,
+                    price: parsedPrice,
+                    fee: parsedFee,
+                    currency: normalizedCurrency,
+                    platformId: trimmedPlatformId,
+                    accountId: normalizedAccountId,
+                },
+            });
+
+            return { ok: true as const, activity };
+        }, { isolationLevel: 'Serializable' });
+
+        if (!txResult.ok) {
+            return NextResponse.json(
+                { error: txResult.error, code: txResult.code },
+                { status: txResult.status }
+            );
+        }
 
         invalidatePortfolioMutationCaches();
 
-        return NextResponse.json(activity);
+        return NextResponse.json(txResult.activity);
     } catch (error) {
+        const prismaCode = (error as { code?: string } | null)?.code;
+        if (prismaCode === 'P2034') {
+            return NextResponse.json(
+                { error: 'Concurrent portfolio update conflict. Please retry.' },
+                { status: 409 }
+            );
+        }
         console.error('Error updating activity:', error);
         return NextResponse.json({ error: 'Error updating activity' }, { status: 500 });
     }
@@ -58,7 +278,7 @@ export async function DELETE(
     try {
         const { id } = await params;
         await prisma.activity.delete({
-            where: { id: id }, // ID is String (UUID)
+            where: { id },
         });
 
         invalidatePortfolioMutationCaches();

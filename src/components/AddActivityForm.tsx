@@ -1,12 +1,23 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 'use client';
 
-import { useState, useEffect, useRef, useCallback, useId } from 'react';
+import { useState, useEffect, useRef, useCallback, useId, useMemo } from 'react';
 import { FaSpinner } from 'react-icons/fa';
 import styles from './AddActivityForm.module.css';
 import DateInput from './DateInput';
 import { filterSelectableAccounts, type SelectableAccount } from '@/lib/activity-accounts';
 import { computeActivityNetAmount } from '@/lib/activities-filters';
+import { ACTIVE_QUANTITY_EPSILON, normalizeActivityType } from '@/lib/activity-helpers';
+import { formatQuantity } from '@/lib/format';
+import {
+    canonicalizeSymbolInput,
+    parseStrictActivityDate,
+    parseStrictNumber,
+    requiresExistingHolding,
+    resolveHoldingAutofill,
+    validateHoldingForActivity,
+    type SymbolHoldingsSnapshot,
+} from '@/lib/symbol-holdings';
 
 interface SearchResult {
     symbol: string;
@@ -15,9 +26,21 @@ interface SearchResult {
     type: string;
 }
 
+export interface ActivityFormPreset {
+    symbol: string;
+    symbolName?: string;
+    investmentType?: string;
+    currency?: string;
+    type?: string;
+    price?: number;
+    lockSymbol?: boolean;
+    mode?: 'add' | 'exit-position';
+}
+
 interface AddActivityFormProps {
     onSuccess?: () => void;
     initialData?: any;
+    preset?: ActivityFormPreset | null;
     onCancel?: () => void;
     accountsRefreshKey?: number;
     inModal?: boolean;
@@ -63,6 +86,7 @@ function handleNumericKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
 export default function AddActivityForm({
     onSuccess,
     initialData,
+    preset,
     onCancel,
     accountsRefreshKey,
     inModal = false
@@ -74,10 +98,25 @@ export default function AddActivityForm({
     const [searching, setSearching] = useState(false);
     const [submitting, setSubmitting] = useState(false);
     const [formError, setFormError] = useState<string | null>(null);
+
     const isSelectionRef = useRef(false);
     const wasEditingRef = useRef(false);
+    const wasPresetRef = useRef(false);
     const autocompleteRef = useRef<HTMLDivElement>(null);
+    const symbolInputRef = useRef<HTMLInputElement>(null);
+    const accountSelectRef = useRef<HTMLSelectElement>(null);
+    const quantityInputRef = useRef<HTMLInputElement>(null);
+    const priceInputRef = useRef<HTMLInputElement>(null);
+    const selectAbortRef = useRef<AbortController | null>(null);
+    const autoSelectedForKeyRef = useRef<string | null>(null);
+    const lastAutofillKeyRef = useRef<string | null>(null);
+    const userEditedQtyRef = useRef(false);
+
     const resultsListboxId = useId();
+    const symbolErrorId = useId();
+    const accountErrorId = useId();
+    const accountHintId = useId();
+    const quantityErrorId = useId();
 
     const [type, setType] = useState('BUY');
     const [date, setDate] = useState(toLocalDateString(new Date()));
@@ -97,26 +136,42 @@ export default function AddActivityForm({
     const [users, setUsers] = useState<{ id: string; username: string; name?: string }[]>([]);
     const [isInvestmentTypeLocked, setIsInvestmentTypeLocked] = useState(false);
 
-    const fetchAccounts = useCallback(async () => {
+    const [symbolHoldings, setSymbolHoldings] = useState<{
+        symbol: string;
+        excludeActivityId: string;
+        snapshot: SymbolHoldingsSnapshot;
+    } | null>(null);
+    const [holdingsLoading, setHoldingsLoading] = useState(false);
+    const [holdingsRefreshTick, setHoldingsRefreshTick] = useState(0);
+
+    const isEditingMode = Boolean(initialData);
+    const isExitPosition = !initialData && preset?.mode === 'exit-position';
+    const isSymbolLocked = Boolean(initialData || preset?.lockSymbol);
+    const currentExcludeId = initialData?.id ? String(initialData.id) : '';
+
+    const fetchAccounts = useCallback(async (signal?: AbortSignal) => {
         try {
-            const res = await fetch('/api/accounts?includeInactive=true');
+            const res = await fetch('/api/accounts?includeInactive=true', { signal });
             const data = await res.json();
-            if (Array.isArray(data)) {
+            if (!signal?.aborted && Array.isArray(data)) {
                 setAccounts(data);
             }
         } catch (error) {
+            if (error instanceof DOMException && error.name === 'AbortError') return;
             console.error('Failed to fetch accounts', error);
         }
     }, []);
 
     useEffect(() => {
+        const controller = new AbortController();
         Promise.allSettled([
-            fetch('/api/platforms').then((res) => res.json()),
-            fetch('/api/accounts?includeInactive=true').then((res) => res.json()),
-            fetch('/api/settings/investment-types').then((res) => res.json()),
-            fetch('/api/settings/activity-types').then((res) => res.json()),
-            fetch('/api/users').then((res) => res.json())
+            fetch('/api/platforms', { signal: controller.signal }).then((res) => res.json()),
+            fetch('/api/accounts?includeInactive=true', { signal: controller.signal }).then((res) => res.json()),
+            fetch('/api/settings/investment-types', { signal: controller.signal }).then((res) => res.json()),
+            fetch('/api/settings/activity-types', { signal: controller.signal }).then((res) => res.json()),
+            fetch('/api/users', { signal: controller.signal }).then((res) => res.json())
         ]).then((settled) => {
+            if (controller.signal.aborted) return;
             const [platformsRes, accountsRes, invTypesRes, actTypesRes, usersRes] = settled;
 
             if (platformsRes.status === 'fulfilled' && Array.isArray(platformsRes.value)) {
@@ -135,12 +190,18 @@ export default function AddActivityForm({
                 setUsers(usersRes.value);
             }
         });
+
+        return () => {
+            controller.abort();
+            selectAbortRef.current?.abort();
+        };
     }, []);
 
     useEffect(() => {
-        if (accountsRefreshKey) {
-            fetchAccounts();
-        }
+        if (!accountsRefreshKey) return;
+        const controller = new AbortController();
+        void fetchAccounts(controller.signal);
+        return () => controller.abort();
     }, [accountsRefreshKey, fetchAccounts]);
 
     useEffect(() => {
@@ -154,9 +215,16 @@ export default function AddActivityForm({
     }, []);
 
     useEffect(() => {
+        selectAbortRef.current?.abort();
         setFormError(null);
+        setSymbolHoldings(null);
+        autoSelectedForKeyRef.current = null;
+        lastAutofillKeyRef.current = null;
+        userEditedQtyRef.current = false;
+
         if (initialData) {
             wasEditingRef.current = true;
+            wasPresetRef.current = false;
             setSymbol(initialData.investment.symbol);
             setSymbolName(initialData.investment.name);
             setSymbolType(initialData.investment.type);
@@ -184,8 +252,80 @@ export default function AddActivityForm({
                 setAccountId('');
                 setPlatformId('');
             }
-        } else if (wasEditingRef.current) {
+            return;
+        }
+
+        if (preset) {
+            const controller = new AbortController();
             wasEditingRef.current = false;
+            wasPresetRef.current = true;
+            isSelectionRef.current = true;
+
+            setSymbol(preset.symbol);
+            setSymbolName(preset.symbolName || '');
+            setSymbolType('');
+            setCurrency(preset.currency || 'CAD');
+            setType(preset.mode === 'exit-position' ? 'SELL' : preset.type || 'BUY');
+            setDate(toLocalDateString(new Date()));
+            setQuantity('');
+            setPrice(preset.price !== undefined && preset.price > 0 ? preset.price.toString() : '');
+            setFee('');
+            setPlatformId('');
+            setAccountId('');
+            setResults([]);
+            setShowResults(false);
+
+            if (preset.investmentType) {
+                setInvestmentType(preset.investmentType);
+                setIsInvestmentTypeLocked(true);
+            } else {
+                setIsInvestmentTypeLocked(false);
+                fetch(`/api/investments?symbol=${encodeURIComponent(preset.symbol)}`, {
+                    signal: controller.signal,
+                })
+                    .then((res) => res.json())
+                    .then((existingInvestments) => {
+                        if (controller.signal.aborted) return;
+                        if (Array.isArray(existingInvestments) && existingInvestments.length > 0) {
+                            const existingType = existingInvestments[0].type;
+                            if (existingType) {
+                                setInvestmentType(existingType);
+                                setIsInvestmentTypeLocked(true);
+                            }
+                        }
+                    })
+                    .catch((err) => {
+                        if (err instanceof DOMException && err.name === 'AbortError') return;
+                        console.error('Failed to resolve preset investment type', err);
+                    });
+            }
+
+            if (preset.price === undefined || !preset.currency) {
+                fetch(`/api/market-data?symbol=${encodeURIComponent(preset.symbol)}`, {
+                    signal: controller.signal,
+                })
+                    .then((res) => res.json())
+                    .then((data) => {
+                        if (controller.signal.aborted) return;
+                        if (!preset.currency && data.currency) {
+                            setCurrency(data.currency);
+                        }
+                        if (preset.price === undefined && data.price) {
+                            setPrice(data.price.toString());
+                        }
+                    })
+                    .catch((err) => {
+                        if (err instanceof DOMException && err.name === 'AbortError') return;
+                        console.error('Failed to fetch preset market data', err);
+                    });
+            }
+
+            return () => controller.abort();
+        }
+
+        if (wasEditingRef.current || wasPresetRef.current) {
+            wasEditingRef.current = false;
+            wasPresetRef.current = false;
             setSymbol('');
             setSymbolName('');
             setSymbolType('');
@@ -202,19 +342,36 @@ export default function AddActivityForm({
             setResults([]);
             setShowResults(false);
         }
-    }, [initialData]);
+    }, [initialData, preset]);
 
     const handleSelectSymbol = async (result: SearchResult) => {
+        selectAbortRef.current?.abort();
+        const controller = new AbortController();
+        selectAbortRef.current = controller;
+
         isSelectionRef.current = true;
+        autoSelectedForKeyRef.current = null;
+        lastAutofillKeyRef.current = null;
+        userEditedQtyRef.current = false;
         setSymbol(result.symbol);
         setSymbolName(result.name);
         setSymbolType(result.type);
         setFormError(null);
+        setShowResults(false);
 
-        try {
-            const res = await fetch(`/api/investments?symbol=${encodeURIComponent(result.symbol)}`);
-            const existingInvestments = await res.json();
+        const [invRes, marketRes] = await Promise.allSettled([
+            fetch(`/api/investments?symbol=${encodeURIComponent(result.symbol)}`, {
+                signal: controller.signal,
+            }).then((res) => res.json()),
+            fetch(`/api/market-data?symbol=${encodeURIComponent(result.symbol)}`, {
+                signal: controller.signal,
+            }).then((res) => res.json()),
+        ]);
 
+        if (controller.signal.aborted) return;
+
+        if (invRes.status === 'fulfilled') {
+            const existingInvestments = invRes.value;
             if (Array.isArray(existingInvestments) && existingInvestments.length > 0) {
                 const existingType = existingInvestments[0].type;
                 if (existingType) {
@@ -235,42 +392,51 @@ export default function AddActivityForm({
                     if (stockType) setInvestmentType(stockType.name);
                 }
             }
-        } catch (error) {
-            console.error('Failed to check existing investment', error);
+        } else if (!(invRes.reason instanceof DOMException && invRes.reason.name === 'AbortError')) {
+            console.error('Failed to check existing investment', invRes.reason);
             setIsInvestmentTypeLocked(false);
         }
 
-        setShowResults(false);
-
-        try {
-            const res = await fetch(`/api/market-data?symbol=${encodeURIComponent(result.symbol)}`);
-            const data = await res.json();
-            if (data.currency) {
+        if (marketRes.status === 'fulfilled') {
+            const data = marketRes.value;
+            if (data?.currency) {
                 setCurrency(data.currency);
             }
-            if (data.price) {
+            if (data?.price) {
                 setPrice(data.price.toString());
             }
-        } catch (error) {
-            console.error('Failed to fetch currency/price', error);
+        } else if (!(marketRes.reason instanceof DOMException && marketRes.reason.name === 'AbortError')) {
+            console.error('Failed to fetch currency/price', marketRes.reason);
         }
     };
 
     useEffect(() => {
-        if (initialData) return;
+        if (initialData || preset?.lockSymbol) {
+            isSelectionRef.current = false;
+            return;
+        }
 
+        const controller = new AbortController();
         const delayDebounceFn = setTimeout(async () => {
             if (symbol.length > 1 && !isSelectionRef.current) {
                 setSearching(true);
                 try {
-                    const res = await fetch(`/api/search?q=${encodeURIComponent(symbol)}`);
+                    const res = await fetch(`/api/search?q=${encodeURIComponent(symbol)}`, {
+                        signal: controller.signal,
+                    });
                     const data = await res.json();
-                    setResults(Array.isArray(data) ? data : []);
-                    setShowResults(true);
+                    if (!controller.signal.aborted) {
+                        setResults(Array.isArray(data) ? data : []);
+                        setShowResults(true);
+                    }
                 } catch (error) {
-                    console.error('Search failed', error);
+                    if (!(error instanceof DOMException && error.name === 'AbortError')) {
+                        console.error('Search failed', error);
+                    }
                 } finally {
-                    setSearching(false);
+                    if (!controller.signal.aborted) {
+                        setSearching(false);
+                    }
                 }
             } else if (symbol.length <= 1) {
                 setResults([]);
@@ -279,28 +445,345 @@ export default function AddActivityForm({
             isSelectionRef.current = false;
         }, 300);
 
-        return () => clearTimeout(delayDebounceFn);
-    }, [symbol, initialData]);
+        return () => {
+            clearTimeout(delayDebounceFn);
+            controller.abort();
+        };
+    }, [symbol, initialData, preset?.lockSymbol]);
+
+    const canonicalSymbol = useMemo(() => canonicalizeSymbolInput(symbol), [symbol]);
+    const presetCanonicalSymbol = useMemo(
+        () => (preset?.symbol ? canonicalizeSymbolInput(preset.symbol) : ''),
+        [preset?.symbol]
+    );
+
+    // Race-safe per-symbol & per-account holdings lookup
+    useEffect(() => {
+        if (!canonicalSymbol) {
+            setSymbolHoldings(null);
+            setHoldingsLoading(false);
+            return;
+        }
+
+        const controller = new AbortController();
+        const immediate = Boolean(
+            isEditingMode ||
+            (presetCanonicalSymbol && presetCanonicalSymbol === canonicalSymbol) ||
+            isSelectionRef.current
+        );
+        const delayMs = immediate ? 0 : 350;
+
+        setHoldingsLoading(true);
+        const timer = setTimeout(async () => {
+            try {
+                const excludeParam = currentExcludeId
+                    ? `&excludeActivityId=${encodeURIComponent(currentExcludeId)}`
+                    : '';
+                const res = await fetch(
+                    `/api/holdings?symbol=${encodeURIComponent(canonicalSymbol)}${excludeParam}`,
+                    { cache: 'no-store', signal: controller.signal }
+                );
+                if (!res.ok) {
+                    if (!controller.signal.aborted) {
+                        setSymbolHoldings(null);
+                    }
+                    return;
+                }
+                const data = await res.json();
+                if (controller.signal.aborted) return;
+                setSymbolHoldings({
+                    symbol: canonicalSymbol,
+                    excludeActivityId: currentExcludeId,
+                    snapshot: {
+                        quantity: Number(data.quantity) || 0,
+                        byAccount: Array.isArray(data.byAccount) ? data.byAccount : [],
+                        unassignedQuantity: Number(data.unassignedQuantity) || 0,
+                    },
+                });
+            } catch (err) {
+                if (err instanceof DOMException && err.name === 'AbortError') return;
+                console.error('Failed to fetch holdings', err);
+                if (!controller.signal.aborted) {
+                    setSymbolHoldings(null);
+                }
+            } finally {
+                if (!controller.signal.aborted) {
+                    setHoldingsLoading(false);
+                }
+            }
+        }, delayMs);
+
+        return () => {
+            clearTimeout(timer);
+            controller.abort();
+        };
+    }, [canonicalSymbol, presetCanonicalSymbol, isEditingMode, currentExcludeId, holdingsRefreshTick]);
+
+    const activeHoldings =
+        symbolHoldings &&
+        symbolHoldings.symbol === canonicalSymbol &&
+        symbolHoldings.excludeActivityId === currentExcludeId
+            ? symbolHoldings.snapshot
+            : null;
+
+    const selectableAccounts = useMemo(() => {
+        const base = filterSelectableAccounts(
+            accounts,
+            currency,
+            initialData?.account?.id ?? initialData?.accountId
+        );
+        if (
+            !requiresExistingHolding(type) ||
+            !activeHoldings ||
+            activeHoldings.byAccount.length === 0
+        ) {
+            return base;
+        }
+        const baseIds = new Set(base.map((a) => a.id));
+        const heldIds = new Set(activeHoldings.byAccount.map((h) => h.accountId));
+        const extraHeldAccounts = accounts.filter(
+            (a) => !baseIds.has(a.id) && heldIds.has(a.id) && a.isActive !== false
+        );
+        return extraHeldAccounts.length > 0 ? [...base, ...extraHeldAccounts] : base;
+    }, [accounts, currency, initialData, type, activeHoldings]);
+
+    // Clear stale account selection if currency changed and selected account is no longer selectable
+    useEffect(() => {
+        if (initialData || !accountId || accounts.length === 0) return;
+        if (!selectableAccounts.some((a) => a.id === accountId)) {
+            setAccountId('');
+            setPlatformId('');
+            autoSelectedForKeyRef.current = null;
+            lastAutofillKeyRef.current = null;
+        }
+    }, [initialData, accountId, accounts.length, selectableAccounts]);
+
+    const normalizedType = normalizeActivityType(type);
+    const autoSelectKey = `${canonicalSymbol}:${normalizedType}:${currency}`;
+
+    const autofill = useMemo(
+        () =>
+            resolveHoldingAutofill({
+                type,
+                accountId,
+                holdings: activeHoldings,
+                selectableAccounts,
+                allowAccountAutoSelect:
+                    !initialData && autoSelectedForKeyRef.current !== autoSelectKey,
+            }),
+        [type, accountId, activeHoldings, selectableAccounts, initialData, autoSelectKey]
+    );
 
     useEffect(() => {
-        if (!initialData && type === 'DIVIDEND' && symbol) {
-            fetch(`/api/holdings?symbol=${encodeURIComponent(symbol)}`)
-                .then((res) => res.json())
-                .then((data) => {
-                    if (data.quantity !== undefined) {
-                        setQuantity(data.quantity.toString());
-                    }
-                })
-                .catch((err) => console.error('Failed to fetch holdings', err));
+        if (initialData) return;
+
+        if (!requiresExistingHolding(type)) {
+            autoSelectedForKeyRef.current = null;
+            if (!userEditedQtyRef.current && lastAutofillKeyRef.current !== null) {
+                setQuantity('');
+            }
+            lastAutofillKeyRef.current = null;
+            return;
         }
-    }, [type, symbol, initialData]);
+
+        if (!activeHoldings) return;
+
+        if (autofill.autoSelectAccount) {
+            autoSelectedForKeyRef.current = autoSelectKey;
+            setAccountId(autofill.autoSelectAccount.accountId);
+            setPlatformId(autofill.autoSelectAccount.platformId);
+        }
+
+        const effectiveAccountId = autofill.autoSelectAccount?.accountId || accountId;
+        const fillKey = `${canonicalSymbol}:${normalizedType}:${effectiveAccountId}`;
+
+        if (autofill.suggestedQuantity !== null) {
+            if (!userEditedQtyRef.current && lastAutofillKeyRef.current !== fillKey) {
+                lastAutofillKeyRef.current = fillKey;
+                setQuantity(autofill.suggestedQuantity);
+            }
+        } else if (
+            normalizedType === 'DRIP' ||
+            (effectiveAccountId && (normalizedType === 'SELL' || normalizedType === 'DIVIDEND'))
+        ) {
+            if (!userEditedQtyRef.current && lastAutofillKeyRef.current !== null && lastAutofillKeyRef.current !== fillKey) {
+                setQuantity('');
+            }
+            if (lastAutofillKeyRef.current !== null) {
+                lastAutofillKeyRef.current = normalizedType === 'DRIP' ? null : fillKey;
+            }
+        }
+    }, [
+        initialData,
+        type,
+        normalizedType,
+        canonicalSymbol,
+        accountId,
+        activeHoldings,
+        autofill,
+        autoSelectKey,
+    ]);
+
+    const initialAccountId = initialData?.account?.id ?? initialData?.accountId ?? '';
+    const shouldValidateHolding =
+        Boolean(canonicalSymbol) &&
+        requiresExistingHolding(type) &&
+        (!initialData ||
+            normalizedType === 'SELL' ||
+            normalizeActivityType(initialData.type) !== normalizedType ||
+            initialAccountId !== accountId);
+
+    const parsedQtyStrict = parseStrictNumber(quantity);
+
+    const holdingValidation = useMemo(() => {
+        if (!shouldValidateHolding || !activeHoldings) return null;
+        const candidateQty =
+            normalizedType === 'SELL' &&
+            quantity.trim() !== '' &&
+            parsedQtyStrict !== null &&
+            parsedQtyStrict > 0
+                ? parsedQtyStrict
+                : undefined;
+        if (activeHoldings.quantity <= ACTIVE_QUANTITY_EPSILON || Boolean(accountId)) {
+            return validateHoldingForActivity({
+                symbol: canonicalSymbol,
+                type,
+                accountId: accountId || null,
+                holdings: activeHoldings,
+                quantity: candidateQty,
+            });
+        }
+        return null;
+    }, [
+        shouldValidateHolding,
+        activeHoldings,
+        accountId,
+        canonicalSymbol,
+        type,
+        normalizedType,
+        quantity,
+        parsedQtyStrict,
+    ]);
+
+    const heldQtyByAccountMap = useMemo(() => {
+        const map = new Map<string, number>();
+        if (activeHoldings) {
+            for (const entry of activeHoldings.byAccount) {
+                map.set(entry.accountId, entry.quantity);
+            }
+        }
+        return map;
+    }, [activeHoldings]);
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
         setFormError(null);
 
+        if (!canonicalSymbol) {
+            setFormError('Please enter a valid symbol.');
+            if (!isSymbolLocked) symbolInputRef.current?.focus();
+            return;
+        }
+
+        if (shouldValidateHolding) {
+            let snapshotToCheck = activeHoldings;
+            if (!snapshotToCheck || holdingsLoading) {
+                try {
+                    const excludeParam = currentExcludeId
+                        ? `&excludeActivityId=${encodeURIComponent(currentExcludeId)}`
+                        : '';
+                    const holdingsRes = await fetch(
+                        `/api/holdings?symbol=${encodeURIComponent(canonicalSymbol)}${excludeParam}`,
+                        { cache: 'no-store' }
+                    );
+                    if (!holdingsRes.ok) {
+                        setFormError(
+                            'Unable to verify current holdings for this symbol. Please try again.'
+                        );
+                        return;
+                    }
+                    const holdingsData = await holdingsRes.json();
+                    snapshotToCheck = {
+                        quantity: Number(holdingsData.quantity) || 0,
+                        byAccount: Array.isArray(holdingsData.byAccount)
+                            ? holdingsData.byAccount
+                            : [],
+                        unassignedQuantity: Number(holdingsData.unassignedQuantity) || 0,
+                    };
+                    setSymbolHoldings({
+                        symbol: canonicalSymbol,
+                        excludeActivityId: currentExcludeId,
+                        snapshot: snapshotToCheck,
+                    });
+                } catch {
+                    setFormError(
+                        'Unable to verify current holdings for this symbol. Please try again.'
+                    );
+                    return;
+                }
+            }
+
+            const candidateQty =
+                normalizedType === 'SELL' &&
+                quantity.trim() !== '' &&
+                parsedQtyStrict !== null &&
+                parsedQtyStrict > 0
+                    ? parsedQtyStrict
+                    : undefined;
+
+            const validation = validateHoldingForActivity({
+                symbol: canonicalSymbol,
+                type,
+                accountId: accountId || null,
+                holdings: snapshotToCheck,
+                quantity: candidateQty,
+            });
+
+            if (!validation.valid) {
+                setFormError(
+                    validation.message || 'This symbol is not held in the selected account.'
+                );
+                if (validation.code === 'NOT_HELD_IN_ACCOUNT') {
+                    accountSelectRef.current?.focus();
+                } else if (validation.code === 'EXCEEDS_HELD_QUANTITY') {
+                    quantityInputRef.current?.focus();
+                } else if (!isSymbolLocked) {
+                    symbolInputRef.current?.focus();
+                }
+                return;
+            }
+        }
+
         if (!platformId) {
             setFormError('Please select an account (which automatically links the platform).');
+            accountSelectRef.current?.focus();
+            return;
+        }
+
+        const validatedDate = parseStrictActivityDate(date);
+        if (!validatedDate) {
+            setFormError('Please enter a valid transaction date.');
+            document.getElementById('activity-date')?.focus();
+            return;
+        }
+
+        const validatedQty = parseStrictNumber(quantity);
+        if (validatedQty === null || validatedQty <= 0) {
+            setFormError('Please enter a quantity greater than 0.');
+            quantityInputRef.current?.focus();
+            return;
+        }
+
+        const validatedPrice = parseStrictNumber(price);
+        if (validatedPrice === null || validatedPrice < 0) {
+            setFormError('Please enter a valid non-negative price.');
+            priceInputRef.current?.focus();
+            return;
+        }
+
+        const validatedFee = fee.trim() === '' ? 0 : parseStrictNumber(fee);
+        if (validatedFee === null || validatedFee < 0) {
+            setFormError('Please enter a valid non-negative fee.');
             return;
         }
 
@@ -313,9 +796,9 @@ export default function AddActivityForm({
                 method,
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
-                    symbol,
+                    symbol: canonicalSymbol,
                     name: symbolName,
-                    type,
+                    type: normalizedType,
                     date,
                     quantity,
                     price,
@@ -329,15 +812,24 @@ export default function AddActivityForm({
 
             if (res.ok) {
                 if (!initialData) {
-                    setSymbol('');
-                    setSymbolName('');
-                    setSymbolType('');
-                    setQuantity('');
-                    setPrice('');
-                    setFee('');
-                    setInvestmentType('EQUITY');
-                    setCurrency('CAD');
-                    setIsInvestmentTypeLocked(false);
+                    autoSelectedForKeyRef.current = null;
+                    lastAutofillKeyRef.current = null;
+                    userEditedQtyRef.current = false;
+                    if (preset?.lockSymbol) {
+                        setQuantity('');
+                        setFee('');
+                        setHoldingsRefreshTick((t) => t + 1);
+                    } else {
+                        setSymbol('');
+                        setSymbolName('');
+                        setSymbolType('');
+                        setQuantity('');
+                        setPrice('');
+                        setFee('');
+                        setInvestmentType('EQUITY');
+                        setCurrency('CAD');
+                        setIsInvestmentTypeLocked(false);
+                    }
                 }
                 if (onSuccess) onSuccess();
             } else {
@@ -352,31 +844,59 @@ export default function AddActivityForm({
         }
     };
 
-    const isSplit = type === 'STOCK_SPLIT' || type === 'SPLIT';
+    const isSplit = normalizedType === 'STOCK_SPLIT' || normalizedType === 'SPLIT';
     const quantityLabel = isSplit ? 'Split Ratio' : 'Quantity';
-    const priceLabel = type === 'DIVIDEND' ? 'Dividend / Unit' : isSplit ? 'Price / Unit (0 for split)' : 'Price / Unit';
+    const priceLabel =
+        normalizedType === 'DIVIDEND'
+            ? 'Dividend / Unit'
+            : isSplit
+                ? 'Price / Unit (0 for split)'
+                : 'Price / Unit';
 
     const parsedQty = parseFloat(quantity || '0') || 0;
     const parsedPrice = parseFloat(price || '0') || 0;
     const parsedFee = parseFloat(fee || '0') || 0;
     const netAmount = computeActivityNetAmount({
-        type,
+        type: normalizedType,
         quantity: parsedQty,
         price: parsedPrice,
         fee: parsedFee
     });
 
-    const selectableAccounts = filterSelectableAccounts(
-        accounts,
-        currency,
-        initialData?.account?.id ?? initialData?.accountId
-    );
+    const liveHoldingError =
+        holdingValidation && !holdingValidation.valid ? holdingValidation.message || null : null;
+    const displayedBannerError = formError || liveHoldingError;
+    const isSymbolPortfolioInvalid =
+        holdingValidation?.code === 'NOT_HELD_IN_PORTFOLIO';
+    const isAccountHoldingInvalid =
+        holdingValidation?.code === 'NOT_HELD_IN_ACCOUNT';
+    const isQuantityExceeded =
+        holdingValidation?.code === 'EXCEEDS_HELD_QUANTITY';
+    const showMultiAccountHint =
+        shouldValidateHolding &&
+        Boolean(activeHoldings) &&
+        autofill.heldSelectableAccounts.length > 1 &&
+        !accountId &&
+        !isAccountHoldingInvalid;
+    const showInactiveOrUnassignedNotice =
+        shouldValidateHolding &&
+        Boolean(activeHoldings) &&
+        activeHoldings!.quantity > ACTIVE_QUANTITY_EPSILON &&
+        autofill.heldSelectableAccounts.length === 0 &&
+        !accountId &&
+        !isAccountHoldingInvalid;
+
+    const submitLabel = initialData
+        ? 'Update Activity'
+        : isExitPosition
+            ? 'Record Sell Activity'
+            : 'Add Activity';
 
     const formContent = (
         <>
-            {formError && (
+            {displayedBannerError && (
                 <div className={styles.errorBanner} role="alert">
-                    {formError}
+                    {displayedBannerError}
                 </div>
             )}
 
@@ -390,11 +910,20 @@ export default function AddActivityForm({
                         </label>
                         <div className={styles.autocomplete} ref={autocompleteRef}>
                             <input
+                                ref={symbolInputRef}
                                 type="text"
                                 id="activity-symbol"
                                 value={symbol}
-                                onChange={(e) => setSymbol(e.target.value)}
-                                className={`${styles.input} ${initialData ? styles.readOnly : ''}`}
+                                onChange={(e) => {
+                                    setSymbol(e.target.value);
+                                    setFormError(null);
+                                    autoSelectedForKeyRef.current = null;
+                                    lastAutofillKeyRef.current = null;
+                                    userEditedQtyRef.current = false;
+                                }}
+                                className={`${styles.input} ${isSymbolLocked ? styles.readOnly : ''} ${
+                                    isSymbolPortfolioInvalid ? styles.inputInvalid : ''
+                                }`}
                                 placeholder="Search symbol, MF, or ULIP (e.g. AAPL, VFV.TO, UTI Nifty 50)"
                                 autoComplete="off"
                                 autoCorrect="off"
@@ -404,8 +933,10 @@ export default function AddActivityForm({
                                 aria-autocomplete="list"
                                 aria-expanded={showResults && results.length > 0}
                                 aria-controls={resultsListboxId}
+                                aria-invalid={isSymbolPortfolioInvalid ? 'true' : 'false'}
+                                aria-describedby={isSymbolPortfolioInvalid ? symbolErrorId : undefined}
                                 required
-                                disabled={!!initialData}
+                                disabled={isSymbolLocked}
                             />
                             {showResults && results.length > 0 && (
                                 <ul
@@ -432,6 +963,11 @@ export default function AddActivityForm({
                                 </ul>
                             )}
                         </div>
+                        {isSymbolPortfolioInvalid && holdingValidation?.message && (
+                            <p id={symbolErrorId} className={styles.fieldError}>
+                                {holdingValidation.message}
+                            </p>
+                        )}
                     </div>
 
                     <div className={`${styles.field} ${styles.fieldFull}`}>
@@ -489,12 +1025,22 @@ export default function AddActivityForm({
                     <div className={styles.field}>
                         <label htmlFor="activity-type" className={styles.fieldLabel}>
                             <span>Activity Type</span>
+                            {isExitPosition && <span className={styles.labelHint}>Locked to SELL</span>}
                         </label>
                         <select
                             id="activity-type"
                             value={type}
-                            onChange={(e) => setType(e.target.value)}
-                            className={styles.select}
+                            onChange={(e) => {
+                                const nextType = e.target.value;
+                                const nextNorm = normalizeActivityType(nextType);
+                                if (nextNorm === 'SELL' || nextNorm === 'DIVIDEND') {
+                                    userEditedQtyRef.current = false;
+                                }
+                                setType(nextType);
+                                setFormError(null);
+                            }}
+                            className={`${styles.select} ${isExitPosition ? styles.readOnly : ''}`}
+                            disabled={isExitPosition}
                         >
                             {activityTypes.map((actType) => (
                                 <option key={actType.id} value={actType.name}>
@@ -509,7 +1055,10 @@ export default function AddActivityForm({
                             label="Date"
                             id="activity-date"
                             value={date}
-                            onChange={setDate}
+                            onChange={(val) => {
+                                setDate(val);
+                                setFormError(null);
+                            }}
                             required
                         />
                     </div>
@@ -519,11 +1068,14 @@ export default function AddActivityForm({
                             <span>Account</span>
                         </label>
                         <select
+                            ref={accountSelectRef}
                             id="activity-account"
                             value={accountId}
                             onChange={(e) => {
                                 const newAccountId = e.target.value;
+                                userEditedQtyRef.current = false;
                                 setAccountId(newAccountId);
+                                setFormError(null);
                                 const account = accounts.find((a) => a.id === newAccountId);
                                 if (account) {
                                     setPlatformId(account.platformId);
@@ -531,7 +1083,17 @@ export default function AddActivityForm({
                                     setPlatformId('');
                                 }
                             }}
-                            className={styles.select}
+                            className={`${styles.select} ${
+                                isAccountHoldingInvalid ? styles.inputInvalid : ''
+                            }`}
+                            aria-invalid={isAccountHoldingInvalid ? 'true' : 'false'}
+                            aria-describedby={
+                                isAccountHoldingInvalid
+                                    ? accountErrorId
+                                    : showMultiAccountHint || showInactiveOrUnassignedNotice
+                                        ? accountHintId
+                                        : undefined
+                            }
                             required
                         >
                             <option value="">Select Account</option>
@@ -540,9 +1102,16 @@ export default function AddActivityForm({
                                 const displayName = user?.name || a.name;
                                 const platform = platforms.find((p) => p.id === a.platformId);
                                 const platformName = platform?.name || '';
-                                const label = platformName
+                                const baseLabel = platformName
                                     ? `${displayName} - ${a.type} - ${platformName}`
                                     : `${displayName} - ${a.type}`;
+                                const heldQty = shouldValidateHolding
+                                    ? heldQtyByAccountMap.get(a.id) ?? 0
+                                    : 0;
+                                const label =
+                                    heldQty > ACTIVE_QUANTITY_EPSILON
+                                        ? `${baseLabel} (${formatQuantity(heldQty)} sh held)`
+                                        : baseLabel;
                                 return (
                                     <option key={a.id} value={a.id}>
                                         {label}
@@ -552,6 +1121,21 @@ export default function AddActivityForm({
                         </select>
                         {accounts.length === 0 && (
                             <p className={styles.hint}>No accounts found. Add one in Settings.</p>
+                        )}
+                        {isAccountHoldingInvalid && holdingValidation?.message && (
+                            <p id={accountErrorId} className={styles.fieldError}>
+                                {holdingValidation.message}
+                            </p>
+                        )}
+                        {showMultiAccountHint && (
+                            <p id={accountHintId} className={styles.accountHint}>
+                                Held in {autofill.heldSelectableAccounts.length} accounts — select an account to populate quantity.
+                            </p>
+                        )}
+                        {showInactiveOrUnassignedNotice && (
+                            <p id={accountHintId} className={styles.accountHint}>
+                                Held shares are in an inactive or unassigned account and cannot be selected here.
+                            </p>
                         )}
                     </div>
 
@@ -583,19 +1167,38 @@ export default function AddActivityForm({
                     <div className={styles.field}>
                         <label htmlFor="activity-quantity" className={styles.fieldLabel}>
                             <span>{quantityLabel}</span>
+                            {shouldValidateHolding &&
+                                accountId &&
+                                autofill.heldInAccount > ACTIVE_QUANTITY_EPSILON && (
+                                    <span className={styles.heldHint}>
+                                        Held: {formatQuantity(autofill.heldInAccount)} sh
+                                    </span>
+                                )}
                         </label>
                         <input
+                            ref={quantityInputRef}
                             type="number"
                             id="activity-quantity"
                             value={quantity}
-                            onChange={(e) => setQuantity(e.target.value)}
-                            className={styles.input}
+                            onChange={(e) => {
+                                userEditedQtyRef.current = true;
+                                setQuantity(e.target.value);
+                                setFormError(null);
+                            }}
+                            className={`${styles.input} ${isQuantityExceeded ? styles.inputInvalid : ''}`}
                             step="any"
                             min="0"
                             placeholder={isSplit ? 'e.g. 4' : '0'}
+                            aria-invalid={isQuantityExceeded ? 'true' : 'false'}
+                            aria-describedby={isQuantityExceeded ? quantityErrorId : undefined}
                             required
                             onKeyDown={handleNumericKeyDown}
                         />
+                        {isQuantityExceeded && holdingValidation?.message && (
+                            <p id={quantityErrorId} className={styles.fieldError}>
+                                {holdingValidation.message}
+                            </p>
+                        )}
                     </div>
 
                     <div className={styles.field}>
@@ -603,10 +1206,14 @@ export default function AddActivityForm({
                             <span>{priceLabel}</span>
                         </label>
                         <input
+                            ref={priceInputRef}
                             type="number"
                             id="activity-price"
                             value={price}
-                            onChange={(e) => setPrice(e.target.value)}
+                            onChange={(e) => {
+                                setPrice(e.target.value);
+                                setFormError(null);
+                            }}
                             className={styles.input}
                             step="any"
                             min="0"
@@ -624,7 +1231,10 @@ export default function AddActivityForm({
                             type="number"
                             id="activity-fee"
                             value={fee}
-                            onChange={(e) => setFee(e.target.value)}
+                            onChange={(e) => {
+                                setFee(e.target.value);
+                                setFormError(null);
+                            }}
                             className={styles.input}
                             step="any"
                             min="0"
@@ -642,9 +1252,9 @@ export default function AddActivityForm({
                         <span className={styles.totalSub}>
                             {isSplit
                                 ? 'Multiplies shares held across the account on split date'
-                                : type === 'DRIP'
+                                : normalizedType === 'DRIP'
                                     ? 'Reinvested dividend cost basis (gross + fee; excluded from out-of-pocket inflows)'
-                                    : ['SELL', 'REMOVE', 'WITHDRAWAL', 'TRANSFER_OUT', 'DIVIDEND', 'INTEREST'].includes(type)
+                                    : ['SELL', 'REMOVE', 'WITHDRAWAL', 'TRANSFER_OUT', 'DIVIDEND', 'INTEREST'].includes(normalizedType)
                                         ? 'Gross amount minus brokerage fee'
                                         : 'Gross amount plus brokerage fee'}
                         </span>
@@ -664,7 +1274,7 @@ export default function AddActivityForm({
 
     if (inModal) {
         return (
-            <form className={styles.modalForm} onSubmit={handleSubmit}>
+            <form className={styles.modalForm} onSubmit={handleSubmit} noValidate>
                 <div className={styles.modalBody}>{formContent}</div>
                 <div className={styles.modalFooter}>
                     {onCancel && (
@@ -683,10 +1293,8 @@ export default function AddActivityForm({
                                 <FaSpinner className={styles.spinner} aria-hidden="true" />
                                 Saving...
                             </>
-                        ) : initialData ? (
-                            'Update Activity'
                         ) : (
-                            'Add Activity'
+                            submitLabel
                         )}
                     </button>
                 </div>
@@ -695,7 +1303,7 @@ export default function AddActivityForm({
     }
 
     return (
-        <form className={styles.form} onSubmit={handleSubmit}>
+        <form className={styles.form} onSubmit={handleSubmit} noValidate>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
                 {formContent}
             </div>
@@ -716,10 +1324,8 @@ export default function AddActivityForm({
                             <FaSpinner className={styles.spinner} aria-hidden="true" />
                             Saving...
                         </>
-                    ) : initialData ? (
-                        'Update Activity'
                     ) : (
-                        'Add Activity'
+                        submitLabel
                     )}
                 </button>
             </div>
