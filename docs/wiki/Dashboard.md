@@ -31,7 +31,7 @@ The top KPI strip consolidates four decision-ready cards:
 * **Current Net Worth**: Consolidated market value of all active holdings across all platforms and accounts, converted into your active **Base Currency** (`USD`, `CAD`, `EUR`, `INR`, etc.).
 * **Today's Change**: Absolute movement and percentage return since the previous market close:
   $$\Delta \text{Day} = \sum_{i=1}^{M} \left( \text{Quantity}_i \times (\text{Price}_{i, \text{today}} - \text{Price}_{i, \text{prev\_close}}) \times \text{FXRate}_{i, \text{today}} \right)$$
-* **Footer Breakdown**: Displays **Invested Principal** (net investor cash excluding reinvested DRIPs), **Unrealized P&L ($ & %)**, and active **Scope** (`X Active • Y Accts`).
+* **Footer Breakdown**: Displays **Book Value** (active cost basis of currently held positions), **Unrealized P&L ($ & %)**, and active **Scope** (`X Active • Y Accts`).
 
 ---
 

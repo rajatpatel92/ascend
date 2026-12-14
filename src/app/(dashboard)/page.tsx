@@ -649,7 +649,7 @@ export default function Dashboard() {
 
             <div className={styles.heroMetaGrid}>
               <div className={styles.heroMetaItem}>
-                <span className={styles.heroMetaLabel}>Invested Principal</span>
+                <span className={styles.heroMetaLabel}>Book Value</span>
                 <span className={styles.heroMetaValue}>{format(metrics.investedPrincipal)}</span>
               </div>
               <div className={styles.heroMetaItem}>
