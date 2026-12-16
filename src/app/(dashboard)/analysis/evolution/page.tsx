@@ -13,6 +13,7 @@ import {
 import ReportFilters, { FilterOptions } from '@/components/ReportFilters';
 import ContributionChart from '@/components/ContributionChart';
 import DividendChart from '@/components/DividendChart';
+import SeasonalsChart, { SeasonalsToolbar, type SeasonalViewMode } from '@/components/SeasonalsChart';
 import Skeleton from '@/components/Skeleton';
 import { FadeInContent, SlidingIndicator, AnimatedNumber } from '@/components/MotionPrimitives';
 import styles from './page.module.css';
@@ -23,6 +24,7 @@ import { CHART_ANIMATION_DURATION } from '@/lib/motion';
 import { ClientCache } from '@/lib/client-cache';
 import { fetchWithStaleWhileRevalidate } from '@/lib/evolution-cache';
 import { getBucketEndMs, parseLocalDate } from '@/lib/date-utils';
+import { buildSeasonalDataset, type SeasonalMetric } from '@/lib/seasonals';
 import { useLiveSync } from '@/hooks/useLiveSync';
 import usePersistentState from '@/hooks/usePersistentState';
 
@@ -32,6 +34,7 @@ interface EvolutionPoint {
     date: string;
     value: number;
     invested: number;
+    nav?: number;
     dividend?: number;
     unreinvestedDividend?: number;
 }
@@ -57,12 +60,12 @@ interface EvolutionFlowsResponse {
     dividends?: { day?: DividendPoint[]; month: DividendPoint[]; year: DividendPoint[] };
 }
 
-type EvolutionTab = 'valueVsInvested' | 'wealthStack';
+type EvolutionTab = 'seasonals' | 'wealthStack';
 
 const RANGES = ['1M', '3M', '6M', 'YTD', '1Y', '2Y', '3Y', '5Y', 'ALL'];
 
 const EVOLUTION_TABS: { id: EvolutionTab; label: string }[] = [
-    { id: 'valueVsInvested', label: 'Value vs. Invested Principal' },
+    { id: 'seasonals', label: 'Seasonals' },
     { id: 'wealthStack', label: 'Wealth Growth Breakdown' }
 ];
 
@@ -115,7 +118,10 @@ export default function EvolutionPage() {
     const [loadingFlows, setLoadingFlows] = useState(true);
     const [fetchError, setFetchError] = useState<string | null>(null);
 
-    const [evolutionTab, setEvolutionTab] = useState<EvolutionTab>('valueVsInvested');
+    const [evolutionTab, setEvolutionTab] = useState<EvolutionTab>('seasonals');
+    const [seasonalViewMode, setSeasonalViewMode] = useState<SeasonalViewMode>('chart');
+    const [seasonalMetric, setSeasonalMetric] = useState<SeasonalMetric>('twr');
+    const [showSeasonalAvg, setShowSeasonalAvg] = useState(false);
     const [contributionPeriod, setContributionPeriod] = useState<'week' | 'month' | 'year'>('month');
     const [dividendPeriod, setDividendPeriod] = useState<'month' | 'year'>('year');
     const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -136,22 +142,42 @@ export default function EvolutionPage() {
         if (!isFiltersLoaded) return;
 
         const controller = new AbortController();
-        const safeFilters: FilterOptions = filters || { accountTypes: [], investmentTypes: [] };
+        const safeFilters: FilterOptions = filters && typeof filters === 'object' ? filters : { accountTypes: [], investmentTypes: [] };
         const normalizedFilters = {
-            accountTypes: [...(safeFilters.accountTypes || [])].sort(),
-            investmentTypes: [...(safeFilters.investmentTypes || [])].sort()
+            accountTypes: Array.isArray(safeFilters.accountTypes)
+                ? safeFilters.accountTypes.filter((v): v is string => typeof v === 'string').sort()
+                : [],
+            investmentTypes: Array.isArray(safeFilters.investmentTypes)
+                ? safeFilters.investmentTypes.filter((v): v is string => typeof v === 'string').sort()
+                : []
         };
         const backendFilters = { ...normalizedFilters, assetClasses: normalizedFilters.investmentTypes };
 
         const fetchHistory = () => {
-            const cacheKey = ClientCache.generateKey('evolution_history_v5', { filters: normalizedFilters, currency });
+            const cacheKey = ClientCache.generateKey('evolution_history_v6', { filters: normalizedFilters, currency });
             const isBackground = loadedHistoryKeyRef.current === cacheKey;
             return fetchWithStaleWhileRevalidate<EvolutionHistoryResponse>({
                 cache: ClientCache,
                 cacheKey,
                 ttlMs: ANALYTICS_CACHE_TTL_MS,
-                isValid: (val): val is EvolutionHistoryResponse =>
-                    Boolean(val && typeof val === 'object' && Array.isArray((val as EvolutionHistoryResponse).evolution)),
+                isValid: (val): val is EvolutionHistoryResponse => {
+                    if (!val || typeof val !== 'object') return false;
+                    const evo = (val as EvolutionHistoryResponse).evolution;
+                    if (!Array.isArray(evo)) return false;
+                    return evo.every(pt =>
+                        Boolean(
+                            pt &&
+                            typeof pt === 'object' &&
+                            typeof pt.date === 'string' &&
+                            Number.isFinite(pt.value) &&
+                            Number.isFinite(pt.invested) &&
+                            typeof pt.nav === 'number' &&
+                            Number.isFinite(pt.nav) &&
+                            (pt.dividend === undefined || (typeof pt.dividend === 'number' && Number.isFinite(pt.dividend))) &&
+                            (pt.unreinvestedDividend === undefined || (typeof pt.unreinvestedDividend === 'number' && Number.isFinite(pt.unreinvestedDividend)))
+                        )
+                    );
+                },
                 signal: controller.signal,
                 fetcher: async (signal) => {
                     const res = await fetch('/api/analytics/evolution', {
@@ -281,6 +307,11 @@ export default function EvolutionPage() {
             };
         });
     }, [filteredEvolution]);
+
+    const seasonalDataset = useMemo(
+        () => buildSeasonalDataset(data.evolution, range, seasonalMetric),
+        [data.evolution, range, seasonalMetric]
+    );
 
     const kpis = useMemo(() => {
         const len = filteredEvolution.length;
@@ -564,6 +595,7 @@ export default function EvolutionPage() {
                                             type="button"
                                             role="tab"
                                             id={`evo-tab-${tab.id}`}
+                                            aria-controls={`evo-panel-${tab.id}`}
                                             aria-selected={selected}
                                             tabIndex={selected ? 0 : -1}
                                             className={styles.tabBtn}
@@ -582,200 +614,157 @@ export default function EvolutionPage() {
                             </div>
                         </div>
 
-                        <div className={styles.evolutionMetaStrip}>
-                            <span>
-                                Invested Principal: <strong>{format(kpis.endInvested, { maximumFractionDigits: 0 })}</strong>
-                            </span>
-                            <span>
-                                Gain Wedge: <strong className={kpis.endingValue - kpis.endInvested >= 0 ? styles.positiveText : styles.negativeText}>
-                                    {kpis.endingValue - kpis.endInvested >= 0 ? '+' : ''}
-                                    {format(kpis.endingValue - kpis.endInvested, { maximumFractionDigits: 0 })}
-                                </strong>
-                            </span>
-                        </div>
-                    </div>
-
-                    <div
-                        role="tabpanel"
-                        aria-labelledby={`evo-tab-${evolutionTab}`}
-                        tabIndex={0}
-                        className={styles.evolutionChartWrapper}
-                    >
-                        {loadingHistory && !data.evolution && (
-                            <div className={styles.loadingOverlay} role="status" aria-label="Loading portfolio evolution">
-                                <Skeleton variant="rect" width="100%" height="100%" />
+                        {evolutionTab === 'seasonals' ? (
+                            <SeasonalsToolbar
+                                cycleLabel={seasonalDataset.cycleLabel}
+                                seriesCount={seasonalDataset.series.length}
+                                viewMode={seasonalViewMode}
+                                onViewModeChange={setSeasonalViewMode}
+                                metric={seasonalMetric}
+                                onMetricChange={setSeasonalMetric}
+                                showAverage={showSeasonalAvg}
+                                onToggleAverage={() => setShowSeasonalAvg(prev => !prev)}
+                                currency={currency}
+                            />
+                        ) : (
+                            <div className={styles.evolutionMetaStrip}>
+                                <span>
+                                    Invested Principal: <strong>{format(kpis.endInvested, { maximumFractionDigits: 0 })}</strong>
+                                </span>
+                                <span>
+                                    Gain Wedge: <strong className={kpis.endingValue - kpis.endInvested >= 0 ? styles.positiveText : styles.negativeText}>
+                                        {kpis.endingValue - kpis.endInvested >= 0 ? '+' : ''}
+                                        {format(kpis.endingValue - kpis.endInvested, { maximumFractionDigits: 0 })}
+                                    </strong>
+                                </span>
                             </div>
                         )}
-                        {!loadingHistory && evolutionChartData.length === 0 && (
-                            <div className={styles.emptyChart}>No evolution history available for the selected filters</div>
-                        )}
-
-                        <FadeInContent style={{ width: '100%', height: '100%' }}>
-                            <ResponsiveContainer width="100%" height="100%" minWidth={0}>
-                            {evolutionTab === 'valueVsInvested' ? (
-                                <AreaChart data={evolutionChartData} margin={{ top: 10, right: 12, bottom: 0, left: 6 }}>
-                                    <defs>
-                                        <linearGradient id="evoValueFill" x1="0" y1="0" x2="0" y2="1">
-                                            <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.28} />
-                                            <stop offset="95%" stopColor="#3b82f6" stopOpacity={0} />
-                                        </linearGradient>
-                                    </defs>
-                                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--card-border)" strokeOpacity={0.7} />
-                                    <XAxis
-                                        dataKey="dateNumber"
-                                        type="number"
-                                        domain={['dataMin', 'dataMax']}
-                                        tickFormatter={(ts) => formatDate(new Date(ts))}
-                                        stroke="var(--text-secondary)"
-                                        fontSize={11}
-                                        minTickGap={38}
-                                        tickLine={false}
-                                        axisLine={false}
-                                    />
-                                    <YAxis
-                                        tickFormatter={(val) => format(val, { notation: 'compact' })}
-                                        stroke="var(--text-secondary)"
-                                        fontSize={11}
-                                        width={68}
-                                        tickLine={false}
-                                        axisLine={false}
-                                        domain={['auto', 'auto']}
-                                    />
-                                    <Tooltip
-                                        content={({ active, payload }) => {
-                                            if (!active || !payload || !payload.length) return null;
-                                            const pt = payload[0].payload;
-                                            return (
-                                                <div className={styles.tooltipBox}>
-                                                    <div className={styles.tooltipDate}>{formatDate(pt.date)}</div>
-                                                    <div className={styles.tooltipRow}>
-                                                        <span>Portfolio Value</span>
-                                                        <strong>{format(pt.value)}</strong>
-                                                    </div>
-                                                    <div className={styles.tooltipRow}>
-                                                        <span>Invested Principal</span>
-                                                        <strong>{format(pt.invested)}</strong>
-                                                    </div>
-                                                    <div className={`${styles.tooltipRow} ${styles.tooltipDivider}`}>
-                                                        <span>Net Gain</span>
-                                                        <strong className={pt.netGain >= 0 ? styles.positiveText : styles.negativeText}>
-                                                            {pt.netGain >= 0 ? '+' : ''}{format(pt.netGain)}
-                                                        </strong>
-                                                    </div>
-                                                </div>
-                                            );
-                                        }}
-                                    />
-                                    <Area
-                                        type="monotone"
-                                        dataKey="value"
-                                        name="Portfolio Value"
-                                        stroke="#3b82f6"
-                                        strokeWidth={2.5}
-                                        fill="url(#evoValueFill)"
-                                        dot={false}
-                                        isAnimationActive={chartAnimationActive}
-                                        animationDuration={CHART_ANIMATION_DURATION}
-                                    />
-                                    <Area
-                                        type="monotone"
-                                        dataKey="invested"
-                                        name="Invested Principal"
-                                        stroke="#94a3b8"
-                                        strokeWidth={2}
-                                        strokeDasharray="5 4"
-                                        fill="transparent"
-                                        dot={false}
-                                        isAnimationActive={chartAnimationActive}
-                                        animationDuration={CHART_ANIMATION_DURATION}
-                                    />
-                                </AreaChart>
-                            ) : (
-                                <AreaChart data={evolutionChartData} margin={{ top: 10, right: 12, bottom: 0, left: 6 }}>
-                                    <defs>
-                                        <linearGradient id="evoPrincipalFill" x1="0" y1="0" x2="0" y2="1">
-                                            <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.22} />
-                                            <stop offset="95%" stopColor="#3b82f6" stopOpacity={0.04} />
-                                        </linearGradient>
-                                        <linearGradient id="evoGainFill" x1="0" y1="0" x2="0" y2="1">
-                                            <stop offset="5%" stopColor="#10b981" stopOpacity={0.35} />
-                                            <stop offset="95%" stopColor="#10b981" stopOpacity={0.05} />
-                                        </linearGradient>
-                                    </defs>
-                                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--card-border)" strokeOpacity={0.7} />
-                                    <XAxis
-                                        dataKey="dateNumber"
-                                        type="number"
-                                        domain={['dataMin', 'dataMax']}
-                                        tickFormatter={(ts) => formatDate(new Date(ts))}
-                                        stroke="var(--text-secondary)"
-                                        fontSize={11}
-                                        minTickGap={38}
-                                        tickLine={false}
-                                        axisLine={false}
-                                    />
-                                    <YAxis
-                                        tickFormatter={(val) => format(val, { notation: 'compact' })}
-                                        stroke="var(--text-secondary)"
-                                        fontSize={11}
-                                        width={68}
-                                        tickLine={false}
-                                        axisLine={false}
-                                    />
-                                    <Tooltip
-                                        content={({ active, payload }) => {
-                                            if (!active || !payload || !payload.length) return null;
-                                            const pt = payload[0].payload;
-                                            return (
-                                                <div className={styles.tooltipBox}>
-                                                    <div className={styles.tooltipDate}>{formatDate(pt.date)}</div>
-                                                    <div className={styles.tooltipRow}>
-                                                        <span>Invested Principal</span>
-                                                        <strong>{format(pt.invested)}</strong>
-                                                    </div>
-                                                    <div className={styles.tooltipRow}>
-                                                        <span>Market Appreciation</span>
-                                                        <strong className={pt.netGain >= 0 ? styles.positiveText : styles.negativeText}>
-                                                            {pt.netGain >= 0 ? '+' : ''}{format(pt.netGain)}
-                                                        </strong>
-                                                    </div>
-                                                    <div className={`${styles.tooltipRow} ${styles.tooltipDivider}`}>
-                                                        <span>Total Portfolio</span>
-                                                        <strong>{format(pt.value)}</strong>
-                                                    </div>
-                                                </div>
-                                            );
-                                        }}
-                                    />
-                                    <Area
-                                        type="monotone"
-                                        dataKey="investedBase"
-                                        stackId="wealth"
-                                        name="Invested Principal"
-                                        stroke="#3b82f6"
-                                        strokeWidth={2}
-                                        fill="url(#evoPrincipalFill)"
-                                        dot={false}
-                                        isAnimationActive={chartAnimationActive}
-                                        animationDuration={CHART_ANIMATION_DURATION}
-                                    />
-                                    <Area
-                                        type="monotone"
-                                        dataKey="marketGain"
-                                        stackId="wealth"
-                                        name="Market Appreciation"
-                                        stroke="#10b981"
-                                        strokeWidth={2}
-                                        fill="url(#evoGainFill)"
-                                        dot={false}
-                                        isAnimationActive={chartAnimationActive}
-                                        animationDuration={CHART_ANIMATION_DURATION}
-                                    />
-                                </AreaChart>
-                            )}
-                            </ResponsiveContainer>
-                        </FadeInContent>
                     </div>
+
+                    {evolutionTab === 'seasonals' ? (
+                        <div
+                            role="tabpanel"
+                            id="evo-panel-seasonals"
+                            aria-labelledby="evo-tab-seasonals"
+                            tabIndex={0}
+                            className={styles.seasonalsPanelWrapper}
+                        >
+                            <FadeInContent style={{ width: '100%' }}>
+                                <SeasonalsChart
+                                    dataset={seasonalDataset}
+                                    range={range}
+                                    loading={loadingHistory}
+                                    hasEvolutionData={Boolean(data.evolution)}
+                                    viewMode={seasonalViewMode}
+                                    metric={seasonalMetric}
+                                    showAverage={showSeasonalAvg}
+                                />
+                            </FadeInContent>
+                        </div>
+                    ) : (
+                        <div
+                            role="tabpanel"
+                            id="evo-panel-wealthStack"
+                            aria-labelledby="evo-tab-wealthStack"
+                            tabIndex={0}
+                            className={styles.evolutionChartWrapper}
+                        >
+                            {loadingHistory && !data.evolution && (
+                                <div className={styles.loadingOverlay} role="status" aria-label="Loading portfolio evolution">
+                                    <Skeleton variant="rect" width="100%" height="100%" />
+                                </div>
+                            )}
+                            {!loadingHistory && evolutionChartData.length === 0 && (
+                                <div className={styles.emptyChart}>No evolution history available for the selected filters</div>
+                            )}
+
+                            <FadeInContent style={{ width: '100%', height: '100%' }}>
+                                <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+                                    <AreaChart data={evolutionChartData} margin={{ top: 10, right: 12, bottom: 0, left: 6 }}>
+                                        <defs>
+                                            <linearGradient id="evoPrincipalFill" x1="0" y1="0" x2="0" y2="1">
+                                                <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.22} />
+                                                <stop offset="95%" stopColor="#3b82f6" stopOpacity={0.04} />
+                                            </linearGradient>
+                                            <linearGradient id="evoGainFill" x1="0" y1="0" x2="0" y2="1">
+                                                <stop offset="5%" stopColor="#10b981" stopOpacity={0.35} />
+                                                <stop offset="95%" stopColor="#10b981" stopOpacity={0.05} />
+                                            </linearGradient>
+                                        </defs>
+                                        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--card-border)" strokeOpacity={0.7} />
+                                        <XAxis
+                                            dataKey="dateNumber"
+                                            type="number"
+                                            domain={['dataMin', 'dataMax']}
+                                            tickFormatter={(ts) => formatDate(new Date(ts))}
+                                            stroke="var(--text-secondary)"
+                                            fontSize={11}
+                                            minTickGap={38}
+                                            tickLine={false}
+                                            axisLine={false}
+                                        />
+                                        <YAxis
+                                            tickFormatter={(val) => format(val, { notation: 'compact' })}
+                                            stroke="var(--text-secondary)"
+                                            fontSize={11}
+                                            width={68}
+                                            tickLine={false}
+                                            axisLine={false}
+                                        />
+                                        <Tooltip
+                                            content={({ active, payload }) => {
+                                                if (!active || !payload || !payload.length) return null;
+                                                const pt = payload[0].payload;
+                                                return (
+                                                    <div className={styles.tooltipBox}>
+                                                        <div className={styles.tooltipDate}>{formatDate(pt.date)}</div>
+                                                        <div className={styles.tooltipRow}>
+                                                            <span>Invested Principal</span>
+                                                            <strong>{format(pt.invested)}</strong>
+                                                        </div>
+                                                        <div className={styles.tooltipRow}>
+                                                            <span>Market Appreciation</span>
+                                                            <strong className={pt.netGain >= 0 ? styles.positiveText : styles.negativeText}>
+                                                                {pt.netGain >= 0 ? '+' : ''}{format(pt.netGain)}
+                                                            </strong>
+                                                        </div>
+                                                        <div className={`${styles.tooltipRow} ${styles.tooltipDivider}`}>
+                                                            <span>Total Portfolio</span>
+                                                            <strong>{format(pt.value)}</strong>
+                                                        </div>
+                                                    </div>
+                                                );
+                                            }}
+                                        />
+                                        <Area
+                                            type="monotone"
+                                            dataKey="investedBase"
+                                            stackId="wealth"
+                                            name="Invested Principal"
+                                            stroke="#3b82f6"
+                                            strokeWidth={2}
+                                            fill="url(#evoPrincipalFill)"
+                                            dot={false}
+                                            isAnimationActive={chartAnimationActive}
+                                            animationDuration={CHART_ANIMATION_DURATION}
+                                        />
+                                        <Area
+                                            type="monotone"
+                                            dataKey="marketGain"
+                                            stackId="wealth"
+                                            name="Market Appreciation"
+                                            stroke="#10b981"
+                                            strokeWidth={2}
+                                            fill="url(#evoGainFill)"
+                                            dot={false}
+                                            isAnimationActive={chartAnimationActive}
+                                            animationDuration={CHART_ANIMATION_DURATION}
+                                        />
+                                    </AreaChart>
+                                </ResponsiveContainer>
+                            </FadeInContent>
+                        </div>
+                    )}
                 </section>
 
                 {/* Tier 3: 2-Column Cash Flow & Dividend Velocity Grid */}

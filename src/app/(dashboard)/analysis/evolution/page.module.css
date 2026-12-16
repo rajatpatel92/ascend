@@ -501,13 +501,21 @@
     position: relative;
 }
 
-.evolutionChartWrapper:focus-visible {
+.seasonalsPanelWrapper {
+    min-height: 440px;
+    width: 100%;
+    position: relative;
+}
+
+.evolutionChartWrapper:focus-visible,
+.seasonalsPanelWrapper:focus-visible {
     outline: 2px solid var(--primary);
     outline-offset: 2px;
     border-radius: 0.5rem;
 }
 
-:global([data-theme='dark']) .evolutionChartWrapper:focus-visible {
+:global([data-theme='dark']) .evolutionChartWrapper:focus-visible,
+:global([data-theme='dark']) .seasonalsPanelWrapper:focus-visible {
     outline-color: var(--primary-hover);
 }
 
@@ -765,6 +773,10 @@
 
     .evolutionChartWrapper {
         height: 270px;
+    }
+
+    .seasonalsPanelWrapper {
+        min-height: 340px;
     }
 
     .chartCard {

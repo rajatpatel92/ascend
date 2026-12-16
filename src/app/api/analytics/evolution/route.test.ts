@@ -149,7 +149,7 @@ test('POST /api/analytics/evolution account filtering alignment', async (t) => {
         );
     });
 
-    await t.test('returns dividend and unreinvestedDividend fields on evolution points', async () => {
+    await t.test('returns nav, dividend, and unreinvestedDividend fields on evolution points', async () => {
         g.__mockEvolutionAnalytics.calculateComparisonHistory = async () => ({
             portfolio: [{ date: '2025-01-03', marketValue: 1300, nav: 104, netFlow: 1250, units: 12.5, dividend: 25, unreinvestedDividends: 15 }],
             benchmark: [],
@@ -168,8 +168,64 @@ test('POST /api/analytics/evolution account filtering alignment', async (t) => {
         assert.strictEqual(res.status, 200);
         const body = await res.json();
         assert.strictEqual(body.evolution.length, 1);
+        assert.strictEqual(body.evolution[0].nav, 104);
         assert.strictEqual(body.evolution[0].dividend, 25);
         assert.strictEqual(body.evolution[0].unreinvestedDividend, 15);
     });
+
+    await t.test('sanitizes non-finite numeric fields to 0 on evolution points', async () => {
+        g.__mockEvolutionAnalytics.calculateComparisonHistory = async () => ({
+            portfolio: [
+                { date: '2025-01-03', marketValue: Number.NaN, nav: Number.NaN, netFlow: Number.NaN, units: 12.5, dividend: Number.NaN, unreinvestedDividends: Number.POSITIVE_INFINITY },
+                { date: '2025-01-04', marketValue: 1300, nav: Number.POSITIVE_INFINITY, netFlow: 0, units: 12.5, dividend: 5, unreinvestedDividends: 2 }
+            ],
+            benchmark: [],
+            summary: { portfolioReturn: 0, benchmarkReturn: 0 },
+            performers: { top: [], bottom: [] },
+            debug: []
+        });
+
+        const req = new Request('http://localhost/api/analytics/evolution', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ filters: { accountTypes: [], assetClasses: [] }, currency: 'CAD', mode: 'evolution' })
+        });
+
+        const res = await POST(req);
+        assert.strictEqual(res.status, 200);
+        const body = await res.json();
+        assert.strictEqual(body.evolution.length, 2);
+        assert.strictEqual(body.evolution[0].value, 0);
+        assert.strictEqual(body.evolution[0].invested, 0);
+        assert.strictEqual(body.evolution[0].nav, 0);
+        assert.strictEqual(body.evolution[0].dividend, 0);
+        assert.strictEqual(body.evolution[0].unreinvestedDividend, 0);
+        assert.strictEqual(body.evolution[1].nav, 0);
+    });
+
+    await t.test('rejects malformed filters, currency, or mode with 400 Bad Request', async () => {
+        const badFilterReq = new Request('http://localhost/api/analytics/evolution', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ filters: { accountIds: 'acc-1' }, currency: 'CAD', mode: 'evolution' })
+        });
+        assert.strictEqual((await POST(badFilterReq)).status, 400);
+
+        const badCurrencyReq = new Request('http://localhost/api/analytics/evolution', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ filters: {}, currency: 'INVALID', mode: 'evolution' })
+        });
+        assert.strictEqual((await POST(badCurrencyReq)).status, 400);
+
+        const badModeReq = new Request('http://localhost/api/analytics/evolution', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ filters: {}, currency: 'CAD', mode: 'other' })
+        });
+        assert.strictEqual((await POST(badModeReq)).status, 400);
+    });
 });
+
+
 
