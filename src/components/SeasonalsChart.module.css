@@ -1,0 +1,768 @@
+.root {
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+    min-width: 0;
+    width: 100%;
+    position: relative;
+}
+
+/* Header Toolbar (slotted into evolutionHeader on desktop, stacked cleanly on mobile) */
+.toolbar {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    min-width: 0;
+}
+
+.cycleBadge {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.3rem 0.65rem;
+    border-radius: 9999px;
+    font-size: 0.75rem;
+    font-weight: 500;
+    background: var(--hover-bg);
+    border: 1px solid var(--card-border);
+    color: color-mix(in oklab, var(--text-primary) 78%, var(--text-secondary));
+    white-space: nowrap;
+}
+
+.segmentedGroup {
+    display: inline-flex;
+    align-items: center;
+    background: var(--hover-bg);
+    padding: 0.2rem;
+    border-radius: 0.625rem;
+    gap: 0.15rem;
+}
+
+.segmentedBtn {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    background: transparent;
+    border: none;
+    border-radius: 0.45rem;
+    padding: 0.3rem 0.6rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: color-mix(in oklab, var(--text-primary) 78%, var(--text-secondary));
+    cursor: pointer;
+    transition: color 0.15s ease;
+}
+
+.segmentedBtn:hover {
+    color: var(--text-primary);
+}
+
+.segmentedBtn:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: -2px;
+}
+
+.segmentedBtnActive {
+    color: var(--primary-text);
+}
+
+.segmentedPillBg {
+    position: absolute;
+    inset: 0;
+    border-radius: 0.45rem;
+    background: var(--card-bg);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+    z-index: 0;
+    pointer-events: none;
+}
+
+.btnContent {
+    position: relative;
+    z-index: 1;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+}
+
+.avgToggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.34rem 0.65rem;
+    border-radius: 0.55rem;
+    border: 1px solid var(--card-border);
+    background: var(--input-bg);
+    color: var(--text-primary);
+    font-size: 0.75rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.avgToggle:hover:not(:disabled) {
+    border-color: var(--primary);
+}
+
+.avgToggle:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 1px;
+}
+
+.avgToggle:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.avgToggleActive {
+    background: var(--primary-soft);
+    border-color: var(--primary-border);
+    color: var(--text-primary);
+}
+
+.selectWrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    max-width: 100%;
+}
+
+.metricSelect {
+    padding: 0.34rem 1.85rem 0.34rem 0.65rem;
+    border-radius: 0.55rem;
+    border: 1px solid var(--card-border);
+    background-color: var(--input-bg);
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: 0.75rem;
+    font-weight: 600;
+    cursor: pointer;
+    appearance: none;
+    transition: border-color 0.15s ease;
+}
+
+.metricSelect:hover {
+    border-color: var(--primary);
+}
+
+.metricSelect:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 1px;
+}
+
+.selectChevron {
+    position: absolute;
+    right: 0.55rem;
+    pointer-events: none;
+    color: var(--text-secondary);
+}
+
+/* Dual-Thumb Period Slider */
+.sliderSection {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    padding: 0 0.15rem;
+}
+
+.sliderMetaRow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+}
+
+.sliderSummary {
+    font-variant-numeric: tabular-nums;
+}
+
+.sliderSummary strong {
+    color: var(--text-primary);
+}
+
+.resetBtn {
+    border: none;
+    background: transparent;
+    padding: 0.1rem 0.25rem;
+    border-radius: 0.35rem;
+    color: var(--primary-text);
+    font-size: 0.75rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.resetBtn:hover {
+    text-decoration: underline;
+}
+
+.resetBtn:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 1px;
+}
+
+.sliderMetaActions {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+}
+
+.averageHint {
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+}
+
+.sliderTicks {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.25rem;
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+    user-select: none;
+}
+
+.sliderTickActive {
+    color: var(--text-primary);
+    font-weight: 600;
+}
+
+.dualSlider {
+    position: relative;
+    height: 26px;
+    display: flex;
+    align-items: center;
+    user-select: none;
+}
+
+.sliderTrack {
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 5px;
+    border-radius: 9999px;
+    background: var(--card-border);
+}
+
+.sliderFill {
+    position: absolute;
+    height: 5px;
+    border-radius: 9999px;
+    background: var(--primary);
+}
+
+.rangeInput {
+    position: absolute;
+    left: 0;
+    width: 100%;
+    height: 26px;
+    margin: 0;
+    pointer-events: none;
+    appearance: none;
+    -webkit-appearance: none;
+    background: transparent;
+}
+
+.rangeInputMinFront {
+    z-index: 4;
+}
+
+.rangeInputMaxFront {
+    z-index: 3;
+}
+
+.rangeInput::-webkit-slider-thumb {
+    pointer-events: auto;
+    appearance: none;
+    -webkit-appearance: none;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: var(--card-bg);
+    border: 2.5px solid var(--primary);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.24);
+    cursor: grab;
+    transition: transform 0.12s ease;
+}
+
+.rangeInput::-webkit-slider-thumb:hover {
+    transform: scale(1.14);
+}
+
+.rangeInput::-webkit-slider-thumb:active {
+    cursor: grabbing;
+    transform: scale(1.2);
+}
+
+.rangeInput::-moz-range-thumb {
+    pointer-events: auto;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: var(--card-bg);
+    border: 2.5px solid var(--primary);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.24);
+    cursor: grab;
+}
+
+@media (pointer: coarse) {
+    .dualSlider,
+    .rangeInput {
+        height: 32px;
+    }
+
+    .rangeInput::-webkit-slider-thumb {
+        width: 24px;
+        height: 24px;
+    }
+
+    .rangeInput::-moz-range-thumb {
+        width: 24px;
+        height: 24px;
+    }
+}
+
+.rangeInput:focus-visible {
+    outline: none;
+}
+
+.rangeInput:focus-visible::-webkit-slider-thumb {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+}
+
+.rangeInput:focus-visible::-moz-range-thumb {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+}
+
+/* Single-cycle info banner */
+.singleCycleBanner {
+    padding: 0.5rem 0.75rem;
+    border-radius: 0.625rem;
+    border: 1px solid var(--card-border);
+    background: var(--hover-bg);
+    color: color-mix(in oklab, var(--text-primary) 82%, var(--text-secondary));
+    font-size: 0.75rem;
+}
+
+/* Main Chart Layout */
+.chartSection {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    min-width: 0;
+}
+
+.chartArea {
+    display: flex;
+    align-items: stretch;
+    width: 100%;
+    min-width: 0;
+    position: relative;
+}
+
+.plotBox {
+    flex: 1 1 0;
+    min-width: 0;
+    height: 360px;
+    position: relative;
+}
+
+.badgeRail {
+    width: 156px;
+    flex-shrink: 0;
+    height: auto;
+    align-self: stretch;
+    overflow: visible;
+    user-select: none;
+}
+
+.badgeGroup {
+    cursor: pointer;
+    transition: opacity 0.15s ease;
+}
+
+/* Custom Crosshair Tooltip */
+.tooltipBox {
+    background: var(--card-bg);
+    border: 1px solid var(--card-border);
+    border-radius: 0.625rem;
+    padding: 0.6rem 0.8rem;
+    box-shadow: 0 10px 18px -4px rgba(0, 0, 0, 0.22);
+    min-width: 185px;
+    max-width: 245px;
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.tooltipRows {
+    display: flex;
+    flex-direction: column;
+    gap: 0.22rem;
+}
+
+.tooltipRow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.85rem;
+    font-size: 0.75rem;
+    color: var(--text-primary);
+}
+
+.tooltipCurrentRow {
+    font-weight: 700;
+}
+
+.tooltipLabelWrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    min-width: 0;
+}
+
+.tooltipDot {
+    width: 8px;
+    height: 8px;
+    border-radius: 9999px;
+    flex-shrink: 0;
+}
+
+.tooltipAvgDash {
+    width: 11px;
+    height: 0;
+    border-top: 2px dashed var(--text-primary);
+    flex-shrink: 0;
+}
+
+.tooltipAvgRow {
+    margin-top: 0.2rem;
+    padding-top: 0.3rem;
+    border-top: 1px solid var(--card-border);
+}
+
+.tooltipFooter {
+    margin-top: 0.2rem;
+    padding-top: 0.3rem;
+    border-top: 1px solid var(--card-border);
+    text-align: center;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+}
+
+/* High-contrast positive / negative text guaranteeing >= 4.5:1 WCAG AA across all 6 Ascend presets and heatmap tints */
+.positiveText {
+    color: #065f46;
+}
+
+:global([data-theme='dark']) .positiveText {
+    color: #6ee7b7;
+}
+
+.negativeText {
+    color: #991b1b;
+}
+
+:global([data-theme='dark']) .negativeText {
+    color: #fca5a5;
+}
+
+.mutedText {
+    color: var(--text-secondary);
+    opacity: 0.72;
+}
+
+.winRateCell {
+    color: color-mix(in oklab, var(--text-primary) 78%, var(--text-secondary));
+}
+
+/* Interactive Legend Pill Strip */
+.legendBar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--card-border);
+}
+
+.legendPills {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+}
+
+.legendPill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.28rem 0.6rem;
+    border-radius: 9999px;
+    border: 1px solid var(--card-border);
+    background: var(--hover-bg);
+    color: var(--text-primary);
+    font-size: 0.75rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+    transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.legendPill:hover {
+    border-color: var(--primary);
+}
+
+.legendPill:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 1px;
+}
+
+.legendPill[aria-disabled='true'] {
+    cursor: default;
+}
+
+.legendPillActive {
+    border-color: var(--primary-border);
+    background: var(--primary-soft);
+    color: var(--text-primary);
+}
+
+.legendPillHidden {
+    border-style: dashed;
+    text-decoration: line-through;
+    background: transparent;
+    color: var(--text-secondary);
+}
+
+.legendDot {
+    width: 8px;
+    height: 8px;
+    border-radius: 9999px;
+    flex-shrink: 0;
+}
+
+.legendHint {
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+}
+
+/* Returns Heatmap Table View */
+.tableWrap {
+    width: 100%;
+    overflow-x: auto;
+    border: 1px solid var(--card-border);
+    border-radius: 0.75rem;
+    background: var(--card-bg);
+}
+
+.tableWrap:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+}
+
+.heatmapTable {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.heatmapTable th {
+    padding: 0.65rem 0.6rem;
+    font-weight: 600;
+    color: color-mix(in oklab, var(--text-primary) 78%, var(--text-secondary));
+    background: var(--hover-bg);
+    border-bottom: 1px solid var(--card-border);
+    white-space: nowrap;
+    text-align: right;
+}
+
+.heatmapTable th:first-child {
+    text-align: left;
+}
+
+.heatmapTable td {
+    padding: 0.55rem 0.6rem;
+    border-bottom: 1px solid var(--card-border);
+    white-space: nowrap;
+    text-align: right;
+    font-weight: 500;
+}
+
+.stickyCol {
+    position: sticky;
+    left: 0;
+    z-index: 2;
+    text-align: left !important;
+    background: var(--card-bg);
+    border-right: 1px solid var(--card-border);
+}
+
+.stickyHeaderCol {
+    position: sticky;
+    left: 0;
+    z-index: 3;
+    background: var(--hover-bg) !important;
+    border-right: 1px solid var(--card-border);
+}
+
+.periodCellContent {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.liveBadge {
+    padding: 0.08rem 0.35rem;
+    border-radius: 0.3rem;
+    font-size: 0.6875rem;
+    font-weight: 700;
+    background: var(--primary-soft);
+    color: var(--text-primary);
+    border: 1px solid var(--primary-border);
+}
+
+.totalColHeader,
+.totalColCell {
+    border-left: 1px solid var(--card-border);
+    font-weight: 700 !important;
+}
+
+.totalColHeader {
+    color: var(--text-primary) !important;
+}
+
+.summaryFooter tr {
+    background: var(--hover-bg);
+}
+
+.summaryFooter tr:first-child td,
+.summaryFooter tr:first-child th {
+    border-top: 2px solid var(--card-border);
+}
+
+.summaryFooter td {
+    font-weight: 600;
+}
+
+.summaryLabelCell {
+    position: sticky;
+    left: 0;
+    z-index: 2;
+    text-align: left !important;
+    background: var(--hover-bg);
+    border-right: 1px solid var(--card-border);
+    color: var(--text-primary);
+    font-weight: 700 !important;
+}
+
+.emptyState {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 320px;
+    color: var(--text-secondary);
+    font-size: 0.875rem;
+    text-align: center;
+    padding: 1rem;
+}
+
+@media (forced-colors: active) {
+    .cycleBadge,
+    .segmentedGroup,
+    .legendPill,
+    .heatmapTable th,
+    .summaryFooter tr,
+    .summaryLabelCell,
+    .singleCycleBanner {
+        background: Canvas !important;
+        color: CanvasText !important;
+        border: 1px solid CanvasText;
+    }
+
+    .segmentedPillBg,
+    .segmentedBtnActive,
+    .avgToggleActive,
+    .legendPillActive {
+        background: Highlight !important;
+        color: HighlightText !important;
+        border-color: Highlight !important;
+    }
+
+    .segmentedBtnActive .btnContent {
+        color: HighlightText !important;
+    }
+
+    .sliderFill {
+        background: Highlight;
+    }
+
+    .rangeInput::-webkit-slider-thumb {
+        border-color: Highlight;
+        background: Canvas;
+    }
+
+    .rangeInput::-moz-range-thumb {
+        border-color: Highlight;
+        background: Canvas;
+    }
+
+    .heatmapTable td {
+        background-color: Canvas !important;
+        color: CanvasText !important;
+    }
+
+    .badgeRail rect {
+        fill: Canvas !important;
+        stroke: CanvasText !important;
+        stroke-width: 1px;
+    }
+
+    .badgeRail text {
+        fill: CanvasText !important;
+    }
+}
+
+@media (max-width: 640px) {
+    .cycleBadge {
+        display: none;
+    }
+
+    .badgeRail {
+        display: none;
+    }
+
+    .plotBox {
+        height: 280px;
+    }
+
+    .sliderTicks span:not(:first-child):not(:last-child):nth-child(even) {
+        display: none;
+    }
+
+    .legendHint {
+        display: none;
+    }
+
+    .selectWrap {
+        width: 100%;
+    }
+
+    .metricSelect {
+        width: 100%;
+        max-width: 100%;
+        min-height: 44px;
+        font-size: max(1rem, 1em);
+    }
+}
