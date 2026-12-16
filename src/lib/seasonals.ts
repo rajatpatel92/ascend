@@ -228,6 +228,15 @@ function daysBetweenUtc(
     return Math.round((endMs - startMs) / 86400000);
 }
 
+export function getSeasonalGroupDescriptor(
+    parts: IsoDateParts,
+    range: SeasonalRange,
+    latestYear: number,
+    latestMonthIndex: number
+): { key: string; label: string; isCurrent: boolean; slot: number; subCol: number } {
+    return getGroupDescriptor(parts, range, latestYear, latestMonthIndex);
+}
+
 function getGroupDescriptor(
     parts: IsoDateParts,
     range: SeasonalRange,
@@ -307,6 +316,20 @@ function getGroupDescriptor(
         slot,
         subCol: yOff,
     };
+}
+
+export function getSeasonalAxisConfig(
+    range: SeasonalRange,
+    latestParts: IsoDateParts
+): {
+    maxSlot: number;
+    ticks: SeasonalAxisTick[];
+    dividers: number[];
+    cycleLabel: string;
+    tableCols: SeasonalTableColumn[];
+    formatSlot: (slot: number) => string;
+} {
+    return getAxisConfig(range, latestParts);
 }
 
 function getAxisConfig(
@@ -874,7 +897,8 @@ export function buildChartRows(
 export function computeNiceYAxisDomain(
     visibleSeries: SeasonalSeries[],
     averageSeries: SeasonalAverageSeries | null,
-    metric: SeasonalMetric
+    metric: SeasonalMetric,
+    options?: { minSpan?: number }
 ): NiceYAxisDomain {
     let minVal = 0;
     let maxVal = 0;
@@ -893,7 +917,7 @@ export function computeNiceYAxisDomain(
     }
 
     const rawSpan = maxVal - minVal;
-    const minSpan = metric === 'valueDelta' ? 100 : 2;
+    const minSpan = options?.minSpan ?? (metric === 'valueDelta' ? 100 : 2);
     if (rawSpan < minSpan) {
         const pad = minSpan / 2;
         minVal = Math.min(0, minVal - pad);
@@ -1021,7 +1045,7 @@ function summarizeValues(values: number[]): TableColumnSummary {
     let wins = 0;
     for (const v of values) {
         sum += v;
-        if (v > 0) wins += 1;
+        if (v > 1e-6) wins += 1;
     }
     return {
         average: sum / values.length,

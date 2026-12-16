@@ -22,6 +22,7 @@ import { computeActivityNetAmount } from '@/lib/activities-filters';
 import { sanitizeStoredHoldings } from '@/lib/issuers/holdings';
 import type { UnderlyingHoldingEntry } from '@/lib/issuers/types';
 import { inferSingleCountryFromFundName } from '@/lib/look-through';
+import { buildSymbolPositionHistory, type SymbolPositionPoint } from '@/lib/symbol-seasonals';
 import styles from './page.module.css';
 
 interface AccountAllocation {
@@ -75,6 +76,7 @@ interface AnalysisData {
     activities: any[];
     historical: Record<string, number>;
     avgPriceHistory: Record<string, number>;
+    positionHistory?: SymbolPositionPoint[];
 }
 
 interface User {
@@ -88,15 +90,21 @@ const SYMBOL_CACHE_HOLDINGS_PREVIEW_LIMIT = 250;
 
 function capSymbolAnalysisForClientCache(analysis: AnalysisData): AnalysisData {
     const holdings = analysis?.stats?.topHoldings;
-    if (!Array.isArray(holdings) || holdings.length <= SYMBOL_CACHE_HOLDINGS_PREVIEW_LIMIT) {
-        return analysis;
+    const cappedStats =
+        Array.isArray(holdings) && holdings.length > SYMBOL_CACHE_HOLDINGS_PREVIEW_LIMIT
+            ? {
+                  ...analysis.stats,
+                  topHoldings: holdings.slice(0, SYMBOL_CACHE_HOLDINGS_PREVIEW_LIMIT),
+              }
+            : analysis.stats;
+    if (!('positionHistory' in analysis) || analysis.positionHistory === undefined) {
+        return cappedStats === analysis.stats ? analysis : { ...analysis, stats: cappedStats };
     }
+    const { positionHistory: omitted, ...rest } = analysis;
+    void omitted;
     return {
-        ...analysis,
-        stats: {
-            ...analysis.stats,
-            topHoldings: holdings.slice(0, SYMBOL_CACHE_HOLDINGS_PREVIEW_LIMIT),
-        },
+        ...rest,
+        stats: cappedStats,
     };
 }
 
@@ -217,7 +225,7 @@ function AnalysisContent() {
         if (!symbolStr) return;
 
         const controller = new AbortController();
-        const cacheKey = ClientCache.generateKey('analysis', { symbol: symbolStr });
+        const cacheKey = ClientCache.generateKey('analysis_v2', { symbol: symbolStr });
 
         const fetchAnalysis = async () => {
             await Promise.resolve();
@@ -229,7 +237,9 @@ function AnalysisContent() {
                 rawCached.data &&
                 typeof rawCached.data === 'object' &&
                 !('error' in rawCached.data) &&
-                rawCached.data.stats
+                rawCached.data.stats &&
+                (rawCached.data.positionHistory === undefined ||
+                    Array.isArray(rawCached.data.positionHistory))
                     ? rawCached
                     : null;
             const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
@@ -337,6 +347,19 @@ function AnalysisContent() {
         void fetchAnalysis();
         return () => controller.abort();
     }, [symbolStr, syncTick]);
+
+    const resolvedPositionHistory = useMemo(() => {
+        if (!data) return undefined;
+        if (Array.isArray(data.positionHistory)) {
+            return data.positionHistory;
+        }
+        return buildSymbolPositionHistory(
+            data.historical,
+            data.activities,
+            undefined,
+            data.stats?.marketPrice
+        );
+    }, [data]);
 
     const sortedActivities = useMemo(() => {
         if (!data?.activities) return [];
@@ -477,7 +500,7 @@ function AnalysisContent() {
             } finally {
                 suppressSelfSyncRef.current = false;
             }
-            const cacheKey = ClientCache.generateKey('analysis', { symbol: resolvedSymbol });
+            const cacheKey = ClientCache.generateKey('analysis_v2', { symbol: resolvedSymbol });
             ClientCache.set(cacheKey, capSymbolAnalysisForClientCache(newData));
         } catch (error) {
             console.error('Refresh failed', error);
@@ -884,6 +907,7 @@ function AnalysisContent() {
                             currency={data.currency}
                             avgPriceHistory={data.avgPriceHistory}
                             symbol={data.symbol}
+                            positionHistory={resolvedPositionHistory}
                         />
                     </section>
 

@@ -3,13 +3,32 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { MarketDataService } from '@/lib/market-data';
 import { requireAuth } from '@/lib/api-auth';
-import { ACTIVE_QUANTITY_EPSILON, buildBehaviorMap } from '@/lib/activity-helpers';
+import { ACTIVE_QUANTITY_EPSILON, buildBehaviorMap, normalizeActivityType } from '@/lib/activity-helpers';
 import { canonicalizeSymbolInput } from '@/lib/symbol-holdings';
 import {
     analyzeDividendHistory,
     buildPerShareDividendEventsFromActivities,
     type PortfolioActivityLike
 } from '@/lib/dividend-estimator';
+import { parseIsoDateParts } from '@/lib/seasonals';
+import { buildSymbolPositionHistory } from '@/lib/symbol-seasonals';
+
+function toValidIsoDay(value: unknown): string | null {
+    if (!value) return null;
+    if (typeof value === 'string') {
+        const trimmed = value.trim();
+        if (trimmed.length === 10) {
+            const parts = parseIsoDateParts(trimmed);
+            return parts && parts.year >= 1900 && parts.year <= 2100 ? trimmed : null;
+        }
+    }
+    const d = value instanceof Date ? value : new Date(value as string | number);
+    if (Number.isNaN(d.getTime())) return null;
+    const year = d.getUTCFullYear();
+    if (year < 1900 || year > 2100) return null;
+    const iso = d.toISOString().slice(0, 10);
+    return parseIsoDateParts(iso) ? iso : null;
+}
 
 export const dynamic = 'force-dynamic';
 
@@ -91,7 +110,10 @@ export async function GET(request: Request, props: { params: Promise<{ symbol: s
                 accountId: activity.accountId
             });
 
-            const behavior = behaviorMap.get(activity.type) || 'NEUTRAL';
+            const behavior =
+                behaviorMap.get(activity.type) ||
+                behaviorMap.get(normalizeActivityType(activity.type)) ||
+                'NEUTRAL';
             const absQty = Math.abs(activity.quantity);
             const amount = absQty * activity.price;
             const fee = activity.fee || 0;
@@ -100,7 +122,8 @@ export async function GET(request: Request, props: { params: Promise<{ symbol: s
             if (behavior === 'SPLIT') {
                 const multiplier = absQty;
                 if (multiplier > 0) {
-                    const dayKey = new Date(activity.date).toISOString().split('T')[0];
+                    const dayKey = toValidIsoDay(activity.date);
+                    if (!dayKey) continue;
                     if (activity.accountId) {
                         for (const [key, acc] of Object.entries(accountState)) {
                             if (acc.accountId === activity.accountId && acc.quantity > 0) {
@@ -219,7 +242,7 @@ export async function GET(request: Request, props: { params: Promise<{ symbol: s
         const sortedActivities = [...investment.activities].sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
 
         const historicalDates = Object.keys(historicalPrices)
-            .filter(key => /^\d{4}-\d{2}-\d{2}$/.test(key))
+            .filter(key => parseIsoDateParts(key) !== null)
             .sort();
 
         if (historicalDates.length > 0) {
@@ -232,11 +255,18 @@ export async function GET(request: Request, props: { params: Promise<{ symbol: s
             for (const dateStr of historicalDates) {
                 while (activityIndex < sortedActivities.length) {
                     const activity = sortedActivities[activityIndex];
-                    const activityDateStr = new Date(activity.date).toISOString().split('T')[0];
+                    const activityDateStr = toValidIsoDay(activity.date);
+                    if (!activityDateStr) {
+                        activityIndex++;
+                        continue;
+                    }
 
                     if (activityDateStr > dateStr) break;
 
-                    const behavior = behaviorMap.get(activity.type) || 'NEUTRAL';
+                    const behavior =
+                        behaviorMap.get(activity.type) ||
+                        behaviorMap.get(normalizeActivityType(activity.type)) ||
+                        'NEUTRAL';
                     const absQty = Math.abs(activity.quantity);
                     const amount = absQty * activity.price;
                     const fee = activity.fee || 0;
@@ -339,6 +369,12 @@ export async function GET(request: Request, props: { params: Promise<{ symbol: s
             : (effectiveDividendRate && price > 0 ? effectiveDividendRate / price : undefined);
 
         const totalDripShares = Object.values(dripSharesByAccount).reduce((sum, q) => sum + q, 0);
+        const positionHistory = buildSymbolPositionHistory(
+            historicalPrices,
+            investment.activities,
+            behaviorMap,
+            price
+        );
 
         return NextResponse.json({
             symbol,
@@ -382,7 +418,8 @@ export async function GET(request: Request, props: { params: Promise<{ symbol: s
             },
             activities: investment.activities,
             historical: historicalPrices,
-            avgPriceHistory
+            avgPriceHistory,
+            positionHistory
         });
 
     } catch (error) {

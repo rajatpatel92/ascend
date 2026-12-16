@@ -1,0 +1,860 @@
+.root {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    width: 100%;
+    position: relative;
+}
+
+/* High-contrast WCAG AA semantic colors explicitly paired per theme polarity */
+.lightMode {
+    --sym-positive-fg: #065f46;
+    --sym-negative-fg: #991b1b;
+    --sym-positive-bg: rgba(5, 150, 105, 0.14);
+    --sym-negative-bg: rgba(220, 38, 38, 0.13);
+    --sym-subtle-fg: color-mix(in oklab, var(--text-primary) 78%, var(--text-secondary));
+    --sym-card-bg: color-mix(in oklab, var(--card-bg) 82%, transparent);
+    --sym-avg-line: #475569;
+}
+
+.darkMode {
+    --sym-positive-fg: #6ee7b7;
+    --sym-negative-fg: #fca5a5;
+    --sym-positive-bg: rgba(16, 185, 129, 0.18);
+    --sym-negative-bg: rgba(239, 68, 68, 0.2);
+    --sym-subtle-fg: color-mix(in oklab, var(--text-primary) 78%, var(--text-secondary));
+    --sym-card-bg: color-mix(in oklab, var(--card-bg) 72%, transparent);
+    --sym-avg-line: #cbd5e1;
+}
+
+.positiveText {
+    color: var(--sym-positive-fg);
+}
+
+.negativeText {
+    color: var(--sym-negative-fg);
+}
+
+.neutralText {
+    color: var(--sym-subtle-fg);
+}
+
+.toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.65rem;
+    padding: 0.15rem 0;
+}
+
+.toolbarLeft {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.toolbarRight {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.cycleBadge {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.28rem 0.6rem;
+    border-radius: 6px;
+    font-size: 0.72rem;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    color: var(--text-primary);
+    background: var(--primary-soft);
+    border: 1px solid color-mix(in oklab, var(--primary) 32%, var(--card-border));
+    white-space: nowrap;
+}
+
+.segmentedGroup {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 8px;
+    background: var(--hover-bg);
+    border: 1px solid var(--card-border);
+}
+
+.segmentedBtn {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 28px;
+    padding: 0.26rem 0.62rem;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--sym-subtle-fg);
+    font-size: 0.75rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition: color 0.15s ease;
+    white-space: nowrap;
+}
+
+.segmentedBtn:hover:not(:disabled) {
+    color: var(--text-primary);
+}
+
+.segmentedBtn:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+    z-index: 2;
+}
+
+.segmentedBtn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+.segmentedBtnActive {
+    color: var(--text-primary);
+    font-weight: 600;
+}
+
+.segmentedPillBg {
+    position: absolute;
+    inset: 0;
+    border-radius: 6px;
+    background: var(--card-bg);
+    border: 1px solid var(--card-border);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+    z-index: 0;
+}
+
+.btnContent {
+    position: relative;
+    z-index: 1;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+}
+
+.avgToggleBtn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    min-height: 32px;
+    padding: 0.28rem 0.65rem;
+    border-radius: 8px;
+    border: 1px solid var(--card-border);
+    background: var(--hover-bg);
+    color: var(--sym-subtle-fg);
+    font-size: 0.75rem;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
+}
+
+.avgToggleBtn:hover:not(:disabled) {
+    color: var(--text-primary);
+    border-color: var(--primary-border, var(--primary));
+}
+
+.avgToggleBtn[aria-pressed='true']:not(:disabled) {
+    color: var(--text-primary);
+    background: var(--primary-soft);
+    border-color: color-mix(in oklab, var(--primary) 45%, var(--card-border));
+    font-weight: 600;
+}
+
+.avgToggleBtn:disabled {
+    opacity: 0.48;
+    cursor: not-allowed;
+}
+
+.avgToggleBtn:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+}
+
+.avgSwatch {
+    width: 14px;
+    height: 0;
+    border-top: 2px dashed var(--sym-avg-line);
+    display: inline-block;
+}
+
+.selectWrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+}
+
+.metricSelect {
+    appearance: none;
+    min-height: 32px;
+    padding: 0.28rem 1.85rem 0.28rem 0.65rem;
+    border-radius: 8px;
+    border: 1px solid var(--card-border);
+    background: var(--hover-bg);
+    color: var(--text-primary);
+    font-size: 0.75rem;
+    font-weight: 500;
+    cursor: pointer;
+}
+
+.metricSelect:hover {
+    border-color: var(--primary-border, var(--primary));
+}
+
+.metricSelect:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+}
+
+.selectChevron {
+    position: absolute;
+    right: 0.5rem;
+    pointer-events: none;
+    color: var(--sym-subtle-fg);
+}
+
+.keyStrip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.24rem 0.55rem;
+    border-radius: 6px;
+    background: var(--sym-card-bg);
+    border: 1px solid var(--card-border);
+    font-size: 0.72rem;
+    color: var(--sym-subtle-fg);
+}
+
+.keyItem {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    white-space: nowrap;
+}
+
+.keySolidLine {
+    width: 16px;
+    height: 2.5px;
+    border-radius: 2px;
+    background: var(--primary);
+    display: inline-block;
+}
+
+.keyDashedLine {
+    width: 16px;
+    height: 0;
+    border-top: 2px dashed var(--sym-subtle-fg);
+    display: inline-block;
+}
+
+.impactGrid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+    gap: 0.6rem;
+}
+
+.impactCard {
+    display: flex;
+    flex-direction: column;
+    gap: 0.22rem;
+    padding: 0.6rem 0.75rem;
+    border-radius: 10px;
+    background: var(--sym-card-bg);
+    border: 1px solid var(--card-border);
+}
+
+.impactLabel {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: 0.71rem;
+    font-weight: 500;
+    color: var(--sym-subtle-fg);
+}
+
+.impactValue {
+    font-family: var(--font-mono);
+    font-size: 1rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.25;
+}
+
+.impactSub {
+    font-size: 0.7rem;
+    color: var(--sym-subtle-fg);
+    font-variant-numeric: tabular-nums;
+}
+
+.infoBanner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.5rem 0.75rem;
+    border-radius: 8px;
+    background: var(--sym-card-bg);
+    border: 1px solid var(--card-border);
+    font-size: 0.78rem;
+    color: var(--sym-subtle-fg);
+}
+
+.sliderSection {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    padding: 0.45rem 0.75rem 0.55rem;
+    border-radius: 8px;
+    background: var(--sym-card-bg);
+    border: 1px solid var(--card-border);
+}
+
+.sliderHeader {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    font-size: 0.74rem;
+    color: var(--sym-subtle-fg);
+}
+
+.sliderWindowLabel {
+    font-weight: 600;
+    color: var(--text-primary);
+    font-variant-numeric: tabular-nums;
+}
+
+.dualSliderContainer {
+    position: relative;
+    height: 24px;
+    display: flex;
+    align-items: center;
+}
+
+.sliderTrackBg {
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 4px;
+    border-radius: 999px;
+    background: var(--card-border);
+}
+
+.sliderRangeActive {
+    position: absolute;
+    height: 4px;
+    border-radius: 999px;
+    background: var(--primary);
+}
+
+.thumbInput {
+    position: absolute;
+    left: 0;
+    width: 100%;
+    height: 24px;
+    margin: 0;
+    background: transparent;
+    pointer-events: none;
+    appearance: none;
+    -webkit-appearance: none;
+}
+
+.thumbInput::-webkit-slider-thumb {
+    appearance: none;
+    -webkit-appearance: none;
+    pointer-events: auto;
+    width: 16px;
+    height: 16px;
+    border-radius: 999px;
+    background: var(--primary);
+    border: 2px solid var(--background);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+    cursor: pointer;
+}
+
+.thumbInput::-moz-range-thumb {
+    pointer-events: auto;
+    width: 16px;
+    height: 16px;
+    border-radius: 999px;
+    background: var(--primary);
+    border: 2px solid var(--background);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+    cursor: pointer;
+}
+
+.thumbInput:focus-visible {
+    outline: none;
+}
+
+.thumbInput:focus-visible::-webkit-slider-thumb {
+    outline: 2px solid var(--text-primary);
+    outline-offset: 2px;
+}
+
+.thumbInput:focus-visible::-moz-range-thumb {
+    outline: 2px solid var(--text-primary);
+    outline-offset: 2px;
+}
+
+.chartWrap {
+    position: relative;
+    width: 100%;
+    min-height: 360px;
+}
+
+.badgeOverlaySvg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    overflow: visible;
+    z-index: 1;
+}
+
+.badgeGroup {
+    pointer-events: auto;
+    cursor: pointer;
+    transition: opacity 0.15s ease;
+}
+
+.tooltipBox {
+    min-width: 220px;
+    max-width: 340px;
+    padding: 0.65rem 0.75rem;
+    border-radius: 10px;
+    background: var(--card-bg);
+    border: 1px solid var(--card-border);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+    color: var(--text-primary);
+    font-size: 0.74rem;
+}
+
+.tooltipTitle {
+    font-weight: 600;
+    margin-bottom: 0.45rem;
+    color: var(--text-primary);
+    border-bottom: 1px solid var(--card-border);
+    padding-bottom: 0.3rem;
+}
+
+.tooltipGrid4 {
+    display: grid;
+    grid-template-columns: auto 1fr 1fr 1fr;
+    gap: 0.25rem 0.55rem;
+    align-items: center;
+    font-variant-numeric: tabular-nums;
+}
+
+.tooltipGrid2 {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 0.25rem 0.75rem;
+    align-items: center;
+    font-variant-numeric: tabular-nums;
+}
+
+.tooltipColHead {
+    font-size: 0.66rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: var(--sym-subtle-fg);
+    text-align: right;
+}
+
+.tooltipColHeadLeft {
+    text-align: left;
+}
+
+.tooltipRowLabel {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-weight: 500;
+    white-space: nowrap;
+}
+
+.tooltipDot {
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    flex-shrink: 0;
+}
+
+.tooltipNum {
+    font-family: var(--font-mono);
+    text-align: right;
+    white-space: nowrap;
+}
+
+.legendRow {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+    padding-top: 0.15rem;
+}
+
+.legendPill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.38rem;
+    min-height: 28px;
+    padding: 0.22rem 0.55rem;
+    border-radius: 999px;
+    border: 1px solid var(--card-border);
+    background: var(--hover-bg);
+    color: var(--text-primary);
+    font-size: 0.73rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition: border-color 0.15s ease, opacity 0.15s ease, background-color 0.15s ease;
+}
+
+.legendPill:hover {
+    border-color: var(--primary);
+}
+
+.legendPillActive {
+    background: var(--primary-soft);
+    border-color: var(--primary);
+    font-weight: 600;
+}
+
+.legendPillDimmed {
+    background: transparent;
+    color: var(--text-secondary);
+    border-style: dashed;
+}
+
+.legendPill:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+}
+
+.legendSwatch {
+    width: 9px;
+    height: 9px;
+    border-radius: 999px;
+    flex-shrink: 0;
+}
+
+.legendSubMetric {
+    font-family: var(--font-mono);
+    font-size: 0.69rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.legendClearBtn {
+    border: none;
+    background: transparent;
+    color: var(--primary-text);
+    font-size: 0.72rem;
+    font-weight: 600;
+    cursor: pointer;
+    padding: 0.2rem 0.45rem;
+    border-radius: 6px;
+}
+
+.legendClearBtn:hover {
+    text-decoration: underline;
+}
+
+.legendClearBtn:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+}
+
+.tableWrapper {
+    width: 100%;
+    border: 1px solid var(--card-border);
+    border-radius: 10px;
+    background: var(--sym-card-bg);
+    overflow: hidden;
+}
+
+.tableScroll {
+    width: 100%;
+    overflow-x: auto;
+}
+
+.tableScroll:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: -2px;
+}
+
+.table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.table th,
+.table td {
+    padding: 0.48rem 0.55rem;
+    border-bottom: 1px solid var(--card-border);
+    text-align: right;
+    white-space: nowrap;
+}
+
+.table thead th {
+    font-size: 0.69rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: var(--sym-subtle-fg);
+    background: var(--hover-bg);
+}
+
+.stickyCol {
+    position: sticky;
+    left: 0;
+    z-index: 2;
+    text-align: left !important;
+    background: var(--card-bg);
+    border-right: 1px solid var(--card-border);
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.table thead .stickyCol {
+    background: var(--hover-bg);
+    z-index: 3;
+}
+
+.totalCol {
+    font-weight: 700;
+    border-left: 1px solid var(--card-border);
+    background: color-mix(in oklab, var(--card-bg) 75%, transparent);
+}
+
+.pairedCell {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 1px;
+    line-height: 1.25;
+}
+
+.pairedYours {
+    font-family: var(--font-mono);
+    font-weight: 600;
+    font-size: 0.74rem;
+}
+
+.pairedMkt {
+    font-family: var(--font-mono);
+    font-size: 0.65rem;
+    color: var(--sym-subtle-fg);
+}
+
+.alphaMiniPill {
+    display: inline-block;
+    margin-top: 2px;
+    padding: 1px 5px;
+    border-radius: 999px;
+    font-family: var(--font-mono);
+    font-size: 0.64rem;
+    font-weight: 700;
+}
+
+.summaryRow th,
+.summaryRow td {
+    font-family: var(--font-mono);
+    font-weight: 600;
+    background: var(--hover-bg);
+}
+
+.badgeRail {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    right: 0;
+    pointer-events: none;
+    z-index: 2;
+    overflow: hidden;
+}
+
+.badgePill {
+    position: absolute;
+    left: 6px;
+    right: 2px;
+    height: 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    padding: 0 6px;
+    border-radius: 5px;
+    border: none;
+    font-size: 10.5px;
+    pointer-events: auto;
+    cursor: pointer;
+    overflow: hidden;
+    white-space: nowrap;
+    transition: opacity 0.15s ease;
+}
+
+.badgePill:focus-visible {
+    outline: 2px solid var(--text-primary);
+    outline-offset: 1px;
+}
+
+.badgePillLabel {
+    flex-shrink: 0;
+}
+
+.badgePillVal {
+    font-family: var(--font-mono), monospace;
+    font-size: 10px;
+    font-weight: 600;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.badgeMoreLabel {
+    position: absolute;
+    left: 8px;
+    font-size: 10px;
+    color: var(--sym-subtle-fg);
+    white-space: nowrap;
+}
+
+.emptyState {
+    min-height: 240px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    gap: 0.4rem;
+    padding: 2rem 1rem;
+    color: var(--sym-subtle-fg);
+    border: 1px dashed var(--card-border);
+    border-radius: 10px;
+}
+
+@media (pointer: coarse) {
+    .dualSliderContainer {
+        height: 32px;
+    }
+
+    .thumbInput {
+        height: 32px;
+    }
+
+    .thumbInput::-webkit-slider-thumb {
+        width: 24px;
+        height: 24px;
+    }
+
+    .thumbInput::-moz-range-thumb {
+        width: 24px;
+        height: 24px;
+    }
+
+    .segmentedBtn,
+    .avgToggleBtn,
+    .metricSelect,
+    .legendPill {
+        min-height: 36px;
+    }
+}
+
+@media (max-width: 640px) {
+    .toolbar {
+        gap: 0.5rem;
+    }
+
+    .toolbarLeft,
+    .toolbarRight {
+        width: 100%;
+        justify-content: space-between;
+    }
+
+    .cycleBadge {
+        white-space: normal;
+    }
+
+    .metricSelect {
+        font-size: max(1rem, 0.875rem);
+    }
+
+    .chartWrap {
+        min-height: 290px;
+    }
+
+    .impactGrid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .keyStrip {
+        width: 100%;
+        justify-content: flex-start;
+    }
+}
+
+@media (forced-colors: active) {
+    .segmentedGroup,
+    .avgToggleBtn,
+    .metricSelect,
+    .legendPill,
+    .table th,
+    .table thead .stickyCol,
+    .summaryRow th,
+    .summaryRow td,
+    .cycleBadge,
+    .infoBanner,
+    .impactCard,
+    .sliderSection,
+    .tableWrapper,
+    .tooltipBox,
+    .keyStrip,
+    .badgePill {
+        background: Canvas !important;
+        color: CanvasText !important;
+        border: 1px solid ButtonText !important;
+    }
+
+    .segmentedPillBg,
+    .segmentedBtnActive .btnContent,
+    .avgToggleBtn[aria-pressed='true']:not(:disabled),
+    .legendPillActive {
+        background: Highlight !important;
+        color: HighlightText !important;
+    }
+
+    .selectChevron,
+    .badgeMoreLabel,
+    .pairedMkt {
+        color: CanvasText !important;
+    }
+
+    .positiveText,
+    .negativeText,
+    .neutralText {
+        color: CanvasText;
+    }
+
+    .sliderRangeActive,
+    .thumbInput::-webkit-slider-thumb,
+    .thumbInput::-moz-range-thumb {
+        background: Highlight;
+        border-color: ButtonText;
+    }
+}

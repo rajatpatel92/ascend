@@ -21,14 +21,22 @@ import Skeleton from './Skeleton';
 import DateInput from './DateInput';
 import styles from './PortfolioChart.module.css';
 
+import { ChevronDown } from 'lucide-react';
+import type { KeyboardEvent } from 'react';
+import type { SeasonalRange } from '@/lib/seasonals';
+import type { SymbolPositionPoint } from '@/lib/symbol-seasonals';
+import SymbolSeasonalsChart from './SymbolSeasonalsChart';
+
 interface StockChartProps {
     data: Record<string, number>;
     currency: string;
     avgPriceHistory: Record<string, number>;
     symbol?: string;
+    positionHistory?: SymbolPositionPoint[];
 }
 
 const RANGES = ['1D', '1W', '1M', '6M', 'YTD', '1Y', '2Y', '3Y', '5Y', '10Y', 'ALL'];
+const SEASONAL_RANGES: SeasonalRange[] = ['1M', '3M', '6M', 'YTD', '1Y', '2Y', '3Y', '5Y', 'ALL'];
 
 function getRangeLabel(r: string): string {
     switch (r) {
@@ -48,12 +56,39 @@ function getRangeLabel(r: string): string {
     }
 }
 
-export default function StockChart({ data, currency: assetCurrency, avgPriceHistory, symbol }: StockChartProps) {
+export default function StockChart({ data, currency: assetCurrency, avgPriceHistory, symbol, positionHistory }: StockChartProps) {
     const { format, convert } = useCurrency();
     const { formatDate } = useDate();
     const { resolvedTokens, resolvedMotion } = useTheme();
     const chartAnimationActive = resolvedMotion !== 'reduced';
+    const [activeView, setActiveView] = useState<'price' | 'seasonals'>('price');
+    const [seasonalsMounted, setSeasonalsMounted] = useState(false);
     const [range, setRange] = useState('1M');
+    const [seasonalRange, setSeasonalRange] = useState<SeasonalRange>('1Y');
+    const priceTabRef = useRef<HTMLButtonElement | null>(null);
+    const seasonalsTabRef = useRef<HTMLButtonElement | null>(null);
+
+    const selectView = (next: 'price' | 'seasonals') => {
+        if (next === 'seasonals') setSeasonalsMounted(true);
+        setActiveView(next);
+    };
+
+    const handleViewTabKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+        let next: 'price' | 'seasonals' | null = null;
+        if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+            next = activeView === 'price' ? 'seasonals' : 'price';
+        } else if (e.key === 'Home') {
+            next = 'price';
+        } else if (e.key === 'End') {
+            next = 'seasonals';
+        }
+        if (next) {
+            e.preventDefault();
+            selectView(next);
+            if (next === 'price') priceTabRef.current?.focus();
+            else seasonalsTabRef.current?.focus();
+        }
+    };
     const [customStart, setCustomStart] = useState('');
     const [customEnd, setCustomEnd] = useState('');
     const [intradayData, setIntradayData] = useState<{ date: string; value: number }[]>([]);
@@ -226,69 +261,154 @@ export default function StockChart({ data, currency: assetCurrency, avgPriceHist
             <div className={styles.unifiedHeader}>
                 <div className={styles.headerTopRow}>
                     <div className={styles.headerTitleArea}>
-                        <div className={styles.modeTablist}>
-                            <span
+                        <div
+                            className={styles.modeTablist}
+                            role="tablist"
+                            aria-label="Symbol chart view"
+                            onKeyDown={handleViewTabKeyDown}
+                        >
+                            <button
+                                ref={priceTabRef}
+                                type="button"
+                                role="tab"
+                                id="stock-tab-price"
+                                aria-selected={activeView === 'price'}
+                                aria-controls="stock-panel-price"
+                                tabIndex={activeView === 'price' ? 0 : -1}
                                 className={styles.modeTab}
-                                aria-selected="true"
-                                style={{ cursor: 'default' }}
+                                onClick={() => selectView('price')}
                             >
                                 Price &amp; Cost Basis History
-                            </span>
+                                {activeView === 'price' && (
+                                    <SlidingIndicator
+                                        layoutId="stock-chart-mode-indicator"
+                                        className={styles.modeTabIndicator}
+                                    />
+                                )}
+                            </button>
+                            <button
+                                ref={seasonalsTabRef}
+                                type="button"
+                                role="tab"
+                                id="stock-tab-seasonals"
+                                aria-selected={activeView === 'seasonals'}
+                                aria-controls="stock-panel-seasonals"
+                                tabIndex={activeView === 'seasonals' ? 0 : -1}
+                                className={styles.modeTab}
+                                onClick={() => selectView('seasonals')}
+                            >
+                                Seasonals
+                                {activeView === 'seasonals' && (
+                                    <SlidingIndicator
+                                        layoutId="stock-chart-mode-indicator"
+                                        className={styles.modeTabIndicator}
+                                    />
+                                )}
+                            </button>
                         </div>
                     </div>
 
                     <div className={styles.controls}>
                         <div className={styles.desktopControls}>
                             <div className={styles.ranges}>
-                                {RANGES.map(r => (
-                                    <button
-                                        key={r}
-                                        type="button"
-                                        aria-pressed={range === r}
-                                        className={`${styles.rangeButton} ${range === r ? styles.active : ''}`}
-                                        onClick={() => setRange(r)}
-                                    >
-                                        {range === r && (
-                                            <SlidingIndicator
-                                                layoutId="stock-chart-range-pill"
-                                                className={styles.rangePillBg}
-                                            />
-                                        )}
-                                        <span className={styles.rangeLabel}>{r}</span>
-                                    </button>
-                                ))}
-                                <button
-                                    type="button"
-                                    aria-pressed={range === 'CUSTOM'}
-                                    className={`${styles.rangeButton} ${range === 'CUSTOM' ? styles.active : ''}`}
-                                    onClick={() => setRange('CUSTOM')}
-                                >
-                                    {range === 'CUSTOM' && (
-                                        <SlidingIndicator
-                                            layoutId="stock-chart-range-pill"
-                                            className={styles.rangePillBg}
-                                        />
-                                    )}
-                                    <span className={styles.rangeLabel}>Custom</span>
-                                </button>
+                                {activeView === 'price' ? (
+                                    <>
+                                        {RANGES.map(r => (
+                                            <button
+                                                key={r}
+                                                type="button"
+                                                aria-pressed={range === r}
+                                                className={`${styles.rangeButton} ${range === r ? styles.active : ''}`}
+                                                onClick={() => setRange(r)}
+                                            >
+                                                {range === r && (
+                                                    <SlidingIndicator
+                                                        layoutId="stock-chart-range-pill"
+                                                        className={styles.rangePillBg}
+                                                    />
+                                                )}
+                                                <span className={styles.rangeLabel}>{r}</span>
+                                            </button>
+                                        ))}
+                                        <button
+                                            type="button"
+                                            aria-pressed={range === 'CUSTOM'}
+                                            className={`${styles.rangeButton} ${range === 'CUSTOM' ? styles.active : ''}`}
+                                            onClick={() => setRange('CUSTOM')}
+                                        >
+                                            {range === 'CUSTOM' && (
+                                                <SlidingIndicator
+                                                    layoutId="stock-chart-range-pill"
+                                                    className={styles.rangePillBg}
+                                                />
+                                            )}
+                                            <span className={styles.rangeLabel}>Custom</span>
+                                        </button>
+                                    </>
+                                ) : (
+                                    SEASONAL_RANGES.map(sr => (
+                                        <button
+                                            key={sr}
+                                            type="button"
+                                            aria-pressed={seasonalRange === sr}
+                                            className={`${styles.rangeButton} ${seasonalRange === sr ? styles.active : ''}`}
+                                            onClick={() => setSeasonalRange(sr)}
+                                        >
+                                            {seasonalRange === sr && (
+                                                <SlidingIndicator
+                                                    layoutId="stock-chart-seasonal-range-pill"
+                                                    className={styles.rangePillBg}
+                                                />
+                                            )}
+                                            <span className={styles.rangeLabel}>{sr}</span>
+                                        </button>
+                                    ))
+                                )}
                             </div>
                         </div>
 
                         <div className={styles.mobileControls}>
-                            <select
-                                aria-label="Chart timeframe"
-                                value={range}
-                                onChange={(e) => setRange(e.target.value)}
-                                className={styles.mobileSelect}
-                            >
-                                {RANGES.map(r => (
-                                    <option key={r} value={r}>{r === 'ALL' ? 'All Time' : r}</option>
-                                ))}
-                                <option value="CUSTOM">Custom Range</option>
-                            </select>
+                            {activeView === 'price' ? (
+                                <div className={styles.mobileSelectWrap}>
+                                    <select
+                                        aria-label="Chart timeframe"
+                                        value={range}
+                                        onChange={(e) => setRange(e.target.value)}
+                                        className={styles.mobileSelectClean}
+                                    >
+                                        {RANGES.map(r => (
+                                            <option key={r} value={r}>{r === 'ALL' ? 'All Time' : r}</option>
+                                        ))}
+                                        <option value="CUSTOM">Custom Range</option>
+                                    </select>
+                                    <ChevronDown
+                                        size={16}
+                                        className={styles.mobileSelectChevron}
+                                        aria-hidden="true"
+                                    />
+                                </div>
+                            ) : (
+                                <div className={styles.mobileSelectWrap}>
+                                    <select
+                                        aria-label="Seasonal timeframe"
+                                        value={seasonalRange}
+                                        onChange={(e) => setSeasonalRange(e.target.value as SeasonalRange)}
+                                        className={styles.mobileSelectClean}
+                                    >
+                                        {SEASONAL_RANGES.map(sr => (
+                                            <option key={sr} value={sr}>{sr === 'ALL' ? 'All Time' : sr}</option>
+                                        ))}
+                                    </select>
+                                    <ChevronDown
+                                        size={16}
+                                        className={styles.mobileSelectChevron}
+                                        aria-hidden="true"
+                                    />
+                                </div>
+                            )}
                         </div>
 
-                        {range === 'CUSTOM' && (
+                        {activeView === 'price' && range === 'CUSTOM' && (
                             <div className={styles.dateInputs}>
                                 <DateInput
                                     value={customStart}
@@ -308,7 +428,7 @@ export default function StockChart({ data, currency: assetCurrency, avgPriceHist
                     </div>
                 </div>
 
-                {chartData.length > 0 && (
+                {activeView === 'price' && chartData.length > 0 && (
                     <div className={styles.periodMetricsStrip}>
                         <div className={styles.metricGroup}>
                             <div className={styles.metricChip}>
@@ -362,7 +482,18 @@ export default function StockChart({ data, currency: assetCurrency, avgPriceHist
                 )}
             </div>
 
-            <div className={styles.chartWrapper} style={{ position: 'relative' }}>
+            <div
+                role="tabpanel"
+                id="stock-panel-price"
+                aria-labelledby="stock-tab-price"
+                hidden={activeView !== 'price'}
+                className={styles.chartWrapper}
+                style={
+                    activeView === 'price'
+                        ? { position: 'relative' }
+                        : { position: 'relative', display: 'none' }
+                }
+            >
                 {loadingIntraday && (
                     <div className={styles.loading} role="status" aria-label="Loading intraday data">
                         <Skeleton variant="rect" width="100%" height="100%" />
@@ -461,6 +592,23 @@ export default function StockChart({ data, currency: assetCurrency, avgPriceHist
                             )}
                         </AreaChart>
                     </ResponsiveContainer>
+                )}
+            </div>
+            <div
+                role="tabpanel"
+                id="stock-panel-seasonals"
+                aria-labelledby="stock-tab-seasonals"
+                hidden={activeView !== 'seasonals'}
+                style={activeView === 'seasonals' ? undefined : { display: 'none' }}
+            >
+                {(seasonalsMounted || activeView === 'seasonals') && (
+                    <SymbolSeasonalsChart
+                        historicalPrices={data}
+                        positionHistory={positionHistory}
+                        assetCurrency={assetCurrency}
+                        symbol={symbol}
+                        range={seasonalRange}
+                    />
                 )}
             </div>
         </div>
