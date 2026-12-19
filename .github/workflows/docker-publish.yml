@@ -24,6 +24,8 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+        env:
+          PRISMA_CLI_BINARY_TARGETS: debian-openssl-3.0.x,linux-arm64-openssl-3.0.x
 
       - name: Generate Prisma Client
         run: npx prisma generate
@@ -38,6 +40,11 @@ jobs:
           cp -r node_modules/prisma .next/standalone/node_modules/
           cp -r node_modules/@prisma/. .next/standalone/node_modules/@prisma/
           cp -r node_modules/bcryptjs .next/standalone/node_modules/
+          # Verify both amd64 and arm64 Prisma CLI engines are bundled for multi-arch images
+          test -x .next/standalone/node_modules/@prisma/engines/schema-engine-debian-openssl-3.0.x
+          test -x .next/standalone/node_modules/@prisma/engines/schema-engine-linux-arm64-openssl-3.0.x
+          test -f .next/standalone/node_modules/@prisma/engines/libquery_engine-debian-openssl-3.0.x.so.node
+          test -f .next/standalone/node_modules/@prisma/engines/libquery_engine-linux-arm64-openssl-3.0.x.so.node
         env:
           NEXT_TELEMETRY_DISABLED: 1
           NODE_OPTIONS: --max-old-space-size=4096
