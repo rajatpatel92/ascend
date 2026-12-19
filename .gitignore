@@ -58,3 +58,4 @@ ascend.code-workspace
 
 # internal deployment configs
 /deploy/
+/.deploy/
