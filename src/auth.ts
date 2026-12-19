@@ -3,6 +3,7 @@ import Credentials from 'next-auth/providers/credentials';
 import { prisma } from '@/lib/prisma';
 import bcrypt from 'bcryptjs';
 import { authConfig } from './auth.config';
+import { getDemoCredentials, isDemoMode } from '@/lib/demo-mode';
 
 export const { handlers, signIn, signOut, auth } = NextAuth({
     ...authConfig,
@@ -15,8 +16,19 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
             authorize: async (credentials) => {
                 if (!credentials?.username || !credentials?.password) return null;
 
-                const username = credentials.username as string;
-                const password = credentials.password as string;
+                const username = String(credentials.username).trim();
+                const password = String(credentials.password);
+
+                if (isDemoMode()) {
+                    const demoCreds = getDemoCredentials();
+                    if (username !== demoCreds.username) {
+                        return null;
+                    }
+                    // Guard against bcrypt CPU exhaustion with oversized passwords
+                    if (password.length > 256) {
+                        return null;
+                    }
+                }
 
                 const user = await prisma.user.findUnique({ where: { username } });
 

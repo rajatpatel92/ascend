@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma';
 import { MarketDataService } from '@/lib/market-data';
 import { PortfolioAnalytics } from '@/lib/portfolio-analytics';
 import { requireAuth } from '@/lib/api-auth';
+import { checkDemoRateLimit } from '@/lib/demo-mode';
 
 export const dynamic = 'force-dynamic';
 
@@ -21,6 +22,9 @@ interface ActivityWithRelations {
 export async function GET(request: NextRequest) {
     const authResult = await requireAuth(request, ['ADMIN', 'EDITOR', 'VIEWER'], true);
     if (!authResult.authorized) return authResult.response;
+
+    const rateLimited = checkDemoRateLimit(request, 'rebalancer-read', 60, 60_000);
+    if (rateLimited) return rateLimited;
 
     try {
         const { searchParams } = new URL(request.url);

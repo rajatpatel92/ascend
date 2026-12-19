@@ -4,6 +4,7 @@ import { apiThrottler, yahooFinance } from './market-data.ts';
 import { isAmfiSymbol } from './amfi.ts';
 import { isKnownUlipYahooSymbol, isUlipSymbol } from './ulip.ts';
 import { invalidatePortfolioMutationCaches } from './cache-invalidation.ts';
+import { isDemoMode } from './demo-mode.ts';
 
 export class SplitService {
     /**
@@ -11,6 +12,10 @@ export class SplitService {
      * @param targetSymbol Optional symbol to check. If null, checks all investments.
      */
     static async detectAndApply(targetSymbol?: string) {
+        if (isDemoMode()) {
+            console.log('[SplitService] DEMO_MODE=true: skipping external split detection.');
+            return;
+        }
         console.log(`[SplitService] Starting detection... Target: ${targetSymbol || 'ALL'}`);
 
         // 1. Get Investments

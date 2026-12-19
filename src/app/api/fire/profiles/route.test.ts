@@ -48,7 +48,9 @@ const prismaMock = {
             settingValue = args.update?.value ?? args.create?.value ?? null;
             return { key: 'fire_profiles_v1', value: settingValue };
         }
-    }
+    },
+    $executeRaw: async () => 1,
+    $transaction: async (cb: (tx: unknown) => Promise<unknown>) => cb(prismaMock)
 };
 
 (globalThis as Record<string, unknown>).__fireProfilesPrismaMock = prismaMock;

@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/api-auth';
 import { sanitizeThemePreference, type ThemePreferenceV2 } from '@/lib/themes';
+import { checkDemoRateLimit, isDemoMode } from '@/lib/demo-mode';
 
 const SETTING_PREFIX = 'user_theme_v1:';
 const MAX_PAYLOAD_BYTES = 32 * 1024;
@@ -13,6 +14,9 @@ function getUserThemeKey(userId: string): string {
 export async function GET(request: Request) {
     const authResult = await requireAuth(request, ['ADMIN', 'EDITOR', 'VIEWER'], false);
     if (!authResult.authorized) return authResult.response;
+
+    const rateLimited = checkDemoRateLimit(request, 'user-theme-read', 60, 60_000);
+    if (rateLimited) return rateLimited;
 
     const userId = authResult.auth.userId;
     if (!userId) {
@@ -39,6 +43,9 @@ export async function GET(request: Request) {
 export async function PUT(request: Request) {
     const authResult = await requireAuth(request, ['ADMIN', 'EDITOR', 'VIEWER'], false);
     if (!authResult.authorized) return authResult.response;
+
+    const rateLimited = checkDemoRateLimit(request, 'user-theme-write', 30, 60_000);
+    if (rateLimited) return rateLimited;
 
     const userId = authResult.auth.userId;
     if (!userId) {
@@ -72,6 +79,10 @@ export async function PUT(request: Request) {
         ...sanitized,
         updatedAt: sanitized.updatedAt > 0 ? sanitized.updatedAt : Date.now(),
     };
+
+    if (isDemoMode()) {
+        return NextResponse.json({ success: true, preference, demoLocalOnly: true });
+    }
 
     try {
         const key = getUserThemeKey(userId);

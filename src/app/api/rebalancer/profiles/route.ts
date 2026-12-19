@@ -2,11 +2,35 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/api-auth';
 import type { RebalanceProfile, RebalanceProfileStore } from '@/lib/rebalance-extensions';
+import {
+    DEMO_ENTITY_LIMITS,
+    checkDemoRateLimit,
+    demoLimitResponse,
+    isDemoMode,
+    validateMaxStringLength,
+} from '@/lib/demo-mode';
 
 const SETTING_KEY = 'rebalancer_profiles_v1';
+const MAX_DEMO_TICKER_TARGETS = 50;
+const MAX_DEMO_CATEGORY_TARGETS = 20;
+const REBALANCER_WRITE_LOCK_ID = 72839105;
 
-async function readOrSeedStore(): Promise<RebalanceProfileStore> {
-    const existing = await prisma.systemSetting.findUnique({
+interface NormalizedTickerTarget {
+    symbol: string;
+    targetPercentage: number;
+    yearlyDriftAdjustment: number | null;
+    lastAdjustmentDate: string | null;
+    createdAt: string | null;
+}
+
+interface NormalizedCategoryTarget {
+    investmentType: string;
+    targetPercentage: number;
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function readOrSeedStore(client: any = prisma): Promise<RebalanceProfileStore> {
+    const existing = await client.systemSetting.findUnique({
         where: { key: SETTING_KEY }
     });
 
@@ -21,7 +45,7 @@ async function readOrSeedStore(): Promise<RebalanceProfileStore> {
         }
     }
 
-    const targets = await prisma.targetAllocation.findMany({
+    const targets = await client.targetAllocation.findMany({
         orderBy: { symbol: 'asc' }
     });
 
@@ -29,7 +53,8 @@ async function readOrSeedStore(): Promise<RebalanceProfileStore> {
         id: 'default',
         name: 'Default Portfolio',
         dimension: 'TICKER',
-        tickerTargets: targets.map((t) => ({
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        tickerTargets: targets.map((t: any) => ({
             symbol: t.symbol,
             targetPercentage: t.targetPercentage,
             yearlyDriftAdjustment: t.yearlyDriftAdjustment,
@@ -46,20 +71,114 @@ async function readOrSeedStore(): Promise<RebalanceProfileStore> {
     };
 }
 
-async function syncTargetAllocationTable(profile: RebalanceProfile): Promise<void> {
-    const validTargets = (profile.tickerTargets || [])
-        .map((t) => ({
-            symbol: (t.symbol || '').trim().toUpperCase(),
-            targetPercentage: Number(t.targetPercentage) || 0,
-            yearlyDriftAdjustment: t.yearlyDriftAdjustment !== null && t.yearlyDriftAdjustment !== undefined
-                ? Number(t.yearlyDriftAdjustment)
-                : null
-        }))
-        .filter((t) => t.symbol !== '');
+function normalizeTickerTargets(rawTargets: unknown, demo: boolean): { ok: true; items: NormalizedTickerTarget[] } | { ok: false; response: Response } {
+    if (!Array.isArray(rawTargets)) {
+        return { ok: true, items: [] };
+    }
+    if (demo && rawTargets.length > MAX_DEMO_TICKER_TARGETS) {
+        return { ok: false, response: demoLimitResponse('ticker targets', MAX_DEMO_TICKER_TARGETS) };
+    }
 
+    const deduped = new Map<string, NormalizedTickerTarget>();
+    for (const raw of rawTargets) {
+        if (!raw || typeof raw !== 'object') {
+            return { ok: false, response: NextResponse.json({ error: 'Invalid ticker target entry' }, { status: 400 }) };
+        }
+        const entry = raw as Record<string, unknown>;
+        if (typeof entry.symbol !== 'string') {
+            return { ok: false, response: NextResponse.json({ error: 'Ticker symbol must be a string' }, { status: 400 }) };
+        }
+        if (demo && !validateMaxStringLength(entry.symbol, 32)) {
+            return { ok: false, response: NextResponse.json({ error: 'Ticker symbol is too long' }, { status: 400 }) };
+        }
+        const symbol = entry.symbol.trim().toUpperCase();
+        if (!symbol) continue;
+
+        const targetPercentage = Number(entry.targetPercentage);
+        if (!Number.isFinite(targetPercentage) || targetPercentage < 0 || targetPercentage > 100) {
+            return { ok: false, response: NextResponse.json({ error: 'Target percentage must be between 0 and 100' }, { status: 400 }) };
+        }
+
+        let yearlyDriftAdjustment: number | null = null;
+        if (entry.yearlyDriftAdjustment !== null && entry.yearlyDriftAdjustment !== undefined && entry.yearlyDriftAdjustment !== '') {
+            const drift = Number(entry.yearlyDriftAdjustment);
+            if (!Number.isFinite(drift) || Math.abs(drift) > 100) {
+                return { ok: false, response: NextResponse.json({ error: 'Yearly drift adjustment must be between -100 and 100' }, { status: 400 }) };
+            }
+            yearlyDriftAdjustment = drift;
+        }
+
+        deduped.set(symbol, {
+            symbol,
+            targetPercentage,
+            yearlyDriftAdjustment,
+            lastAdjustmentDate: typeof entry.lastAdjustmentDate === 'string' ? entry.lastAdjustmentDate.slice(0, 64) : null,
+            createdAt: typeof entry.createdAt === 'string' ? entry.createdAt.slice(0, 64) : null,
+        });
+    }
+
+    return { ok: true, items: Array.from(deduped.values()) };
+}
+
+function normalizeCategoryTargets(rawTargets: unknown, demo: boolean): { ok: true; items: NormalizedCategoryTarget[] } | { ok: false; response: Response } {
+    if (!Array.isArray(rawTargets)) {
+        return { ok: true, items: [] };
+    }
+    if (demo && rawTargets.length > MAX_DEMO_CATEGORY_TARGETS) {
+        return { ok: false, response: demoLimitResponse('category targets', MAX_DEMO_CATEGORY_TARGETS) };
+    }
+
+    const deduped = new Map<string, NormalizedCategoryTarget>();
+    for (const raw of rawTargets) {
+        if (!raw || typeof raw !== 'object') {
+            return { ok: false, response: NextResponse.json({ error: 'Invalid category target entry' }, { status: 400 }) };
+        }
+        const entry = raw as Record<string, unknown>;
+        if (typeof entry.investmentType !== 'string') {
+            return { ok: false, response: NextResponse.json({ error: 'Category investmentType must be a string' }, { status: 400 }) };
+        }
+        if (demo && !validateMaxStringLength(entry.investmentType, 64)) {
+            return { ok: false, response: NextResponse.json({ error: 'Category investmentType is too long' }, { status: 400 }) };
+        }
+        const investmentType = entry.investmentType.trim();
+        if (!investmentType) continue;
+
+        const targetPercentage = Number(entry.targetPercentage);
+        if (!Number.isFinite(targetPercentage) || targetPercentage < 0 || targetPercentage > 100) {
+            return { ok: false, response: NextResponse.json({ error: 'Category target percentage must be between 0 and 100' }, { status: 400 }) };
+        }
+
+        deduped.set(investmentType, { investmentType, targetPercentage });
+    }
+
+    return { ok: true, items: Array.from(deduped.values()) };
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function syncTargetAllocationTx(tx: any, profile: RebalanceProfile): Promise<void> {
+    const deduped = new Map<string, { symbol: string; targetPercentage: number; yearlyDriftAdjustment: number | null }>();
+    for (const t of profile.tickerTargets || []) {
+        const symbol = typeof t.symbol === 'string' ? t.symbol.trim().toUpperCase() : '';
+        if (!symbol) continue;
+        deduped.set(symbol, {
+            symbol,
+            targetPercentage: Number(t.targetPercentage) || 0,
+            yearlyDriftAdjustment:
+                t.yearlyDriftAdjustment !== null && t.yearlyDriftAdjustment !== undefined
+                    ? Number(t.yearlyDriftAdjustment)
+                    : null,
+        });
+    }
+
+    const validTargets = Array.from(deduped.values());
     const symbols = validTargets.map((t) => t.symbol);
-    const upserts = validTargets.map((t) =>
-        prisma.targetAllocation.upsert({
+
+    await tx.targetAllocation.deleteMany({
+        where: { symbol: { notIn: symbols } }
+    });
+
+    for (const t of validTargets) {
+        await tx.targetAllocation.upsert({
             where: { symbol: t.symbol },
             create: {
                 symbol: t.symbol,
@@ -71,20 +190,16 @@ async function syncTargetAllocationTable(profile: RebalanceProfile): Promise<voi
                 targetPercentage: t.targetPercentage,
                 yearlyDriftAdjustment: t.yearlyDriftAdjustment
             }
-        })
-    );
-
-    await prisma.$transaction([
-        prisma.targetAllocation.deleteMany({
-            where: { symbol: { notIn: symbols } }
-        }),
-        ...upserts
-    ]);
+        });
+    }
 }
 
 export async function GET(request: Request) {
     const authResult = await requireAuth(request, ['ADMIN', 'EDITOR', 'VIEWER'], true);
     if (!authResult.authorized) return authResult.response;
+
+    const rateLimited = checkDemoRateLimit(request, 'rebalancer-profiles-read', 60, 60_000);
+    if (rateLimited) return rateLimited;
 
     try {
         const store = await readOrSeedStore();
@@ -99,63 +214,109 @@ export async function POST(request: Request) {
     const authResult = await requireAuth(request, ['ADMIN', 'EDITOR'], true);
     if (!authResult.authorized) return authResult.response;
 
+    const rateLimited = checkDemoRateLimit(request, 'rebalancer-profiles-write', 30, 60_000);
+    if (rateLimited) return rateLimited;
+
     try {
+        const demo = isDemoMode();
         const body = (await request.json()) as {
-            activeProfileId?: string;
-            profile?: RebalanceProfile;
-            activateOnly?: boolean;
+            activeProfileId?: unknown;
+            profile?: unknown;
+            activateOnly?: unknown;
         };
 
-        const store = await readOrSeedStore();
-        const nextProfiles = [...store.profiles];
-        let nextActiveId = body.activeProfileId || store.activeProfileId;
+        let incomingProfile: RebalanceProfile | null = null;
+        if (body.profile && typeof body.profile === 'object' && !Array.isArray(body.profile)) {
+            const raw = body.profile as Record<string, unknown>;
+            if (raw.id !== undefined && raw.id !== null && typeof raw.id !== 'string') {
+                return NextResponse.json({ error: 'Profile id must be a string' }, { status: 400 });
+            }
+            if (raw.name !== undefined && raw.name !== null && typeof raw.name !== 'string') {
+                return NextResponse.json({ error: 'Profile name must be a string' }, { status: 400 });
+            }
+            if (demo && (!validateMaxStringLength(raw.id, 80) || !validateMaxStringLength(raw.name, DEMO_ENTITY_LIMITS.maxProfileNameLength))) {
+                return NextResponse.json(
+                    { error: `Profile id and name must be at most ${DEMO_ENTITY_LIMITS.maxProfileNameLength} characters.` },
+                    { status: 400 }
+                );
+            }
 
-        if (body.profile && typeof body.profile === 'object') {
-            const incoming: RebalanceProfile = {
-                ...body.profile,
-                id: (body.profile.id || '').trim() || `profile-${Date.now()}`,
-                name: (body.profile.name || '').trim() || 'Untitled Profile',
-                dimension: body.profile.dimension === 'CATEGORY' ? 'CATEGORY' : 'TICKER',
-                tickerTargets: Array.isArray(body.profile.tickerTargets) ? body.profile.tickerTargets : [],
-                categoryTargets: Array.isArray(body.profile.categoryTargets) ? body.profile.categoryTargets : [],
+            const tickerRes = normalizeTickerTargets(raw.tickerTargets, demo);
+            if (!tickerRes.ok) return tickerRes.response;
+
+            const categoryRes = normalizeCategoryTargets(raw.categoryTargets, demo);
+            if (!categoryRes.ok) return categoryRes.response;
+
+            const rawId = typeof raw.id === 'string' ? raw.id.trim() : '';
+            const rawName = typeof raw.name === 'string' ? raw.name.trim() : '';
+            incomingProfile = {
+                id: (demo ? rawId.slice(0, 80) : rawId) || `profile-${Date.now()}`,
+                name: (demo ? rawName.slice(0, DEMO_ENTITY_LIMITS.maxProfileNameLength) : rawName) || 'Untitled Profile',
+                dimension: raw.dimension === 'CATEGORY' ? 'CATEGORY' : 'TICKER',
+                tickerTargets: tickerRes.items,
+                categoryTargets: categoryRes.items,
                 updatedAt: new Date().toISOString()
             };
-
-            const idx = nextProfiles.findIndex((p) => p.id === incoming.id);
-            if (idx >= 0) {
-                nextProfiles[idx] = incoming;
-            } else {
-                nextProfiles.push(incoming);
-            }
-            nextActiveId = incoming.id;
         }
 
-        const activeProfile = nextProfiles.find((p) => p.id === nextActiveId) || nextProfiles[0];
-        if (!activeProfile) {
-            return NextResponse.json({ error: 'No active profile available' }, { status: 400 });
-        }
-        nextActiveId = activeProfile.id;
+        const requestedActiveId = typeof body.activeProfileId === 'string' ? body.activeProfileId : undefined;
 
-        const nextStore: RebalanceProfileStore = {
-            activeProfileId: nextActiveId,
-            profiles: nextProfiles
-        };
-
-        await prisma.systemSetting.upsert({
-            where: { key: SETTING_KEY },
-            create: {
-                key: SETTING_KEY,
-                value: JSON.stringify(nextStore),
-                description: 'Saved portfolio rebalancer profiles and category targets'
-            },
-            update: {
-                value: JSON.stringify(nextStore)
+        const txResult = await prisma.$transaction(async (tx) => {
+            if (demo) {
+                try {
+                    await tx.$executeRaw`SELECT pg_advisory_xact_lock(${REBALANCER_WRITE_LOCK_ID})`;
+                } catch {
+                    // Ignore for non-Postgres test doubles
+                }
             }
+
+            const store = await readOrSeedStore(tx);
+            const nextProfiles = [...store.profiles];
+            let nextActiveId = requestedActiveId || store.activeProfileId;
+
+            if (incomingProfile) {
+                const idx = nextProfiles.findIndex((p) => p.id === incomingProfile.id);
+                if (idx >= 0) {
+                    nextProfiles[idx] = incomingProfile;
+                } else {
+                    if (demo && nextProfiles.length >= DEMO_ENTITY_LIMITS.maxRebalancerProfiles) {
+                        return { ok: false as const, response: demoLimitResponse('rebalancer profiles', DEMO_ENTITY_LIMITS.maxRebalancerProfiles) };
+                    }
+                    nextProfiles.push(incomingProfile);
+                }
+                nextActiveId = incomingProfile.id;
+            }
+
+            const activeProfile = nextProfiles.find((p) => p.id === nextActiveId) || nextProfiles[0];
+            if (!activeProfile) {
+                return { ok: false as const, response: NextResponse.json({ error: 'No active profile available' }, { status: 400 }) };
+            }
+            nextActiveId = activeProfile.id;
+
+            const nextStore: RebalanceProfileStore = {
+                activeProfileId: nextActiveId,
+                profiles: nextProfiles
+            };
+
+            await tx.systemSetting.upsert({
+                where: { key: SETTING_KEY },
+                create: {
+                    key: SETTING_KEY,
+                    value: JSON.stringify(nextStore),
+                    description: 'Saved portfolio rebalancer profiles and category targets'
+                },
+                update: {
+                    value: JSON.stringify(nextStore)
+                }
+            });
+
+            await syncTargetAllocationTx(tx, activeProfile);
+
+            return { ok: true as const, store: nextStore };
         });
 
-        await syncTargetAllocationTable(activeProfile);
-
-        return NextResponse.json({ success: true, ...nextStore });
+        if (!txResult.ok) return txResult.response;
+        return NextResponse.json({ success: true, ...txResult.store });
     } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : 'Internal Server Error';
         return NextResponse.json({ error: msg }, { status: 500 });
@@ -166,6 +327,9 @@ export async function DELETE(request: Request) {
     const authResult = await requireAuth(request, ['ADMIN', 'EDITOR'], true);
     if (!authResult.authorized) return authResult.response;
 
+    const rateLimited = checkDemoRateLimit(request, 'rebalancer-profiles-write', 30, 60_000);
+    if (rateLimited) return rateLimited;
+
     try {
         const { searchParams } = new URL(request.url);
         const profileId = searchParams.get('id')?.trim();
@@ -173,38 +337,51 @@ export async function DELETE(request: Request) {
             return NextResponse.json({ error: 'Profile id is required' }, { status: 400 });
         }
 
-        const store = await readOrSeedStore();
-        if (store.profiles.length <= 1) {
-            return NextResponse.json({ error: 'Cannot delete the last remaining profile' }, { status: 400 });
-        }
-
-        const remaining = store.profiles.filter((p) => p.id !== profileId);
-        if (remaining.length === store.profiles.length) {
-            return NextResponse.json({ error: 'Profile not found' }, { status: 404 });
-        }
-
-        const nextActiveId = store.activeProfileId === profileId ? remaining[0].id : store.activeProfileId;
-        const nextStore: RebalanceProfileStore = {
-            activeProfileId: nextActiveId,
-            profiles: remaining
-        };
-
-        await prisma.systemSetting.upsert({
-            where: { key: SETTING_KEY },
-            create: {
-                key: SETTING_KEY,
-                value: JSON.stringify(nextStore),
-                description: 'Saved portfolio rebalancer profiles and category targets'
-            },
-            update: {
-                value: JSON.stringify(nextStore)
+        const txResult = await prisma.$transaction(async (tx) => {
+            if (isDemoMode()) {
+                try {
+                    await tx.$executeRaw`SELECT pg_advisory_xact_lock(${REBALANCER_WRITE_LOCK_ID})`;
+                } catch {
+                    // Ignore for non-Postgres test doubles
+                }
             }
+
+            const store = await readOrSeedStore(tx);
+            if (store.profiles.length <= 1) {
+                return { ok: false as const, response: NextResponse.json({ error: 'Cannot delete the last remaining profile' }, { status: 400 }) };
+            }
+
+            const remaining = store.profiles.filter((p) => p.id !== profileId);
+            if (remaining.length === store.profiles.length) {
+                return { ok: false as const, response: NextResponse.json({ error: 'Profile not found' }, { status: 404 }) };
+            }
+
+            const nextActiveId = store.activeProfileId === profileId ? remaining[0].id : store.activeProfileId;
+            const nextStore: RebalanceProfileStore = {
+                activeProfileId: nextActiveId,
+                profiles: remaining
+            };
+
+            await tx.systemSetting.upsert({
+                where: { key: SETTING_KEY },
+                create: {
+                    key: SETTING_KEY,
+                    value: JSON.stringify(nextStore),
+                    description: 'Saved portfolio rebalancer profiles and category targets'
+                },
+                update: {
+                    value: JSON.stringify(nextStore)
+                }
+            });
+
+            const activeProfile = remaining.find((p) => p.id === nextActiveId) || remaining[0];
+            await syncTargetAllocationTx(tx, activeProfile);
+
+            return { ok: true as const, store: nextStore };
         });
 
-        const activeProfile = remaining.find((p) => p.id === nextActiveId) || remaining[0];
-        await syncTargetAllocationTable(activeProfile);
-
-        return NextResponse.json({ success: true, ...nextStore });
+        if (!txResult.ok) return txResult.response;
+        return NextResponse.json({ success: true, ...txResult.store });
     } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : 'Internal Server Error';
         return NextResponse.json({ error: msg }, { status: 500 });

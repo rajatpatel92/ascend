@@ -54,12 +54,22 @@ const prismaMock = {
         findMany: async () => [
             { symbol: 'VFV.TO', targetPercentage: 80, yearlyDriftAdjustment: -1, lastAdjustmentDate: null, createdAt: new Date('2026-01-01') }
         ],
-        deleteMany: (args: unknown) => ({ op: 'deleteMany', args }),
-        upsert: (args: unknown) => ({ op: 'upsert', args })
+        deleteMany: async (args: unknown) => {
+            txOps.push({ op: 'deleteMany', args });
+            return { count: 1 };
+        },
+        upsert: async (args: unknown) => {
+            txOps.push({ op: 'upsert', args });
+            return args;
+        }
     },
-    $transaction: async (ops: unknown[]) => {
-        txOps = ops;
-        return ops;
+    $executeRaw: async () => 1,
+    $transaction: async (input: unknown[] | ((tx: unknown) => Promise<unknown>)) => {
+        if (typeof input === 'function') {
+            return await input(prismaMock);
+        }
+        txOps = input;
+        return input;
     }
 };
 

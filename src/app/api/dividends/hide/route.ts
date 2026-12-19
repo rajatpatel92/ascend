@@ -1,6 +1,14 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { auth } from "@/auth";
+import {
+    checkDemoRateLimit,
+    demoLimitResponse,
+    isDemoMode,
+    validateMaxStringLength,
+} from '@/lib/demo-mode';
+
+const MAX_DEMO_HIDDEN_DIVIDENDS = 100;
 
 export async function POST(request: Request) {
     const session = await auth();
@@ -12,6 +20,8 @@ export async function POST(request: Request) {
     if (userRole !== 'ADMIN' && userRole !== 'EDITOR') {
         return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
+    const rateLimited = checkDemoRateLimit(request, 'dividends-hide', 30, 60_000);
+    if (rateLimited) return rateLimited;
     try {
         const body = await request.json();
         const { symbol, date, amount } = body;
@@ -20,25 +30,71 @@ export async function POST(request: Request) {
             return NextResponse.json({ error: 'Missing symbol or date' }, { status: 400 });
         }
 
-        const d = new Date(date);
-        const hiddenDividend = await prisma.hiddenDividend.upsert({
-            where: {
-                symbol_date: {
-                    symbol,
-                    date: d
-                }
-            },
-            update: {
-                amount: amount ? parseFloat(amount) : undefined
-            },
-            create: {
-                symbol,
-                date: d,
-                amount: amount ? parseFloat(amount) : null
+        if (isDemoMode()) {
+            if (typeof symbol !== 'string' || !symbol.trim() || !validateMaxStringLength(symbol, 32)) {
+                return NextResponse.json({ error: 'Invalid symbol' }, { status: 400 });
             }
+        }
+
+        const safeSymbol = typeof symbol === 'string' ? symbol.trim().toUpperCase() : '';
+        if (!safeSymbol) {
+            return NextResponse.json({ error: 'Invalid symbol' }, { status: 400 });
+        }
+
+        const d = new Date(date);
+        if (Number.isNaN(d.getTime())) {
+            return NextResponse.json({ error: 'Invalid date' }, { status: 400 });
+        }
+
+        let parsedAmount: number | undefined;
+        if (amount !== undefined && amount !== null && amount !== '') {
+            const num = Number(amount);
+            if (!Number.isFinite(num) || num < 0) {
+                return NextResponse.json({ error: 'Invalid amount' }, { status: 400 });
+            }
+            parsedAmount = num;
+        }
+
+        const txRes = await prisma.$transaction(async (tx) => {
+            if (isDemoMode()) {
+                try {
+                    await tx.$executeRaw`SELECT pg_advisory_xact_lock(72839111)`;
+                } catch {
+                    // Ignore for non-Postgres test doubles
+                }
+                const existingCount = await tx.hiddenDividend.count();
+                if (existingCount >= MAX_DEMO_HIDDEN_DIVIDENDS) {
+                    const existing = await tx.hiddenDividend.findUnique({
+                        where: { symbol_date: { symbol: safeSymbol, date: d } },
+                        select: { id: true },
+                    });
+                    if (!existing) {
+                        return { ok: false as const, response: demoLimitResponse('hidden dividends', MAX_DEMO_HIDDEN_DIVIDENDS) };
+                    }
+                }
+            }
+
+            const hiddenDividend = await tx.hiddenDividend.upsert({
+                where: {
+                    symbol_date: {
+                        symbol: safeSymbol,
+                        date: d
+                    }
+                },
+                update: {
+                    amount: parsedAmount
+                },
+                create: {
+                    symbol: safeSymbol,
+                    date: d,
+                    amount: parsedAmount ?? null
+                }
+            });
+            return { ok: true as const, hiddenDividend };
         });
 
-        return NextResponse.json(hiddenDividend);
+        if (!txRes.ok) return txRes.response;
+        return NextResponse.json(txRes.hiddenDividend);
     } catch (error) {
         console.error('Error hiding dividend:', error);
         return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });
@@ -55,18 +111,25 @@ export async function DELETE(request: Request) {
     if (userRole !== 'ADMIN' && userRole !== 'EDITOR') {
         return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
+    const rateLimited = checkDemoRateLimit(request, 'dividends-hide', 30, 60_000);
+    if (rateLimited) return rateLimited;
     try {
         const body = await request.json();
         const { symbol, date } = body;
 
-        if (!symbol || !date) {
+        if (typeof symbol !== 'string' || !symbol.trim() || !date) {
             return NextResponse.json({ error: 'Missing symbol or date' }, { status: 400 });
+        }
+
+        const d = new Date(date);
+        if (Number.isNaN(d.getTime())) {
+            return NextResponse.json({ error: 'Invalid date' }, { status: 400 });
         }
 
         await prisma.hiddenDividend.deleteMany({
             where: {
-                symbol: symbol,
-                date: new Date(date)
+                symbol: symbol.trim().toUpperCase(),
+                date: d
             }
         });
 

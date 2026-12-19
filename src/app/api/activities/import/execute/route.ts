@@ -7,13 +7,28 @@ import { MarketDataService } from '@/lib/market-data';
 import { requireAuth } from '@/lib/api-auth';
 import { invalidatePortfolioMutationCaches } from '@/lib/cache-invalidation';
 import { normalizeActivityType } from '@/lib/activity-helpers';
+import { canonicalizeSymbolInput } from '@/lib/symbol-holdings';
+import {
+    DEMO_ENTITY_LIMITS,
+    checkDemoRateLimit,
+    demoLimitResponse,
+    isDemoMode,
+    validateMaxStringLength,
+} from '@/lib/demo-mode';
+
+const IMPORT_WRITE_LOCK_ID = 72839107;
 
 export async function POST(req: NextRequest) {
     const authResult = await requireAuth(req, ['ADMIN', 'EDITOR'], true);
     if (!authResult.authorized) {
         return authResult.response;
     }
+
+    const rateLimited = checkDemoRateLimit(req, 'activities-import-execute', 10, 60_000);
+    if (rateLimited) return rateLimited;
+
     try {
+        const demo = isDemoMode();
         const body = await req.json();
         const { activities } = body;
 
@@ -21,23 +36,85 @@ export async function POST(req: NextRequest) {
             return NextResponse.json({ error: 'No activities provided' }, { status: 400 });
         }
 
+        const maxRows = demo
+            ? DEMO_ENTITY_LIMITS.maxImportRowsDemo
+            : DEMO_ENTITY_LIMITS.maxImportRowsProd;
+        if (activities.length > maxRows) {
+            return NextResponse.json(
+                { error: `Import exceeds maximum of ${maxRows} activities per request.` },
+                { status: 400 }
+            );
+        }
+
         // 1. Identify unique symbols and ensure Investments exist
         const uniqueSymbols = new Set<string>();
         const normalizedActivities = activities.map((a: any) => {
-            const trimmedSymbol = String(a.Symbol ?? '').trim();
+            const trimmedSymbol = String(a?.Symbol ?? '').trim();
             const amfiCode = trimmedSymbol ? extractAmfiSchemeCode(trimmedSymbol) : null;
             const ulipSfin = !amfiCode && trimmedSymbol ? extractUlipSfinCode(trimmedSymbol) : null;
+            const canonicalSymbol = amfiCode
+                ? formatAmfiSymbol(amfiCode)
+                : ulipSfin
+                  ? formatUlipSymbol(ulipSfin)
+                  : canonicalizeSymbolInput(trimmedSymbol) || trimmedSymbol.toUpperCase();
             return {
                 ...a,
-                Symbol: amfiCode
-                    ? formatAmfiSymbol(amfiCode)
-                    : ulipSfin
-                      ? formatUlipSymbol(ulipSfin)
-                      : trimmedSymbol,
-                Currency: a.Currency ? String(a.Currency).trim().toUpperCase() : a.Currency,
+                Symbol: canonicalSymbol,
+                Currency: a?.Currency ? String(a.Currency).trim().toUpperCase() : a?.Currency,
             };
         });
         normalizedActivities.forEach((a: any) => uniqueSymbols.add(a.Symbol));
+
+        if (demo) {
+            if (uniqueSymbols.size > DEMO_ENTITY_LIMITS.maxImportSymbolsDemo) {
+                return NextResponse.json(
+                    { error: `Demo mode limits imports to ${DEMO_ENTITY_LIMITS.maxImportSymbolsDemo} unique symbols per request.` },
+                    { status: 400 }
+                );
+            }
+            for (const row of normalizedActivities) {
+                if (
+                    !validateMaxStringLength(row.Symbol, 32) ||
+                    !validateMaxStringLength(row.Name) ||
+                    !validateMaxStringLength(row['Investment Type']) ||
+                    !validateMaxStringLength(row.Type) ||
+                    !validateMaxStringLength(row.Currency, 16)
+                ) {
+                    return NextResponse.json(
+                        { error: `Imported fields must be at most ${DEMO_ENTITY_LIMITS.maxStringLength} characters.` },
+                        { status: 400 }
+                    );
+                }
+            }
+            const [activityCount, investmentCount, cachedRows] = await Promise.all([
+                prisma.activity.count(),
+                prisma.investment.count(),
+                prisma.marketDataCache.findMany({
+                    where: { symbol: { in: Array.from(uniqueSymbols) }, price: { gt: 0 } },
+                    select: { symbol: true },
+                }),
+            ]);
+            if (activityCount + normalizedActivities.length > DEMO_ENTITY_LIMITS.maxActivities) {
+                return demoLimitResponse('activities', DEMO_ENTITY_LIMITS.maxActivities);
+            }
+            const cachedSet = new Set(cachedRows.map((c) => c.symbol));
+            const unsupported = Array.from(uniqueSymbols).filter((s) => !cachedSet.has(s));
+            if (unsupported.length > 0) {
+                return NextResponse.json(
+                    {
+                        error: `In demo mode, only pre-loaded catalog symbols can be imported. Unsupported: ${unsupported.slice(0, 5).join(', ')}`,
+                    },
+                    { status: 400 }
+                );
+            }
+            const existingCountForBatch = await prisma.investment.count({
+                where: { symbol: { in: Array.from(uniqueSymbols) } },
+            });
+            const newCount = uniqueSymbols.size - existingCountForBatch;
+            if (investmentCount + newCount > DEMO_ENTITY_LIMITS.maxInvestments) {
+                return demoLimitResponse('investments', DEMO_ENTITY_LIMITS.maxInvestments);
+            }
+        }
 
         const existingInvestments = await prisma.investment.findMany({
             where: {
@@ -61,10 +138,7 @@ export async function POST(req: NextRequest) {
                 let currency = activity.Currency;
 
                 // Fetch metadata if missing OR to verify native currency
-                // We always try to get the native currency to ensure we set up the Investment correctly
-                // even if the user imported it with a different transaction currency (e.g. CAD for a US stock)
                 try {
-                    // 1. Get basic metadata (Name, Type)
                     if (!name) {
                         const searchResults = await MarketDataService.searchSymbols(symbol);
                         const match = searchResults.find(r => r.symbol === symbol) || searchResults[0];
@@ -74,11 +148,8 @@ export async function POST(req: NextRequest) {
                         }
                     }
 
-                    // 2. Get Native Currency (Crucial for conversion logic)
                     const priceData = await MarketDataService.getPrice(symbol);
                     if (priceData && priceData.currency) {
-                        // If we found a native currency, use it!
-                        // This overrides the activity currency for the Investment definition
                         currency = priceData.currency;
                     }
                 } catch (err) {
@@ -87,49 +158,70 @@ export async function POST(req: NextRequest) {
 
                 return {
                     symbol: symbol,
-                    name: name || symbol, // Fallback to symbol
-                    type: type || 'EQUITY', // Default
-                    currencyCode: currency || 'USD' // Default
+                    name: name || symbol,
+                    type: type || 'EQUITY',
+                    currencyCode: currency || 'USD'
                 };
             })());
         }
 
         const newInvestments = await Promise.all(newInvestmentPromises);
 
-        // Ensure currencies exist and bulk create missing investments
-        if (newInvestments.length > 0) {
-            const uniqueCurrencies = Array.from(new Set(newInvestments.map(inv => inv.currencyCode)));
-            await prisma.currency.createMany({
-                data: uniqueCurrencies.map(code => ({
-                    code,
-                    rateToBase: 1.0
-                })),
-                skipDuplicates: true
-            });
-
-            await prisma.investment.createMany({
-                data: newInvestments.map(inv => ({
-                    symbol: inv.symbol,
-                    name: inv.name,
-                    type: inv.type,
-                    currencyCode: inv.currencyCode
-                })),
-                skipDuplicates: true
-            });
-        }
-
-        // Re-fetch all investments to get IDs
-        const allInvestments = await prisma.investment.findMany({
-            where: {
-                symbol: { in: Array.from(uniqueSymbols) }
+        // Ensure currencies exist and bulk create missing investments (demo-locked inside tx)
+        const txSetup = await prisma.$transaction(async (tx) => {
+            if (demo) {
+                try {
+                    await tx.$executeRaw`SELECT pg_advisory_xact_lock(${IMPORT_WRITE_LOCK_ID})`;
+                } catch {
+                    // Ignore for non-Postgres test doubles
+                }
+                const [curActCount, curInvCount] = await Promise.all([
+                    tx.activity.count(),
+                    tx.investment.count(),
+                ]);
+                if (curActCount + normalizedActivities.length > DEMO_ENTITY_LIMITS.maxActivities) {
+                    return { ok: false as const, response: demoLimitResponse('activities', DEMO_ENTITY_LIMITS.maxActivities) };
+                }
+                if (curInvCount + newInvestments.length > DEMO_ENTITY_LIMITS.maxInvestments) {
+                    return { ok: false as const, response: demoLimitResponse('investments', DEMO_ENTITY_LIMITS.maxInvestments) };
+                }
             }
+
+            if (newInvestments.length > 0) {
+                const uniqueCurrencies = Array.from(new Set(newInvestments.map(inv => inv.currencyCode)));
+                await tx.currency.createMany({
+                    data: uniqueCurrencies.map(code => ({
+                        code,
+                        rateToBase: 1.0
+                    })),
+                    skipDuplicates: true
+                });
+
+                await tx.investment.createMany({
+                    data: newInvestments.map(inv => ({
+                        symbol: inv.symbol,
+                        name: inv.name,
+                        type: inv.type,
+                        currencyCode: inv.currencyCode
+                    })),
+                    skipDuplicates: true
+                });
+            }
+
+            const allInvestments = await tx.investment.findMany({
+                where: {
+                    symbol: { in: Array.from(uniqueSymbols) }
+                }
+            });
+            return { ok: true as const, allInvestments };
         });
-        const investmentMap = new Map(allInvestments.map(i => [i.symbol, i]));
+
+        if (!txSetup.ok) return txSetup.response;
+        const investmentMap = new Map(txSetup.allInvestments.map(i => [i.symbol, i]));
 
         // 2. Pre-process Activities (Currency Conversion)
         console.log('Pre-processing activities for currency conversion...');
 
-        // Group FX rate requests by currency pair and date to eliminate duplicate API/throttler calls
         const fxRateRequests = new Map<string, { from: string; to: string; date: Date }>();
 
         for (const activity of normalizedActivities) {
@@ -148,7 +240,6 @@ export async function POST(req: NextRequest) {
             }
         }
 
-        // Batch pre-fetch all unique historical exchange rates in parallel
         const fxRateMap = new Map<string, number | null>();
         await Promise.all(
             Array.from(fxRateRequests.entries()).map(async ([key, req]) => {
@@ -162,7 +253,6 @@ export async function POST(req: NextRequest) {
             })
         );
 
-        // Synchronously map processed activities using pre-fetched rates
         const processedActivities = normalizedActivities.map((activity: any) => {
             const investment = investmentMap.get(activity.Symbol);
             if (!investment) throw new Error(`Investment not found for ${activity.Symbol}`);
@@ -201,32 +291,40 @@ export async function POST(req: NextRequest) {
             };
         });
 
-        // 3. Create Activities
-        const createdResult = await prisma.activity.createMany({
-            data: processedActivities
+        // 3. Create Activities atomically with final demo cap check
+        const createdResult = await prisma.$transaction(async (tx) => {
+            if (demo) {
+                try {
+                    await tx.$executeRaw`SELECT pg_advisory_xact_lock(${IMPORT_WRITE_LOCK_ID})`;
+                } catch {
+                    // Ignore for non-Postgres test doubles
+                }
+                const currentCount = await tx.activity.count();
+                if (currentCount + processedActivities.length > DEMO_ENTITY_LIMITS.maxActivities) {
+                    return { ok: false as const, response: demoLimitResponse('activities', DEMO_ENTITY_LIMITS.maxActivities) };
+                }
+            }
+            const res = await tx.activity.createMany({
+                data: processedActivities
+            });
+            return { ok: true as const, count: res.count };
         });
+
+        if (!createdResult.ok) return createdResult.response;
         invalidatePortfolioMutationCaches();
-        // 3. Trigger Market Data Refresh
-        // Prefetch data so the UI is snappy when the user navigates away
+
+        // 3. Trigger Market Data Refresh (strict no-op in demo mode)
         try {
             console.log(`Prefetching market data for ${uniqueSymbols.size} symbols...`);
             await MarketDataService.refreshMarketData(Array.from(uniqueSymbols));
 
-            // 4. Auto-Detect Splits
-            // We check only the imported symbols to save time
             console.log(`Checking for missing splits for ${uniqueSymbols.size} symbols...`);
-            // We can run this in background or await it. 
-            // Better to await so user knows it's done, but parallelize per symbol.
-            // SplitService.detectAndApply checks history, so it's a bit heavy.
-            // But for a few symbols it's fine.
             const { SplitService } = await import('@/lib/split-detector');
             await Promise.all(Array.from(uniqueSymbols).map(symbol =>
                 SplitService.detectAndApply(symbol)
             ));
-
         } catch (error) {
             console.error('Error post-processing import:', error);
-            // Don't fail the import if refresh/split check fails
         }
 
         return NextResponse.json({
@@ -236,6 +334,6 @@ export async function POST(req: NextRequest) {
 
     } catch (error) {
         console.error('Import execution error:', error);
-        return NextResponse.json({ error: 'Internal Server Error', details: String(error) }, { status: 500 });
+        return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });
     }
 }

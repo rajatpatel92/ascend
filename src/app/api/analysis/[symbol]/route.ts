@@ -12,6 +12,7 @@ import {
 } from '@/lib/dividend-estimator';
 import { parseIsoDateParts } from '@/lib/seasonals';
 import { buildSymbolPositionHistory } from '@/lib/symbol-seasonals';
+import { checkDemoRateLimit } from '@/lib/demo-mode';
 
 function toValidIsoDay(value: unknown): string | null {
     if (!value) return null;
@@ -35,6 +36,9 @@ export const dynamic = 'force-dynamic';
 export async function GET(request: Request, props: { params: Promise<{ symbol: string }> }) {
     const authResult = await requireAuth(request, ['ADMIN', 'EDITOR', 'VIEWER'], true);
     if (!authResult.authorized) return authResult.response;
+
+    const rateLimited = checkDemoRateLimit(request, 'analysis-symbol', 60, 60_000);
+    if (rateLimited) return rateLimited;
 
     const params = await props.params;
     const rawSymbol = params.symbol;

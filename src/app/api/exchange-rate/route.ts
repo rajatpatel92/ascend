@@ -2,10 +2,14 @@ import { NextResponse } from 'next/server';
 import { MarketDataService } from '@/lib/market-data';
 import { requireAuth } from '@/lib/api-auth';
 import { auth } from '@/auth';
+import { checkDemoRateLimit } from '@/lib/demo-mode';
 
 export async function POST(request: Request) {
     const authResult = await requireAuth(request, ['ADMIN', 'EDITOR', 'VIEWER'], true);
     if (!authResult.authorized) return authResult.response;
+
+    const rateLimited = checkDemoRateLimit(request, 'exchange-rate', 60, 60_000);
+    if (rateLimited) return rateLimited;
 
     let body;
     try {
@@ -16,18 +20,14 @@ export async function POST(request: Request) {
 
     const { from, to } = body;
 
-    console.log(`[ExchangeRateAPI] POST Body: ${JSON.stringify(body)}`);
-
     // Basic input validation
-    const isValidCurrency = (val: any) => typeof val === 'string' && /^[A-Z]{3,5}$/.test(val);
+    const isValidCurrency = (val: unknown): val is string => typeof val === 'string' && /^[A-Z]{3,5}$/.test(val);
 
     if (!from || !to) {
-        console.log(`[API Error] MISSING PARAMS in BODY. from: '${from}', to: '${to}'`);
         return NextResponse.json({ error: 'Parameters "from" and "to" are required' }, { status: 400 });
     }
 
     if (!isValidCurrency(from) || !isValidCurrency(to)) {
-        console.log(`[API Error] INVALID PARAMS in BODY. from: '${from}', to: '${to}'`);
         return NextResponse.json({ error: 'Invalid currency format. Must be 3-5 uppercase letters.' }, { status: 400 });
     }
 

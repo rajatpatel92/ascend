@@ -14,6 +14,13 @@ import { resolveIssuerAllocations } from './issuers/index.ts';
 import { extractYahooTopHoldings, sanitizeStoredHoldings } from './issuers/holdings.ts';
 import type { UnderlyingHoldingEntry } from './issuers/types.ts';
 import { inferSingleCountryFromFundName } from './look-through.ts';
+import { isDemoMode } from './demo-mode.ts';
+import {
+    buildUnadjustedDemoHistory,
+    generateDemoIntradaySeries,
+    lookupDemoPriceAtDate,
+    searchDemoCatalog,
+} from '../../prisma/demo-seed-data.ts';
 import {
     extractAmfiSchemeCode,
     fetchAmfiHistory,
@@ -410,6 +417,9 @@ export async function estimateDividendDetails(
     symbol: string,
     options: { rollForwardTo?: Date } = {}
 ): Promise<DividendEstimateDetails | undefined> {
+    if (isDemoMode()) {
+        return undefined;
+    }
     try {
         const endDate = options.rollForwardTo ? new Date(Math.max(Date.now(), options.rollForwardTo.getTime())) : new Date();
         const startDate = new Date(endDate);
@@ -514,6 +524,9 @@ export class MarketDataService {
      * Search for symbols (stocks, ETFs, AMFI Indian mutual funds, and Indian ULIP SFIN funds)
      */
     static async searchSymbols(query: string): Promise<StockSearchResult[]> {
+        if (isDemoMode()) {
+            return searchDemoCatalog(query);
+        }
         const trimmed = typeof query === 'string' ? query.trim() : '';
         if (!trimmed) return [];
 
@@ -709,6 +722,9 @@ export class MarketDataService {
             });
 
             const hasUsableCached = Boolean(cached && cached.price > 0);
+            if (isDemoMode()) {
+                return hasUsableCached ? mapCachedRowToMarketData(cached, includeHoldings) : null;
+            }
             const effectiveTtlMs = getEffectivePriceTtlMs().ttlMs;
             const lastUpdatedMs = cached?.lastUpdated ? new Date(cached.lastUpdated).getTime() : Number.NaN;
             const ageMs = Number.isFinite(lastUpdatedMs) ? (Date.now() - lastUpdatedMs) : Number.POSITIVE_INFINITY;
@@ -1444,6 +1460,16 @@ export class MarketDataService {
             missingHistorySymbols.push(...uniqueSymbols);
         }
 
+        if (isDemoMode()) {
+            for (const sym of missingPriceSymbols) {
+                prices.set(sym, null);
+            }
+            for (const sym of missingHistorySymbols) {
+                histories.set(sym, {});
+            }
+            return { prices, histories, cacheStats };
+        }
+
         if (staleSymbols.length > 0) {
             enqueueBackgroundPriceSync(staleSymbols);
         }
@@ -1485,9 +1511,10 @@ export class MarketDataService {
      */
     static async getExchangeRate(from: string, to: string, forceRefresh = false): Promise<number | null> {
         if (from === to) return 1;
+        const effectiveForceRefresh = isDemoMode() ? false : forceRefresh;
 
         const fxInFlight = getInFlightMap<number | null>('_marketFxInFlight');
-        const key = `${from}->${to}:${Boolean(forceRefresh)}`;
+        const key = `${from}->${to}:${Boolean(effectiveForceRefresh)}`;
         if (fxInFlight.has(key)) {
             return await fxInFlight.get(key)!;
         }
@@ -1513,7 +1540,7 @@ export class MarketDataService {
                 for (const candidate of candidates) {
                     try {
                         const data = await this.getPrice(candidate.symbol, {
-                            forceRefresh,
+                            forceRefresh: effectiveForceRefresh,
                             includeHoldings: false,
                         });
                         if (data?.price && data.price > 0) {
@@ -1527,8 +1554,8 @@ export class MarketDataService {
                 // Cross-currency triangulation fallback via USD (e.g. EUR -> USD -> CAD)
                 if (from !== 'USD' && to !== 'USD') {
                     const [fromUsd, usdTo] = await Promise.all([
-                        this.getExchangeRate(from, 'USD', forceRefresh),
-                        this.getExchangeRate('USD', to, forceRefresh),
+                        this.getExchangeRate(from, 'USD', effectiveForceRefresh),
+                        this.getExchangeRate('USD', to, effectiveForceRefresh),
                     ]);
                     if (fromUsd && fromUsd > 0 && usdTo && usdTo > 0) {
                         return fromUsd * usdTo;
@@ -1550,6 +1577,58 @@ export class MarketDataService {
      */
     static async getHistoricalExchangeRate(from: string, to: string, date: Date): Promise<number | null> {
         if (from === to) return 1;
+
+        if (isDemoMode()) {
+            const gFx = globalThis as typeof globalThis & {
+                _marketDemoFxHistoryCache?: Map<string, { price: number | null; history: Record<string, number> | null }>;
+            };
+            if (!(gFx._marketDemoFxHistoryCache instanceof Map)) {
+                gFx._marketDemoFxHistoryCache = new Map();
+            }
+            const fxCache = gFx._marketDemoFxHistoryCache;
+
+            const readCachedFxAtDate = async (pair: string): Promise<number | null> => {
+                let entry = fxCache.get(pair);
+                if (!entry) {
+                    const row = await readCachedMarketRowSafely(pair);
+                    if (!row) {
+                        return null;
+                    }
+                    entry = {
+                        price: row.price && row.price > 0 ? row.price : null,
+                        history: row.history && typeof row.history === 'object' ? (row.history as Record<string, number>) : null,
+                    };
+                    if (fxCache.size < 64) {
+                        fxCache.set(pair, entry);
+                    }
+                }
+                if (entry.history) {
+                    const hit = lookupDemoPriceAtDate(entry.history, date);
+                    if (hit && hit > 0) return hit;
+                }
+                return entry.price;
+            };
+
+            const directSymbol = from === 'USD' ? `${to}=X` : `${from}${to}=X`;
+            const direct = await readCachedFxAtDate(directSymbol);
+            if (direct && direct > 0) return direct;
+
+            const reverseSymbol = to === 'USD' ? `${from}=X` : `${to}${from}=X`;
+            const reverse = await readCachedFxAtDate(reverseSymbol);
+            if (reverse && reverse > 0) return 1 / reverse;
+
+            if (from !== 'USD' && to !== 'USD') {
+                const [fromUsd, usdTo] = await Promise.all([
+                    this.getHistoricalExchangeRate(from, 'USD', date),
+                    this.getHistoricalExchangeRate('USD', to, date),
+                ]);
+                if (fromUsd && fromUsd > 0 && usdTo && usdTo > 0) {
+                    return fromUsd * usdTo;
+                }
+            }
+
+            return await this.getExchangeRate(from, to, false);
+        }
 
         const dateKey = new Date(date).toISOString().split('T')[0];
         const histFxInFlight = getInFlightMap<number | null>('_marketHistoricalFxInFlight');
@@ -1697,13 +1776,17 @@ export class MarketDataService {
                     select: { history: true },
                 });
 
-                if (!forceRefresh && cached?.history) {
+                if ((!forceRefresh || isDemoMode()) && cached?.history) {
                     if (typeof cached.history === 'object' && cached.history !== null) {
                         const h = cached.history as Record<string, number>;
                         if (Object.keys(h).length > 0) {
                             return h;
                         }
                     }
+                }
+
+                if (isDemoMode()) {
+                    return {};
                 }
 
                 if (isAmfiSymbol(symbol)) {
@@ -1836,6 +1919,14 @@ export class MarketDataService {
             cachedEntry.fromTime <= requestedFromTime + 24 * 60 * 60 * 1000 &&
             Object.keys(cachedEntry.data).length > 0
         ) {
+            if (isDemoMode() && fromDate) {
+                const fromIso = startDate.toISOString().split('T')[0];
+                const filtered: Record<string, number> = {};
+                for (const [d, p] of Object.entries(cachedEntry.data)) {
+                    if (d >= fromIso) filtered[d] = p;
+                }
+                return filtered;
+            }
             return cachedEntry.data;
         }
 
@@ -1848,6 +1939,32 @@ export class MarketDataService {
 
         const promise = (async (): Promise<Record<string, number>> => {
             try {
+                if (isDemoMode()) {
+                    const cached = await readCachedMarketRowSafely(symbol);
+                    if (cached?.history && typeof cached.history === 'object') {
+                        const seedNow = cached.historyUpdatedAt ?? cached.marketTime ?? cached.lastUpdated ?? new Date();
+                        const unadjusted = buildUnadjustedDemoHistory(
+                            symbol,
+                            cached.history as Record<string, number>,
+                            new Date(seedNow)
+                        );
+                        const fromIso = startDate.toISOString().split('T')[0];
+                        const filtered: Record<string, number> = {};
+                        for (const [d, p] of Object.entries(unadjusted)) {
+                            if (d >= fromIso) filtered[d] = p;
+                        }
+                        if (Object.keys(filtered).length > 0) {
+                            this.dailyUnadjustedCache.set(symbol, {
+                                data: unadjusted,
+                                fromTime: 0,
+                                timestamp: Date.now(),
+                            });
+                            return filtered;
+                        }
+                    }
+                    return {};
+                }
+
                 if (isAmfiSymbol(symbol)) {
                     const schemeCode = extractAmfiSchemeCode(symbol);
                     if (!schemeCode) {
@@ -1975,6 +2092,7 @@ export class MarketDataService {
      * Coalesced via singleflight and throttled through apiThrottler.
      */
     static async refreshMarketData(symbols: string | string[]): Promise<void> {
+        if (isDemoMode()) return;
         const symbolList = Array.isArray(symbols)
             ? Array.from(new Set(symbols.map((s) => canonicalizeMarketSymbol(s)).filter(Boolean)))
             : (symbols ? [canonicalizeMarketSymbol(symbols)].filter(Boolean) : []);
@@ -2469,6 +2587,7 @@ export class MarketDataService {
      * never fire duplicate Yahoo quote requests.
      */
     static async refreshPriceOnly(symbols: string | string[]): Promise<number> {
+        if (isDemoMode()) return 0;
         const rawList = Array.isArray(symbols) ? symbols : [symbols];
         const symbolList = Array.from(
             new Set(
@@ -2859,6 +2978,16 @@ export class MarketDataService {
 
         if (cached && (now - cached.timestamp < this.INTRADAY_TTL)) {
             return cached.data;
+        }
+
+        if (isDemoMode()) {
+            const row = await readCachedMarketRowSafely(symbol);
+            if (!row || !row.price || row.price <= 0) {
+                return [];
+            }
+            const data = generateDemoIntradaySeries(symbol, row.price, row.change || 0);
+            this.intradayCache.set(symbol, { data, timestamp: Date.now() });
+            return data;
         }
 
         const inFlightMap = getInFlightMap<{ date: string, value: number }[]>('_marketIntradayInFlight');

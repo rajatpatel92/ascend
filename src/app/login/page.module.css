@@ -121,3 +121,142 @@
     text-align: center;
     margin-top: 0.5rem;
 }
+
+.demoCard {
+    padding: 0.9rem;
+    border-radius: 0.75rem;
+    border: 1px solid var(--primary-border, rgba(59, 130, 246, 0.35));
+    background: var(--primary-soft, rgba(59, 130, 246, 0.08));
+    margin-bottom: 1.25rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+}
+
+.demoHeader {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+}
+
+.demoBadge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: var(--text-primary);
+}
+
+.demoDot {
+    width: 0.45rem;
+    height: 0.45rem;
+    border-radius: 9999px;
+    background: #10b981;
+}
+
+.demoResetText {
+    font-size: 0.72rem;
+    color: var(--text-secondary);
+}
+
+.demoCredRow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.45rem 0.6rem;
+    border-radius: 0.5rem;
+    border: 1px solid var(--card-border);
+    background: var(--background);
+}
+
+.demoCredMeta {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.demoCredLabel {
+    font-size: 0.68rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-secondary);
+}
+
+.demoCredValue {
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.demoCopyBtn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.3rem 0.55rem;
+    border-radius: 0.4rem;
+    border: 1px solid var(--card-border);
+    background: var(--card-bg);
+    color: var(--text-secondary);
+    font-size: 0.72rem;
+    font-weight: 600;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+.demoCopyBtn:hover {
+    color: var(--text-primary);
+    border-color: var(--primary);
+}
+
+.demoFillBtn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4rem;
+    padding: 0.5rem 0.75rem;
+    border-radius: 0.5rem;
+    border: 1px solid var(--primary-border, rgba(59, 130, 246, 0.45));
+    background: var(--card-bg);
+    color: var(--primary);
+    font-size: 0.8125rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.demoFillBtn:hover {
+    background: var(--primary);
+    color: var(--on-primary, #ffffff);
+}
+
+.demoDisclaimer {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.35rem;
+    margin: 0;
+    font-size: 0.72rem;
+    line-height: 1.4;
+    color: var(--text-secondary);
+}
+
+.demoFooterLink {
+    margin: 1rem 0 0;
+    text-align: center;
+    font-size: 0.78rem;
+    color: var(--text-secondary);
+}
+
+.demoFooterLink a {
+    color: var(--primary);
+    font-weight: 600;
+    text-decoration: none;
+}
+
+.demoFooterLink a:hover {
+    text-decoration: underline;
+}

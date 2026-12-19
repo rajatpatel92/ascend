@@ -5,6 +5,11 @@ import { MarketDataService } from '@/lib/market-data';
 import { auth } from '@/auth';
 import { isSplitActivityType } from '@/lib/activity-helpers';
 import { validateImportRows, type ExistingSymbolActivityHint } from '@/lib/activity-import';
+import {
+    DEMO_ENTITY_LIMITS,
+    checkDemoRateLimit,
+    isDemoMode,
+} from '@/lib/demo-mode';
 
 export async function POST(req: NextRequest) {
     const session = await auth();
@@ -12,18 +17,34 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
+    const rateLimited = checkDemoRateLimit(req, 'activities-import-validate', 10, 60_000);
+    if (rateLimited) return rateLimited;
+
     try {
         const body = await req.json();
         const { csvContent } = body;
 
-        if (!csvContent) {
+        if (!csvContent || typeof csvContent !== 'string') {
             return NextResponse.json({ error: 'No CSV content provided' }, { status: 400 });
         }
 
-        // Parse CSV
+        const demo = isDemoMode();
+        const maxRows = demo
+            ? DEMO_ENTITY_LIMITS.maxImportRowsDemo
+            : DEMO_ENTITY_LIMITS.maxImportRowsProd;
+
+        if (demo && csvContent.length > 65_536) {
+            return NextResponse.json(
+                { error: 'Demo mode limits CSV imports to 64 KB per request.' },
+                { status: 400 }
+            );
+        }
+
+        // Parse CSV (bounded preview avoids materializing huge payloads in memory)
         const parseResult = Papa.parse(csvContent, {
             header: true,
             skipEmptyLines: true,
+            preview: maxRows + 1,
             transformHeader: (h) => h.trim() // Handle potential whitespace in headers
         });
 
@@ -36,6 +57,21 @@ export async function POST(req: NextRequest) {
 
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const rows = parseResult.data as any[];
+        if (rows.length > maxRows) {
+            return NextResponse.json(
+                { error: `CSV import exceeds maximum of ${maxRows} rows per request.` },
+                { status: 400 }
+            );
+        }
+
+        // Validate Symbols
+        const uniqueSymbols = Array.from(new Set(rows.map(r => r.Symbol?.toString().trim()).filter(s => s)));
+        if (isDemoMode() && uniqueSymbols.length > DEMO_ENTITY_LIMITS.maxImportSymbolsDemo) {
+            return NextResponse.json(
+                { error: `Demo mode limits CSV imports to ${DEMO_ENTITY_LIMITS.maxImportSymbolsDemo} unique symbols per request.` },
+                { status: 400 }
+            );
+        }
 
         // Fetch reference data for validation in parallel
         const [accounts, platforms] = await Promise.all([
@@ -43,8 +79,6 @@ export async function POST(req: NextRequest) {
             prisma.platform.findMany()
         ]);
 
-        // Validate Symbols
-        const uniqueSymbols = Array.from(new Set(rows.map(r => r.Symbol?.toString().trim()).filter(s => s)));
         const invalidSymbols = new Set<string>();
 
         await Promise.all(uniqueSymbols.map(async (symbol) => {

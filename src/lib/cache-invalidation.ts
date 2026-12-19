@@ -20,6 +20,7 @@ interface GlobalCacheStores {
     _ownerSnapshotCache?: Map<string, unknown>;
     _marketIntradayCache?: Map<string, unknown>;
     _marketDailyUnadjustedCache?: Map<string, unknown>;
+    _marketDemoFxHistoryCache?: Map<string, unknown>;
 }
 
 function getCacheStore(): CacheVersionState {
@@ -91,6 +92,10 @@ export function invalidateMarketCaches(options: InvalidateMarketCachesOptions = 
         } else {
             g._marketDailyUnadjustedCache.clear();
         }
+    }
+
+    if (options.clearDailyUnadjusted && g._marketDemoFxHistoryCache instanceof Map) {
+        g._marketDemoFxHistoryCache.clear();
     }
 
     return store;

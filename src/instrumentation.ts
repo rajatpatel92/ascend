@@ -10,6 +10,42 @@ export async function register() {
 
         // eslint-disable-next-line @typescript-eslint/no-require-imports
         const cron = require('node-cron');
+        const { getDemoResetIntervalHours, isDemoMode } = await import('@/lib/demo-mode');
+
+        if (isDemoMode()) {
+            const { resetDemoDatabase } = await import('@/lib/demo-reset');
+            const intervalHours = getDemoResetIntervalHours();
+            const schedule = intervalHours === 1 ? '0 * * * *' : `0 */${intervalHours} * * *`;
+
+            console.log(
+                `[Instrumentation] DEMO_MODE=true: external market sync disabled; scheduling DB reset (${schedule}).`
+            );
+
+            cron.schedule(
+                schedule,
+                async () => {
+                    console.log('[Cron:DemoReset] Triggering scheduled demo database reset...');
+                    try {
+                        await resetDemoDatabase({ onlyIfEmpty: false });
+                    } catch (e) {
+                        console.error('[Cron:DemoReset] Failed scheduled demo reset:', e);
+                    }
+                },
+                { timezone: 'UTC' }
+            );
+
+            // Warm reset status & ensure DB is populated if container started against an empty DB
+            const demoWarmupTimer = setTimeout(async () => {
+                try {
+                    await resetDemoDatabase({ onlyIfEmpty: true });
+                } catch (e) {
+                    console.error('[Startup:Demo] Demo database warm-up failed:', e);
+                }
+            }, 2000);
+            if (typeof demoWarmupTimer.unref === 'function') demoWarmupTimer.unref();
+            return;
+        }
+
         const { runIncrementalSync, runFullMarketSync } = await import('@/lib/market-sync');
 
         console.log('[Instrumentation] Initializing in-process market sync schedules...');

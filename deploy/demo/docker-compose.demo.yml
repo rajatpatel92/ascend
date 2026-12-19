@@ -1,0 +1,161 @@
+services:
+  ascend-demo-app:
+    image: rajatpatel7/ascend:latest
+    container_name: ascend-demo-app
+    restart: unless-stopped
+    user: "1001:1001"
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,noexec,nosuid,nodev
+      - /app/.next/cache:size=32m,noexec,nosuid,nodev
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    cpus: "1.0"
+    mem_limit: "768m"
+    memswap_limit: "768m"
+    pids_limit: 128
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    environment:
+      - NODE_ENV=production
+      - NODE_OPTIONS=--max-old-space-size=384
+      - CHECKPOINT_DISABLE=1
+      - PRISMA_HIDE_UPDATE_MESSAGE=true
+      - DEMO_MODE=true
+      - DEMO_USERNAME=${DEMO_USERNAME:-demo}
+      - DEMO_PASSWORD=${DEMO_PASSWORD:-AscendDemo2026!}
+      - DEMO_RESET_INTERVAL_HOURS=${DEMO_RESET_INTERVAL_HOURS:-1}
+      - DEMO_WEBSITE_URL=${DEMO_WEBSITE_URL:-https://ascend.air0.net}
+      - TRUST_CF_HEADERS=true
+      - DATABASE_URL=postgresql://${POSTGRES_USER:?POSTGRES_USER must be set}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@ascend-demo-db:5432/${POSTGRES_DB:?POSTGRES_DB must be set}?connection_limit=12&pool_timeout=10
+      - NEXTAUTH_URL=${NEXTAUTH_URL:-https://ascend-demo.air0.net}
+      - NEXTAUTH_SECRET=${NEXTAUTH_SECRET:?NEXTAUTH_SECRET must be set}
+      - AUTH_TRUST_HOST=true
+      - ALLOWED_DOMAINS=${ALLOWED_DOMAINS:-ascend-demo.air0.net}
+      - NEXT_TELEMETRY_DISABLED=1
+    depends_on:
+      ascend-demo-db:
+        condition: service_healthy
+    networks:
+      - ascend-demo-internal
+      - traefik
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=traefik"
+
+      # Service definition (no host ports published)
+      - "traefik.http.services.ascend-demo.loadbalancer.server.port=3000"
+
+      # --- Middlewares (scoped strictly to ascend-demo) ---
+      - "traefik.http.middlewares.ascend-demo-ratelimit.ratelimit.average=20"
+      - "traefik.http.middlewares.ascend-demo-ratelimit.ratelimit.burst=40"
+      - "traefik.http.middlewares.ascend-demo-ratelimit.ratelimit.period=1s"
+      - "traefik.http.middlewares.ascend-demo-ratelimit.ratelimit.sourcecriterion.requestheadername=CF-Connecting-IP"
+
+      - "traefik.http.middlewares.ascend-demo-auth-ratelimit.ratelimit.average=10"
+      - "traefik.http.middlewares.ascend-demo-auth-ratelimit.ratelimit.burst=15"
+      - "traefik.http.middlewares.ascend-demo-auth-ratelimit.ratelimit.period=1m"
+      - "traefik.http.middlewares.ascend-demo-auth-ratelimit.ratelimit.sourcecriterion.requestheadername=CF-Connecting-IP"
+
+      - "traefik.http.middlewares.ascend-demo-inflight.inflightreq.amount=15"
+      - "traefik.http.middlewares.ascend-demo-inflight.inflightreq.sourcecriterion.requestheadername=CF-Connecting-IP"
+
+      - "traefik.http.middlewares.ascend-demo-bodylimit.buffering.maxrequestbodybytes=524288"
+      - "traefik.http.middlewares.ascend-demo-bodylimit.buffering.memrequestbodybytes=524288"
+      # Optional on Traefik >= 3.8.0 only (causes parse errors on older v2/v3 builds):
+      # - "traefik.http.middlewares.ascend-demo-bodylimit.buffering.disableresponsebuffer=true"
+
+      - "traefik.http.middlewares.ascend-demo-headers.headers.customresponseheaders.X-Robots-Tag=noindex, nofollow, noarchive"
+      - "traefik.http.middlewares.ascend-demo-headers.headers.stsSeconds=31536000"
+      - "traefik.http.middlewares.ascend-demo-headers.headers.stsIncludeSubdomains=true"
+      - "traefik.http.middlewares.ascend-demo-headers.headers.frameDeny=true"
+      - "traefik.http.middlewares.ascend-demo-headers.headers.contentTypeNosniff=true"
+      - "traefik.http.middlewares.ascend-demo-headers.headers.referrerPolicy=strict-origin-when-cross-origin"
+
+      # RFC 5737 TEST-NET-1 guaranteed deny -> returns 403 for /api/cron/*
+      - "traefik.http.middlewares.ascend-demo-deny.ipallowlist.sourcerange=192.0.2.1/32"
+
+      # --- Routers (adjust entrypoint name to match your Traefik config, e.g. web or websecure) ---
+      # 1. Highest priority: hard-block /api/cron/* and /api/market-data/logs at the proxy
+      - "traefik.http.routers.ascend-demo-block.rule=Host(`ascend-demo.air0.net`) && (PathPrefix(`/api/cron`) || PathPrefix(`/api/market-data/logs`))"
+      - "traefik.http.routers.ascend-demo-block.entrypoints=web"
+      - "traefik.http.routers.ascend-demo-block.priority=200"
+      - "traefik.http.routers.ascend-demo-block.middlewares=ascend-demo-headers,ascend-demo-deny"
+      - "traefik.http.routers.ascend-demo-block.service=ascend-demo"
+
+      # 2. Strict rate limit on auth, import, dividend scan, and refresh routes
+      - "traefik.http.routers.ascend-demo-strict.rule=Host(`ascend-demo.air0.net`) && (PathPrefix(`/api/auth`) || PathPrefix(`/api/activities/import`) || PathPrefix(`/api/dividends/scan`) || PathPrefix(`/api/market-data/refresh`))"
+      - "traefik.http.routers.ascend-demo-strict.entrypoints=web"
+      - "traefik.http.routers.ascend-demo-strict.priority=150"
+      - "traefik.http.routers.ascend-demo-strict.middlewares=ascend-demo-headers,ascend-demo-bodylimit,ascend-demo-inflight,ascend-demo-auth-ratelimit"
+      - "traefik.http.routers.ascend-demo-strict.service=ascend-demo"
+
+      # 3. Default router for ascend-demo.air0.net
+      - "traefik.http.routers.ascend-demo.rule=Host(`ascend-demo.air0.net`)"
+      - "traefik.http.routers.ascend-demo.entrypoints=web"
+      - "traefik.http.routers.ascend-demo.priority=100"
+      - "traefik.http.routers.ascend-demo.middlewares=ascend-demo-headers,ascend-demo-bodylimit,ascend-demo-inflight,ascend-demo-ratelimit"
+      - "traefik.http.routers.ascend-demo.service=ascend-demo"
+
+  ascend-demo-db:
+    image: postgres:15-alpine
+    container_name: ascend-demo-db
+    restart: unless-stopped
+    command:
+      - "postgres"
+      - "-c"
+      - "max_connections=25"
+      - "-c"
+      - "shared_buffers=64MB"
+      - "-c"
+      - "min_wal_size=32MB"
+      - "-c"
+      - "max_wal_size=64MB"
+      - "-c"
+      - "work_mem=2MB"
+      - "-c"
+      - "statement_timeout=10000"
+      - "-c"
+      - "idle_in_transaction_session_timeout=15000"
+      - "-c"
+      - "temp_file_limit=64MB"
+    environment:
+      - POSTGRES_USER=${POSTGRES_USER:?POSTGRES_USER must be set}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+      - POSTGRES_DB=${POSTGRES_DB:?POSTGRES_DB must be set}
+    tmpfs:
+      # Ephemeral in-memory Postgres: fast resets, zero disk wear, disk-fill DoS impossible.
+      # If host RAM is tight, replace with a small named volume instead.
+      - /var/lib/postgresql/data:size=192m,uid=70,gid=70,mode=0700
+      - /tmp:size=32m,noexec,nosuid,nodev
+      - /run/postgresql:size=16m,uid=70,gid=70,mode=0775
+    security_opt:
+      - no-new-privileges:true
+    cpus: "0.5"
+    mem_limit: "768m"
+    memswap_limit: "768m"
+    pids_limit: 64
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - ascend-demo-internal
+
+networks:
+  ascend-demo-internal:
+    driver: bridge
+    internal: true
+  traefik:
+    external: true

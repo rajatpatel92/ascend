@@ -1,0 +1,166 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { register } from 'node:module';
+
+register(
+    'data:text/javascript,' +
+        encodeURIComponent(`
+export async function resolve(specifier, context, nextResolve) {
+  if (specifier === "@prisma/client") {
+    return {
+      shortCircuit: true,
+      url: "data:text/javascript," + encodeURIComponent("export class PrismaClient { constructor() { this.marketDataCache = { findUnique: async () => null, findMany: async () => [], upsert: async () => {}, updateMany: async () => {} }; this.investment = { findMany: async () => [] }; this.activityType = { findUnique: async () => null }; this.$transaction = async () => {}; } }")
+    };
+  }
+  if (specifier === "yahoo-finance2") {
+    return {
+      shortCircuit: true,
+      url: "data:text/javascript," + encodeURIComponent("export default class YahooFinance { constructor() {} async quote() { throw new Error('EGRESS_BLOCKED:quote'); } async quoteSummary() { throw new Error('EGRESS_BLOCKED:quoteSummary'); } async chart() { throw new Error('EGRESS_BLOCKED:chart'); } async search() { throw new Error('EGRESS_BLOCKED:search'); } async historical() { throw new Error('EGRESS_BLOCKED:historical'); } }")
+    };
+  }
+  return nextResolve(specifier, context);
+}
+`)
+);
+
+const { prisma } = await import('./prisma.ts');
+const { MarketDataService, estimateDividendDetails } = await import('./market-data.ts');
+const { SplitService } = await import('./split-detector.ts');
+const { resetSyncStateForTests } = await import('./sync-state.ts');
+
+test('Zero-egress DEMO_MODE guarantees', async (t) => {
+    const originalDemoMode = process.env.DEMO_MODE;
+    const originalFetch = globalThis.fetch;
+    const originalFindUnique = prisma.marketDataCache.findUnique;
+    const originalFindMany = prisma.marketDataCache.findMany;
+    let fetchCalls = 0;
+
+    t.beforeEach(() => {
+        process.env.DEMO_MODE = 'true';
+        resetSyncStateForTests();
+        fetchCalls = 0;
+        globalThis.fetch = (async () => {
+            fetchCalls += 1;
+            throw new Error('EGRESS_BLOCKED:fetch');
+        }) as typeof fetch;
+    });
+
+    t.afterEach(() => {
+        globalThis.fetch = originalFetch;
+        prisma.marketDataCache.findUnique = originalFindUnique;
+        prisma.marketDataCache.findMany = originalFindMany;
+        if (originalDemoMode === undefined) delete process.env.DEMO_MODE;
+        else process.env.DEMO_MODE = originalDemoMode;
+    });
+
+    await t.test('searchSymbols serves from local demo catalog without network calls', async () => {
+        const res = await MarketDataService.searchSymbols('microsoft');
+        assert.ok(res.some((r) => r.symbol === 'MSFT'));
+        assert.equal(fetchCalls, 0);
+    });
+
+    await t.test('getPrice returns cached row or null strictly without background sync', async () => {
+        prisma.marketDataCache.findUnique = (async ({ where }: { where: { symbol: string } }) => {
+            if (where.symbol === 'MSFT') {
+                return {
+                    symbol: 'MSFT',
+                    price: 448.3,
+                    change: 5.0,
+                    changePercent: 1.13,
+                    currency: 'USD',
+                    lastUpdated: new Date(0), // Intentionally ancient to verify TTL is ignored in demo mode
+                    marketTime: new Date('2026-12-18T16:00:00Z'),
+                };
+            }
+            return null;
+        }) as unknown as typeof prisma.marketDataCache.findUnique;
+
+        const hit = await MarketDataService.getPrice('MSFT', { forceRefresh: true, mode: 'blocking' });
+        assert.ok(hit);
+        assert.equal(hit.price, 448.3);
+
+        const miss = await MarketDataService.getPrice('FAKEUNKNOWN999');
+        assert.equal(miss, null);
+        assert.equal(fetchCalls, 0);
+    });
+
+    await t.test('getPortfolioBatch returns cached rows and null/empty for misses without egress', async () => {
+        prisma.marketDataCache.findMany = (async () => [
+            {
+                symbol: 'AAPL',
+                price: 242.65,
+                change: 1.35,
+                changePercent: 0.56,
+                currency: 'USD',
+                lastUpdated: new Date(0),
+                marketTime: new Date('2026-12-18T16:00:00Z'),
+                history: { '2026-12-18': 242.65 },
+            },
+        ]) as unknown as typeof prisma.marketDataCache.findMany;
+
+        const batch = await MarketDataService.getPortfolioBatch(['AAPL', 'MISSING']);
+        assert.equal(batch.prices.get('AAPL')?.price, 242.65);
+        assert.equal(batch.prices.get('MISSING'), null);
+        assert.deepEqual(batch.histories.get('MISSING'), {});
+        assert.equal(fetchCalls, 0);
+    });
+
+    await t.test('getHistoricalExchangeRate, getHistoricalPrices, getDailyHistory, and getIntradayPrices stay cache-only', async () => {
+        prisma.marketDataCache.findUnique = (async ({ where }: { where: { symbol: string } }) => {
+            if (where.symbol === 'CAD=X') {
+                return {
+                    symbol: 'CAD=X',
+                    price: 1.39,
+                    change: 0,
+                    changePercent: 0,
+                    currency: 'CAD',
+                    history: { '2026-01-02': 1.35, '2026-12-18': 1.39 },
+                };
+            }
+            if (where.symbol === 'MSFT') {
+                return {
+                    symbol: 'MSFT',
+                    price: 448.3,
+                    change: 5.05,
+                    changePercent: 1.14,
+                    currency: 'USD',
+                    history: { '2026-12-17': 443.25, '2026-12-18': 448.3 },
+                };
+            }
+            return null;
+        }) as unknown as typeof prisma.marketDataCache.findUnique;
+
+        const fxHist = await MarketDataService.getHistoricalExchangeRate('USD', 'CAD', new Date('2026-06-01T00:00:00Z'));
+        assert.equal(fxHist, 1.35);
+
+        const fxMissing = await MarketDataService.getHistoricalExchangeRate('USD', 'ZZZ', new Date('2026-06-01T00:00:00Z'));
+        assert.equal(fxMissing, null);
+
+        const histMiss = await MarketDataService.getHistoricalPrices('NOPE', true);
+        assert.deepEqual(histMiss, {});
+
+        const dailyMiss = await MarketDataService.getDailyHistory('NOPE', new Date('2026-01-01T00:00:00Z'), true);
+        assert.deepEqual(dailyMiss, {});
+
+        const intraday = await MarketDataService.getIntradayPrices('MSFT');
+        assert.equal(intraday.length, 27);
+        assert.equal(intraday[intraday.length - 1].value, 448.3);
+
+        const intradayMiss = await MarketDataService.getIntradayPrices('NOPE');
+        assert.deepEqual(intradayMiss, []);
+
+        assert.equal(fetchCalls, 0);
+    });
+
+    await t.test('refresh, dividend estimator, and split detector are strict no-ops in demo mode', async () => {
+        await MarketDataService.refreshMarketData(['AAPL', 'MSFT']);
+        const updated = await MarketDataService.refreshPriceOnly(['AAPL', 'MSFT']);
+        assert.equal(updated, 0);
+
+        const div = await estimateDividendDetails('AAPL');
+        assert.equal(div, undefined);
+
+        await SplitService.detectAndApply('NVDA');
+        assert.equal(fetchCalls, 0);
+    });
+});

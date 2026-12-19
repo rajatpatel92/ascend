@@ -10,10 +10,20 @@ import {
     parseStrictNumber,
     validateHoldingForActivity,
 } from '@/lib/symbol-holdings';
+import {
+    DEMO_ENTITY_LIMITS,
+    checkDemoRateLimit,
+    demoLimitResponse,
+    isDemoMode,
+    validateMaxStringLength,
+} from '@/lib/demo-mode';
 
 export async function POST(request: Request) {
     const authResult = await requireAuth(request, ['ADMIN', 'EDITOR'], true);
     if (!authResult.authorized) return authResult.response;
+
+    const rateLimited = checkDemoRateLimit(request, 'dividends-batch-add', 20, 60_000);
+    if (rateLimited) return rateLimited;
 
     try {
         const body = await request.json();
@@ -23,8 +33,25 @@ export async function POST(request: Request) {
             return NextResponse.json({ error: 'Invalid input' }, { status: 400 });
         }
 
+        if (isDemoMode() && dividends.length > DEMO_ENTITY_LIMITS.maxDividendsBatchDemo) {
+            return NextResponse.json(
+                { error: `Demo mode limits batch dividend additions to ${DEMO_ENTITY_LIMITS.maxDividendsBatchDemo} rows per request.` },
+                { status: 400 }
+            );
+        }
+
         const results = [];
-        const activitiesToCreate = [];
+        const activitiesToCreate: Array<{
+            investmentId: string;
+            type: string;
+            date: Date;
+            quantity: number;
+            price: number;
+            fee: number;
+            currency: string;
+            accountId: string;
+            platformId: string;
+        }> = [];
 
         // 1. Collect Unique Keys for Bulk Queries
         const uniqueSymbols = [
@@ -103,6 +130,11 @@ export async function POST(request: Request) {
                     typeof div?.currency === 'string' && div.currency.trim()
                         ? div.currency.trim().toUpperCase()
                         : investment.currencyCode;
+
+                if (isDemoMode() && !validateMaxStringLength(currency, 16)) {
+                    results.push({ symbol: div?.symbol, status: 'error', message: 'Invalid currency code' });
+                    continue;
+                }
 
                 if (!parsedDate || parsedQty === null || parsedQty <= 0 || parsedRate === null || parsedRate < 0) {
                     results.push({ symbol: div?.symbol, status: 'error', message: 'Invalid dividend fields' });
@@ -211,9 +243,24 @@ export async function POST(request: Request) {
 
         // 5. Bulk Create Activities
         if (activitiesToCreate.length > 0) {
-            await prisma.activity.createMany({
-                data: activitiesToCreate
+            const txRes = await prisma.$transaction(async (tx) => {
+                if (isDemoMode()) {
+                    try {
+                        await tx.$executeRaw`SELECT pg_advisory_xact_lock(72839107)`;
+                    } catch {
+                        // Ignore for non-Postgres test doubles
+                    }
+                    const activityCount = await tx.activity.count();
+                    if (activityCount + activitiesToCreate.length > DEMO_ENTITY_LIMITS.maxActivities) {
+                        return { ok: false as const, response: demoLimitResponse('activities', DEMO_ENTITY_LIMITS.maxActivities) };
+                    }
+                }
+                await tx.activity.createMany({
+                    data: activitiesToCreate
+                });
+                return { ok: true as const };
             });
+            if (!txRes.ok) return txRes.response;
             invalidatePortfolioMutationCaches();
         }
 

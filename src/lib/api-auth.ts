@@ -1,6 +1,7 @@
 import { auth } from '@/auth';
 import { NextResponse } from 'next/server';
 import crypto from 'crypto';
+import { isDemoMode } from './demo-mode.ts';
 
 export type UserRole = 'ADMIN' | 'EDITOR' | 'VIEWER';
 
@@ -35,8 +36,10 @@ export function safeCompare(a: string | null | undefined, b: string | null | und
 
 /**
  * Verifies if an incoming API key matches the configured MCP_API_KEY using constant-time comparison.
+ * Always disabled in DEMO_MODE.
  */
 export function isValidApiKey(apiKey: string | null | undefined): boolean {
+    if (isDemoMode()) return false;
     const configuredKey = process.env.MCP_API_KEY;
     if (!configuredKey || !apiKey) return false;
     return safeCompare(apiKey.trim(), configuredKey.trim());
@@ -44,8 +47,10 @@ export function isValidApiKey(apiKey: string | null | undefined): boolean {
 
 /**
  * Verifies if an incoming secret matches CRON_SECRET using constant-time comparison.
+ * Always disabled in DEMO_MODE.
  */
 export function isValidCronSecret(secret: string | null | undefined): boolean {
+    if (isDemoMode()) return false;
     const configuredSecret = process.env.CRON_SECRET;
     if (!configuredSecret || !secret) return false;
     return safeCompare(secret.trim(), configuredSecret.trim());

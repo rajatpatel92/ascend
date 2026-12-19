@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/api-auth';
 import { formatSyncRunLogText, getLastFullSyncLogSnapshot } from '@/lib/sync-state';
+import { demoForbiddenResponse, isDemoMode } from '@/lib/demo-mode';
 
 export const dynamic = 'force-dynamic';
 
@@ -19,6 +20,9 @@ function buildLogFilename(isoTimestamp: string): string {
 }
 
 export async function GET(request: Request) {
+    if (isDemoMode()) {
+        return demoForbiddenResponse('Sync log downloads are disabled in demo mode.');
+    }
     const authResult = await requireAuth(request, ['ADMIN'], true);
     if (!authResult.authorized) {
         return authResult.response;

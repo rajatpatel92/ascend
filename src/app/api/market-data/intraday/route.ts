@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { MarketDataService } from '@/lib/market-data';
 import { auth } from '@/auth';
+import { checkDemoRateLimit } from '@/lib/demo-mode';
 
 export const dynamic = 'force-dynamic';
 
@@ -9,6 +10,9 @@ export async function GET(request: Request) {
     if (!session) {
         return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
+
+    const rateLimited = checkDemoRateLimit(request, 'market-intraday', 60, 60_000);
+    if (rateLimited) return rateLimited;
 
     const { searchParams } = new URL(request.url);
     const symbol = searchParams.get('symbol');
