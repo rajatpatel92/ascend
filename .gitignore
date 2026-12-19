@@ -55,3 +55,6 @@ public/workbox-*.js.map
 ascend.code-workspace
 .agent/
 *.log
+
+# internal deployment configs
+/deploy/
