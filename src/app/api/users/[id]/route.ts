@@ -4,11 +4,15 @@ import { prisma } from "@/lib/prisma";
 import { invalidatePortfolioMutationCaches } from "@/lib/cache-invalidation";
 import { NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
+import { demoForbiddenResponse, isDemoMode } from "@/lib/demo-mode";
 
 export async function DELETE(
     req: Request,
     { params }: { params: Promise<{ id: string }> }
 ) {
+    if (isDemoMode()) {
+        return demoForbiddenResponse("Deleting users is disabled in demo mode.");
+    }
     const session = await auth();
     if (!session || (session.user as any).role !== 'ADMIN') {
         return new NextResponse("Unauthorized", { status: 401 });
@@ -38,6 +42,9 @@ export async function PUT(
     req: Request,
     { params }: { params: Promise<{ id: string }> }
 ) {
+    if (isDemoMode()) {
+        return demoForbiddenResponse("Modifying users or passwords is disabled in demo mode.");
+    }
     const session = await auth();
     const { id } = await params;
 

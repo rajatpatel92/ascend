@@ -4,12 +4,16 @@ import { prisma } from "@/lib/prisma";
 import { invalidatePortfolioMutationCaches } from "@/lib/cache-invalidation";
 import { NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
+import { checkDemoRateLimit, demoForbiddenResponse, isDemoMode } from "@/lib/demo-mode";
 
 export async function GET(req: Request) {
     const session = await auth();
     if (!session) {
         return new NextResponse("Unauthorized", { status: 401 });
     }
+
+    const rateLimited = checkDemoRateLimit(req, 'users-read', 60, 60_000);
+    if (rateLimited) return rateLimited;
 
     const userRole = (session.user as any).role;
     const userId = session.user?.id;
@@ -41,6 +45,9 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
+    if (isDemoMode()) {
+        return demoForbiddenResponse("Creating users is disabled in demo mode.");
+    }
     const session = await auth();
     if (!session || (session.user as any).role !== 'ADMIN') {
         return new NextResponse("Unauthorized", { status: 401 });

@@ -13,12 +13,22 @@ import {
     requiresExistingHolding,
     validateHoldingForActivity,
 } from '@/lib/symbol-holdings';
+import {
+    DEMO_ENTITY_LIMITS,
+    checkDemoRateLimit,
+    demoLimitResponse,
+    isDemoMode,
+    validateMaxStringLength,
+} from '@/lib/demo-mode';
 
 export async function POST(request: Request) {
     const authResult = await requireAuth(request, ['ADMIN', 'EDITOR'], true);
     if (!authResult.authorized) {
         return authResult.response;
     }
+
+    const rateLimited = checkDemoRateLimit(request, 'activities-write', 60, 60_000);
+    if (rateLimited) return rateLimited;
 
     try {
         const body = await request.json();
@@ -55,6 +65,19 @@ export async function POST(request: Request) {
                 return NextResponse.json({ error: 'Invalid investment type' }, { status: 400 });
             }
             providedInvestmentType = body.investmentType.trim() || undefined;
+        }
+
+        if (
+            isDemoMode() &&
+            (!validateMaxStringLength(providedName) ||
+                !validateMaxStringLength(providedInvestmentType) ||
+                !validateMaxStringLength(normalizedType) ||
+                !validateMaxStringLength(normalizedCurrency, 16))
+        ) {
+            return NextResponse.json(
+                { error: `Activity fields must be at most ${DEMO_ENTITY_LIMITS.maxStringLength} characters.` },
+                { status: 400 }
+            );
         }
 
         if (
@@ -110,6 +133,21 @@ export async function POST(request: Request) {
             select: { id: true },
         });
 
+        if (isDemoMode() && !existingInvestment) {
+            const cachedSymbol = await prisma.marketDataCache.findUnique({
+                where: { symbol: canonicalSymbol },
+                select: { symbol: true, price: true },
+            });
+            if (!cachedSymbol || cachedSymbol.price <= 0) {
+                return NextResponse.json(
+                    {
+                        error: 'In demo mode, please choose a symbol from the pre-loaded demo catalog (search for tickers like AAPL, GOOGL, AMZN, VOO, QQQ, XEQT.TO, etc.).',
+                    },
+                    { status: 400 }
+                );
+            }
+        }
+
         // Pre-fetch market data outside the DB transaction only for new investments on non-holding-required types
         const marketData =
             !existingInvestment && !requiresExistingHolding(normalizedType)
@@ -117,9 +155,36 @@ export async function POST(request: Request) {
                 : null;
 
         const txResult = await prisma.$transaction(async (tx) => {
+            if (isDemoMode()) {
+                try {
+                    await tx.$executeRaw`SELECT pg_advisory_xact_lock(72839107)`;
+                } catch {
+                    // Ignore for non-Postgres test doubles
+                }
+                const activityCount = await tx.activity.count();
+                if (activityCount >= DEMO_ENTITY_LIMITS.maxActivities) {
+                    return {
+                        ok: false as const,
+                        status: 429,
+                        error: (await demoLimitResponse('activities', DEMO_ENTITY_LIMITS.maxActivities).json()).error as string,
+                    };
+                }
+            }
+
             let investment = await tx.investment.findUnique({
                 where: { symbol: canonicalSymbol },
             });
+
+            if (isDemoMode() && !investment) {
+                const investmentCount = await tx.investment.count();
+                if (investmentCount >= DEMO_ENTITY_LIMITS.maxInvestments) {
+                    return {
+                        ok: false as const,
+                        status: 429,
+                        error: (await demoLimitResponse('investments', DEMO_ENTITY_LIMITS.maxInvestments).json()).error as string,
+                    };
+                }
+            }
 
             if (requiresExistingHolding(normalizedType)) {
                 if (!investment) {
@@ -258,6 +323,9 @@ export async function GET(request: Request) {
     if (!authResult.authorized) {
         return authResult.response;
     }
+
+    const rateLimited = checkDemoRateLimit(request, 'activities-read', 60, 60_000);
+    if (rateLimited) return rateLimited;
 
     try {
         const { searchParams } = new URL(request.url);

@@ -2,12 +2,16 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/api-auth';
 import { auth } from '@/auth';
+import { checkDemoRateLimit } from '@/lib/demo-mode';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(request: Request) {
     const authResult = await requireAuth(request, ['ADMIN', 'EDITOR', 'VIEWER'], true);
     if (!authResult.authorized) return authResult.response;
+
+    const rateLimited = checkDemoRateLimit(request, 'investments-read', 60, 60_000);
+    if (rateLimited) return rateLimited;
 
     try {
         const { searchParams } = new URL(request.url);

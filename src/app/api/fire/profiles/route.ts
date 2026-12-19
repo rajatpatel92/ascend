@@ -8,11 +8,19 @@ import {
     type FireProfile,
     type FireProfileStore
 } from '@/lib/fire-profiles';
+import {
+    DEMO_ENTITY_LIMITS,
+    checkDemoRateLimit,
+    demoLimitResponse,
+    isDemoMode,
+} from '@/lib/demo-mode';
 
 const SETTING_KEY = 'fire_profiles_v1';
+const FIRE_WRITE_LOCK_ID = 72839106;
 
-async function readOrSeedStore(seedCurrency = 'CAD'): Promise<FireProfileStore> {
-    const existing = await prisma.systemSetting.findUnique({
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function readOrSeedStore(seedCurrency = 'CAD', client: any = prisma): Promise<FireProfileStore> {
+    const existing = await client.systemSetting.findUnique({
         where: { key: SETTING_KEY }
     });
 
@@ -49,6 +57,9 @@ export async function GET(request: Request) {
     const authResult = await requireAuth(request, ['ADMIN', 'EDITOR', 'VIEWER'], true);
     if (!authResult.authorized) return authResult.response;
 
+    const rateLimited = checkDemoRateLimit(request, 'fire-profiles-read', 60, 60_000);
+    if (rateLimited) return rateLimited;
+
     try {
         const { searchParams } = new URL(request.url);
         const seedCurrency = normalizeFireCurrency(searchParams.get('currency'));
@@ -64,7 +75,11 @@ export async function POST(request: Request) {
     const authResult = await requireAuth(request, ['ADMIN', 'EDITOR'], true);
     if (!authResult.authorized) return authResult.response;
 
+    const rateLimited = checkDemoRateLimit(request, 'fire-profiles-write', 30, 60_000);
+    if (rateLimited) return rateLimited;
+
     try {
+        const demo = isDemoMode();
         const body = (await request.json()) as {
             activeProfileId?: string;
             profile?: Partial<FireProfile>;
@@ -75,49 +90,66 @@ export async function POST(request: Request) {
         const seedCurrency = normalizeFireCurrency(
             body.profile?.currency ?? body.currency
         );
-        const store = await readOrSeedStore(seedCurrency);
-        const nextProfiles = [...store.profiles];
-        let nextActiveId = body.activeProfileId || store.activeProfileId;
 
-        if (!body.activateOnly && body.profile && typeof body.profile === 'object') {
-            const incoming = sanitizeFireProfile(body.profile, seedCurrency);
-            const idx = nextProfiles.findIndex((p) => p.id === incoming.id);
-            if (idx >= 0) {
-                nextProfiles[idx] = incoming;
-            } else {
-                nextProfiles.push(incoming);
+        const txResult = await prisma.$transaction(async (tx) => {
+            if (demo) {
+                try {
+                    await tx.$executeRaw`SELECT pg_advisory_xact_lock(${FIRE_WRITE_LOCK_ID})`;
+                } catch {
+                    // Ignore for non-Postgres test doubles
+                }
             }
-            nextActiveId = incoming.id;
-        } else if (body.activateOnly && body.activeProfileId) {
-            const exists = nextProfiles.some((p) => p.id === body.activeProfileId);
-            if (!exists) {
-                return NextResponse.json({ error: 'Profile not found' }, { status: 404 });
+
+            const store = await readOrSeedStore(seedCurrency, tx);
+            const nextProfiles = [...store.profiles];
+            let nextActiveId = body.activeProfileId || store.activeProfileId;
+
+            if (!body.activateOnly && body.profile && typeof body.profile === 'object') {
+                const incoming = sanitizeFireProfile(body.profile, seedCurrency);
+                const idx = nextProfiles.findIndex((p) => p.id === incoming.id);
+                if (idx >= 0) {
+                    nextProfiles[idx] = incoming;
+                } else {
+                    if (demo && nextProfiles.length >= DEMO_ENTITY_LIMITS.maxFireProfiles) {
+                        return { ok: false as const, response: demoLimitResponse('FIRE profiles', DEMO_ENTITY_LIMITS.maxFireProfiles) };
+                    }
+                    nextProfiles.push(incoming);
+                }
+                nextActiveId = incoming.id;
+            } else if (body.activateOnly && body.activeProfileId) {
+                const exists = nextProfiles.some((p) => p.id === body.activeProfileId);
+                if (!exists) {
+                    return { ok: false as const, response: NextResponse.json({ error: 'Profile not found' }, { status: 404 }) };
+                }
             }
-        }
 
-        const activeProfile = nextProfiles.find((p) => p.id === nextActiveId) || nextProfiles[0];
-        if (!activeProfile) {
-            return NextResponse.json({ error: 'No active profile available' }, { status: 400 });
-        }
-
-        const nextStore: FireProfileStore = {
-            activeProfileId: activeProfile.id,
-            profiles: nextProfiles
-        };
-
-        await prisma.systemSetting.upsert({
-            where: { key: SETTING_KEY },
-            create: {
-                key: SETTING_KEY,
-                value: JSON.stringify(nextStore),
-                description: 'Saved FIRE independence planner simulation profiles'
-            },
-            update: {
-                value: JSON.stringify(nextStore)
+            const activeProfile = nextProfiles.find((p) => p.id === nextActiveId) || nextProfiles[0];
+            if (!activeProfile) {
+                return { ok: false as const, response: NextResponse.json({ error: 'No active profile available' }, { status: 400 }) };
             }
+
+            const nextStore: FireProfileStore = {
+                activeProfileId: activeProfile.id,
+                profiles: nextProfiles
+            };
+
+            await tx.systemSetting.upsert({
+                where: { key: SETTING_KEY },
+                create: {
+                    key: SETTING_KEY,
+                    value: JSON.stringify(nextStore),
+                    description: 'Saved FIRE independence planner simulation profiles'
+                },
+                update: {
+                    value: JSON.stringify(nextStore)
+                }
+            });
+
+            return { ok: true as const, store: nextStore };
         });
 
-        return NextResponse.json({ success: true, ...nextStore });
+        if (!txResult.ok) return txResult.response;
+        return NextResponse.json({ success: true, ...txResult.store });
     } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : 'Internal Server Error';
         return NextResponse.json({ error: msg }, { status: 500 });
@@ -128,6 +160,9 @@ export async function DELETE(request: Request) {
     const authResult = await requireAuth(request, ['ADMIN', 'EDITOR'], true);
     if (!authResult.authorized) return authResult.response;
 
+    const rateLimited = checkDemoRateLimit(request, 'fire-profiles-write', 30, 60_000);
+    if (rateLimited) return rateLimited;
+
     try {
         const { searchParams } = new URL(request.url);
         const profileId = searchParams.get('id')?.trim();
@@ -135,35 +170,48 @@ export async function DELETE(request: Request) {
             return NextResponse.json({ error: 'Profile id is required' }, { status: 400 });
         }
 
-        const store = await readOrSeedStore();
-        if (store.profiles.length <= 1) {
-            return NextResponse.json({ error: 'Cannot delete the last remaining profile' }, { status: 400 });
-        }
-
-        const remaining = store.profiles.filter((p) => p.id !== profileId);
-        if (remaining.length === store.profiles.length) {
-            return NextResponse.json({ error: 'Profile not found' }, { status: 404 });
-        }
-
-        const nextActiveId = store.activeProfileId === profileId ? remaining[0].id : store.activeProfileId;
-        const nextStore: FireProfileStore = {
-            activeProfileId: nextActiveId,
-            profiles: remaining
-        };
-
-        await prisma.systemSetting.upsert({
-            where: { key: SETTING_KEY },
-            create: {
-                key: SETTING_KEY,
-                value: JSON.stringify(nextStore),
-                description: 'Saved FIRE independence planner simulation profiles'
-            },
-            update: {
-                value: JSON.stringify(nextStore)
+        const txResult = await prisma.$transaction(async (tx) => {
+            if (isDemoMode()) {
+                try {
+                    await tx.$executeRaw`SELECT pg_advisory_xact_lock(${FIRE_WRITE_LOCK_ID})`;
+                } catch {
+                    // Ignore for non-Postgres test doubles
+                }
             }
+
+            const store = await readOrSeedStore('CAD', tx);
+            if (store.profiles.length <= 1) {
+                return { ok: false as const, response: NextResponse.json({ error: 'Cannot delete the last remaining profile' }, { status: 400 }) };
+            }
+
+            const remaining = store.profiles.filter((p) => p.id !== profileId);
+            if (remaining.length === store.profiles.length) {
+                return { ok: false as const, response: NextResponse.json({ error: 'Profile not found' }, { status: 404 }) };
+            }
+
+            const nextActiveId = store.activeProfileId === profileId ? remaining[0].id : store.activeProfileId;
+            const nextStore: FireProfileStore = {
+                activeProfileId: nextActiveId,
+                profiles: remaining
+            };
+
+            await tx.systemSetting.upsert({
+                where: { key: SETTING_KEY },
+                create: {
+                    key: SETTING_KEY,
+                    value: JSON.stringify(nextStore),
+                    description: 'Saved FIRE independence planner simulation profiles'
+                },
+                update: {
+                    value: JSON.stringify(nextStore)
+                }
+            });
+
+            return { ok: true as const, store: nextStore };
         });
 
-        return NextResponse.json({ success: true, ...nextStore });
+        if (!txResult.ok) return txResult.response;
+        return NextResponse.json({ success: true, ...txResult.store });
     } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : 'Internal Server Error';
         return NextResponse.json({ error: msg }, { status: 500 });

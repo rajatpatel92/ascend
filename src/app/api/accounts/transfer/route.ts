@@ -3,26 +3,43 @@ import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/api-auth';
 import { invalidatePortfolioMutationCaches } from '@/lib/cache-invalidation';
 import { buildBehaviorMap } from '@/lib/activity-helpers';
+import {
+    DEMO_ENTITY_LIMITS,
+    checkDemoRateLimit,
+    demoLimitResponse,
+    isDemoMode,
+} from '@/lib/demo-mode';
 
 export async function POST(request: Request) {
     const authResult = await requireAuth(request, ['ADMIN', 'EDITOR'], true);
     if (!authResult.authorized) return authResult.response;
 
+    const rateLimited = checkDemoRateLimit(request, 'accounts-transfer', 30, 60_000);
+    if (rateLimited) return rateLimited;
+
     try {
         const body = await request.json();
         const { sourceAccountId, destinationAccountId } = body;
 
-        if (!sourceAccountId || !destinationAccountId) {
+        if (
+            typeof sourceAccountId !== 'string' ||
+            typeof destinationAccountId !== 'string' ||
+            !sourceAccountId.trim() ||
+            !destinationAccountId.trim()
+        ) {
             return NextResponse.json({ error: 'Source and Destination accounts are required' }, { status: 400 });
         }
 
-        if (sourceAccountId === destinationAccountId) {
+        const safeSourceId = sourceAccountId.trim();
+        const safeDestId = destinationAccountId.trim();
+
+        if (safeSourceId === safeDestId) {
             return NextResponse.json({ error: 'Source and Destination accounts cannot be the same' }, { status: 400 });
         }
 
         // 1. Fetch all activities for the source account
         const sourceActivities = await prisma.activity.findMany({
-            where: { accountId: sourceAccountId },
+            where: { accountId: safeSourceId },
             include: { investment: true, platform: true }
         });
 
@@ -83,7 +100,7 @@ export async function POST(request: Request) {
 
         // Fetch destination account to get its platformId so we can correctly set it for TRANSFER_IN
         const destinationAccount = await prisma.account.findUnique({
-            where: { id: destinationAccountId }
+            where: { id: safeDestId }
         });
 
         if (!destinationAccount) {
@@ -105,11 +122,9 @@ export async function POST(request: Request) {
         const now = new Date();
 
         for (const [, holding] of Array.from(holdingsMap.entries())) {
-            // Because of floating point math, ensure quantity > a very small epsilon
             if (holding.quantity > 0.000001) {
                 const averageCost = holding.quantity > 0 ? (holding.costBasis / holding.quantity) : 0;
 
-                // Transfer Out
                 transferActivitiesToCreate.push({
                     investmentId: holding.investmentId,
                     type: 'TRANSFER_OUT',
@@ -119,10 +134,9 @@ export async function POST(request: Request) {
                     fee: 0,
                     currency: holding.currency,
                     platformId: holding.platformId,
-                    accountId: sourceAccountId
+                    accountId: safeSourceId
                 });
 
-                // Transfer In
                 transferActivitiesToCreate.push({
                     investmentId: holding.investmentId,
                     type: 'TRANSFER_IN',
@@ -132,7 +146,7 @@ export async function POST(request: Request) {
                     fee: 0,
                     currency: holding.currency,
                     platformId: destinationAccount.platformId,
-                    accountId: destinationAccountId
+                    accountId: safeDestId
                 });
             }
         }
@@ -141,19 +155,34 @@ export async function POST(request: Request) {
             return NextResponse.json({ error: 'No positive holdings found to transfer' }, { status: 400 });
         }
 
-        // 5. Save all new activities in a transaction
-        await prisma.$transaction(async (tx) => {
+        // 5. Save all new activities in a transaction (with atomic demo cap check)
+        const txRes = await prisma.$transaction(async (tx) => {
+            if (isDemoMode()) {
+                try {
+                    await tx.$executeRaw`SELECT pg_advisory_xact_lock(72839107)`;
+                } catch {
+                    // Ignore for non-Postgres test doubles
+                }
+                const existingActivities = await tx.activity.count();
+                if (existingActivities + transferActivitiesToCreate.length > DEMO_ENTITY_LIMITS.maxActivities) {
+                    return { ok: false as const, response: demoLimitResponse('activities', DEMO_ENTITY_LIMITS.maxActivities) };
+                }
+            }
+
             await tx.activity.createMany({
                 data: transferActivitiesToCreate
             });
 
             if (body.deactivateSourceAccount === true) {
                 await tx.account.update({
-                    where: { id: sourceAccountId },
+                    where: { id: safeSourceId },
                     data: { isActive: false }
                 });
             }
+            return { ok: true as const };
         });
+
+        if (!txRes.ok) return txRes.response;
 
         invalidatePortfolioMutationCaches();
 

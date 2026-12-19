@@ -1,0 +1,52 @@
+.banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    padding: 0.55rem 0.9rem;
+    margin-bottom: 0.85rem;
+    border-radius: 0.65rem;
+    border: 1px solid var(--primary-border, rgba(59, 130, 246, 0.35));
+    background: var(--primary-soft, rgba(59, 130, 246, 0.08));
+    color: var(--text-primary);
+    font-size: 0.8125rem;
+}
+
+.left {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    min-width: 0;
+}
+
+.dot {
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 9999px;
+    background: #10b981;
+    flex-shrink: 0;
+}
+
+.strong {
+    font-weight: 600;
+}
+
+.muted {
+    color: var(--text-secondary);
+}
+
+.link {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    font-weight: 600;
+    color: var(--primary);
+    text-decoration: none;
+    white-space: nowrap;
+}
+
+.link:hover {
+    text-decoration: underline;
+}

@@ -14,6 +14,7 @@ import {
     type OwnerSnapshotResponse,
     type SnapshotPoint,
 } from '@/lib/owner-snapshot';
+import { checkDemoRateLimit } from '@/lib/demo-mode';
 
 export const dynamic = 'force-dynamic';
 
@@ -40,6 +41,9 @@ export async function GET(request: Request) {
     if (!authResult.authorized) {
         return authResult.response;
     }
+
+    const rateLimited = checkDemoRateLimit(request, 'portfolio-owner-snapshot', 60, 60_000);
+    if (rateLimited) return rateLimited;
 
     try {
         const { searchParams } = new URL(request.url);

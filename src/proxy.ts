@@ -3,13 +3,14 @@ import NextAuth from 'next-auth';
 import { authConfig } from './auth.config';
 import { hasSessionCookieName } from './lib/auth-session';
 import { buildProxyLoginRedirectUrl, checkAllowedDomain } from './lib/proxy-helpers';
+import { isDemoMode } from './lib/demo-mode';
 
 const { auth } = NextAuth(authConfig);
 
 const authProxy = auth((req) => {
     const pathname = req.nextUrl.pathname;
 
-    if (pathname.startsWith('/api/auth') || pathname === '/login' || pathname.startsWith('/login/')) {
+    if (pathname.startsWith('/api/auth') || pathname === '/login' || pathname.startsWith('/login/') || pathname === '/robots.txt') {
         return NextResponse.next();
     }
 
@@ -24,7 +25,7 @@ const authProxy = auth((req) => {
     return NextResponse.next();
 });
 
-export default function proxy(req: NextRequest, event: unknown) {
+export default async function proxy(req: NextRequest, event: unknown) {
     const domainCheck = checkAllowedDomain(
         req.headers.get('host'),
         process.env.ALLOWED_DOMAINS
@@ -35,7 +36,22 @@ export default function proxy(req: NextRequest, event: unknown) {
         return new NextResponse(`Forbidden: Unauthorized Domain (${domainCheck.hostname})`, { status: 403 });
     }
 
-    return (authProxy as (req: NextRequest, event: unknown) => Response | Promise<Response>)(req, event);
+    const res = await (authProxy as (req: NextRequest, event: unknown) => Response | Promise<Response>)(req, event);
+    if (isDemoMode() && res instanceof Response) {
+        try {
+            res.headers.set('X-Robots-Tag', 'noindex, nofollow, noarchive');
+            return res;
+        } catch {
+            const headers = new Headers(res.headers);
+            headers.set('X-Robots-Tag', 'noindex, nofollow, noarchive');
+            return new Response(res.body, {
+                status: res.status,
+                statusText: res.statusText,
+                headers,
+            });
+        }
+    }
+    return res;
 }
 
 export const config = {

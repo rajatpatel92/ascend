@@ -6,6 +6,13 @@ import { extractUlipSfinCode, formatUlipSymbol } from '@/lib/ulip';
 import { auth } from '@/auth';
 import { requireAuth } from '@/lib/api-auth';
 import { invalidatePortfolioMutationCaches } from '@/lib/cache-invalidation';
+import {
+    DEMO_ENTITY_LIMITS,
+    checkDemoRateLimit,
+    demoLimitResponse,
+    isDemoMode,
+    validateMaxStringLength,
+} from '@/lib/demo-mode';
 
 export async function GET() {
     const session = await auth();
@@ -29,6 +36,9 @@ export async function POST(req: Request) {
         return authResult.response;
     }
 
+    const rateLimited = checkDemoRateLimit(req, 'benchmarks-write', 20, 60_000);
+    if (rateLimited) return rateLimited;
+
     try {
         const body = await req.json();
         const { symbol: rawSymbol, name } = body;
@@ -41,21 +51,58 @@ export async function POST(req: Request) {
               ? formatUlipSymbol(ulipSfin)
               : trimmedSymbol;
 
-        if (!symbol || !name) {
+        if (!symbol || typeof name !== 'string' || !name.trim()) {
             return NextResponse.json({ error: 'Symbol and Name are required' }, { status: 400 });
         }
 
-        const benchmark = await prisma.benchmark.create({
-            data: {
-                symbol,
-                name,
-                isSystem: false
+        const safeName = name.trim();
+
+        if (isDemoMode()) {
+            if (!validateMaxStringLength(name) || !validateMaxStringLength(symbol, 32)) {
+                return NextResponse.json(
+                    { error: `Benchmark name must be at most ${DEMO_ENTITY_LIMITS.maxStringLength} characters.` },
+                    { status: 400 }
+                );
             }
+            const cached = await prisma.marketDataCache.findUnique({
+                where: { symbol },
+                select: { symbol: true, price: true },
+            });
+            if (!cached || cached.price <= 0) {
+                return NextResponse.json(
+                    { error: 'In demo mode, please choose a benchmark symbol from the pre-loaded demo catalog.' },
+                    { status: 400 }
+                );
+            }
+        }
+
+        const txRes = await prisma.$transaction(async (tx) => {
+            if (isDemoMode()) {
+                try {
+                    await tx.$executeRaw`SELECT pg_advisory_xact_lock(72839110)`;
+                } catch {
+                    // Ignore for non-Postgres test doubles
+                }
+                const count = await tx.benchmark.count();
+                if (count >= DEMO_ENTITY_LIMITS.maxBenchmarks) {
+                    return { ok: false as const, response: demoLimitResponse('benchmarks', DEMO_ENTITY_LIMITS.maxBenchmarks) };
+                }
+            }
+            const benchmark = await tx.benchmark.create({
+                data: {
+                    symbol,
+                    name: safeName,
+                    isSystem: false
+                }
+            });
+            return { ok: true as const, benchmark };
         });
+
+        if (!txRes.ok) return txRes.response;
 
         invalidatePortfolioMutationCaches();
 
-        return NextResponse.json(benchmark);
+        return NextResponse.json(txRes.benchmark);
     } catch (error) {
         return NextResponse.json({ error: 'Failed to create benchmark' }, { status: 500 });
     }

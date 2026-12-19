@@ -2,6 +2,12 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/api-auth';
 import { invalidatePortfolioMutationCaches } from '@/lib/cache-invalidation';
+import {
+    DEMO_ENTITY_LIMITS,
+    checkDemoRateLimit,
+    isDemoMode,
+    validateMaxStringLength,
+} from '@/lib/demo-mode';
 
 export async function PUT(
     request: Request,
@@ -12,11 +18,24 @@ export async function PUT(
         return authResult.response;
     }
 
+    const rateLimited = checkDemoRateLimit(request, 'platforms-write', 60, 60_000);
+    if (rateLimited) return rateLimited;
+
     try {
         const { id } = await params;
         const { name, currency } = await request.json();
 
         if (!name) return NextResponse.json({ error: 'Name is required' }, { status: 400 });
+
+        if (
+            isDemoMode() &&
+            (!validateMaxStringLength(name) || !validateMaxStringLength(currency, 16))
+        ) {
+            return NextResponse.json(
+                { error: `Platform fields must be at most ${DEMO_ENTITY_LIMITS.maxStringLength} characters.` },
+                { status: 400 }
+            );
+        }
 
         const slug = name.toLowerCase().replace(/\s+/g, '-');
 
@@ -40,6 +59,9 @@ export async function DELETE(
     if (!authResult.authorized) {
         return authResult.response;
     }
+
+    const rateLimited = checkDemoRateLimit(request, 'platforms-write', 30, 60_000);
+    if (rateLimited) return rateLimited;
 
     try {
         const { id } = await params;

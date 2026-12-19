@@ -8,6 +8,7 @@ import Sidebar from '@/components/Sidebar';
 import MobileBottomNav from '@/components/MobileBottomNav';
 import PullToRefreshIndicator from '@/components/PullToRefreshIndicator';
 import OfflineBanner from '@/components/OfflineBanner';
+import DemoBanner from '@/components/DemoBanner';
 import UnauthorizedGate from '@/components/UnauthorizedGate';
 import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { canUseQuickAdd } from '@/lib/mobile-nav';
@@ -40,11 +41,15 @@ interface MarketRefreshPayload {
 interface DashboardShellProps {
     children: React.ReactNode;
     initialAuthenticated?: boolean;
+    demoMode?: boolean;
+    demoWebsiteUrl?: string;
 }
 
 export default function DashboardShell({
     children,
     initialAuthenticated = false,
+    demoMode = false,
+    demoWebsiteUrl = 'https://ascend.air0.net',
 }: Readonly<DashboardShellProps>) {
     const pathname = usePathname();
     const { data: session, status, update } = useSession();
@@ -275,6 +280,7 @@ export default function DashboardShell({
                     state={pullState}
                     feedbackMessage={feedbackMessage}
                 />
+                <DemoBanner enabled={demoMode} websiteUrl={demoWebsiteUrl} />
                 <OfflineBanner />
                 {children}
             </main>

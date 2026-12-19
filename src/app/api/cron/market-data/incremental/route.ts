@@ -2,11 +2,15 @@ import { NextResponse } from 'next/server';
 import { auth } from '@/auth';
 import { isValidCronSecret } from '@/lib/api-auth';
 import { runIncrementalSync } from '@/lib/market-sync';
+import { demoForbiddenResponse, isDemoMode } from '@/lib/demo-mode';
 
 export const maxDuration = 30;
 export const dynamic = 'force-dynamic';
 
 export async function GET(request: Request) {
+    if (isDemoMode()) {
+        return demoForbiddenResponse('Cron endpoints are disabled in demo mode.');
+    }
     const { searchParams } = new URL(request.url);
     const key = searchParams.get('key');
     const bearerToken = request.headers.get('authorization')?.replace(/^Bearer\s+/i, '');

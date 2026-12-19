@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { isValidCronSecret, requireAuth } from '@/lib/api-auth';
 import { auth } from '@/auth';
+import { demoForbiddenResponse, isDemoMode } from '@/lib/demo-mode';
 
 export const dynamic = 'force-dynamic';
 
@@ -74,6 +75,9 @@ async function runGlidePathAdjustment(options: { dryRun: boolean; forceOneYearSt
 }
 
 export async function GET(request: Request) {
+    if (isDemoMode()) {
+        return demoForbiddenResponse('Cron endpoints are disabled in demo mode.');
+    }
     const bearerToken = request.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
     const headerKey = request.headers.get('x-cron-secret') || bearerToken;
     const session = await auth();
@@ -94,6 +98,9 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+    if (isDemoMode()) {
+        return demoForbiddenResponse('Cron endpoints are disabled in demo mode.');
+    }
     const authResult = await requireAuth(request, ['ADMIN', 'EDITOR'], true);
     if (!authResult.authorized) return authResult.response;
 

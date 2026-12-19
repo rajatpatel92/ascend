@@ -3,6 +3,7 @@ import { auth } from "@/auth";
 import DashboardShell from "@/components/DashboardShell";
 import UnauthorizedGate from "@/components/UnauthorizedGate";
 import { hasSessionCookieName } from "@/lib/auth-session";
+import { getDemoPublicConfig } from "@/lib/demo-mode";
 
 export default async function DashboardLayout({
     children,
@@ -10,6 +11,7 @@ export default async function DashboardLayout({
     children: React.ReactNode;
 }>) {
     const session = await auth();
+    const demoConfig = getDemoPublicConfig();
 
     if (!session?.user) {
         const cookieStore = await cookies();
@@ -19,5 +21,13 @@ export default async function DashboardLayout({
         return <UnauthorizedGate reason={hasSessionCookie ? "expired" : "unauthorized"} />;
     }
 
-    return <DashboardShell initialAuthenticated>{children}</DashboardShell>;
+    return (
+        <DashboardShell
+            initialAuthenticated
+            demoMode={demoConfig.enabled}
+            demoWebsiteUrl={demoConfig.websiteUrl}
+        >
+            {children}
+        </DashboardShell>
+    );
 }

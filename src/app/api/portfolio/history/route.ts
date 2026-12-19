@@ -7,6 +7,7 @@ import { auth } from '@/auth';
 import { requireAuth } from '@/lib/api-auth';
 import { PortfolioAnalytics } from '@/lib/portfolio-analytics';
 import { getCacheVersions } from '@/lib/cache-invalidation';
+import { checkDemoRateLimit } from '@/lib/demo-mode';
 
 export const dynamic = 'force-dynamic';
 
@@ -43,6 +44,9 @@ export async function GET(request: Request) {
     if (!authResult.authorized) {
         return authResult.response;
     }
+
+    const rateLimited = checkDemoRateLimit(request, 'portfolio-history-read', 60, 60_000);
+    if (rateLimited) return rateLimited;
 
 
 

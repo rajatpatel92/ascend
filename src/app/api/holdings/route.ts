@@ -4,6 +4,7 @@ import { requireAuth } from '@/lib/api-auth';
 
 import { buildBehaviorMap } from '@/lib/activity-helpers';
 import { canonicalizeSymbolInput, computeSymbolHoldings } from '@/lib/symbol-holdings';
+import { checkDemoRateLimit } from '@/lib/demo-mode';
 
 export const dynamic = 'force-dynamic';
 
@@ -12,6 +13,9 @@ export async function GET(request: Request) {
     if (!authResult.authorized) {
         return authResult.response;
     }
+
+    const rateLimited = checkDemoRateLimit(request, 'holdings-read', 60, 60_000);
+    if (rateLimited) return rateLimited;
 
     try {
         const { searchParams } = new URL(request.url);

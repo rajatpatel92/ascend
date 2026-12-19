@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { auth } from '@/auth';
 import { requireAuth } from '@/lib/api-auth';
 import { invalidatePortfolioMutationCaches } from '@/lib/cache-invalidation';
+import { DEMO_ENTITY_LIMITS, checkDemoRateLimit, isDemoMode } from '@/lib/demo-mode';
 
 export async function POST(req: Request) {
     const authResult = await requireAuth(req, ['ADMIN', 'EDITOR'], true);
@@ -11,11 +12,21 @@ export async function POST(req: Request) {
         return authResult.response;
     }
 
+    const rateLimited = checkDemoRateLimit(req, 'activities-batch-delete', 30, 60_000);
+    if (rateLimited) return rateLimited;
+
     try {
         const { ids } = await req.json();
 
         if (!Array.isArray(ids) || ids.length === 0) {
             return NextResponse.json({ error: 'Invalid input' }, { status: 400 });
+        }
+
+        if (isDemoMode() && ids.length > DEMO_ENTITY_LIMITS.maxBatchIdsDemo) {
+            return NextResponse.json(
+                { error: `Demo mode limits batch delete to ${DEMO_ENTITY_LIMITS.maxBatchIdsDemo} activities per request.` },
+                { status: 400 }
+            );
         }
 
         // Verify ownership of all activities before deleting

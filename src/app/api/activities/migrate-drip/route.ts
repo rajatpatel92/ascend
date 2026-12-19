@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/api-auth';
 import { invalidatePortfolioMutationCaches } from '@/lib/cache-invalidation';
 import { scanDripCandidates } from '@/lib/drip-migration';
+import { DEMO_ENTITY_LIMITS, checkDemoRateLimit, isDemoMode } from '@/lib/demo-mode';
 
 export async function GET(req: NextRequest) {
     const authResult = await requireAuth(req, ['ADMIN', 'EDITOR'], true);
@@ -37,6 +38,9 @@ export async function POST(req: NextRequest) {
         return authResult.response;
     }
 
+    const rateLimited = checkDemoRateLimit(req, 'activities-migrate-drip', 30, 60_000);
+    if (rateLimited) return rateLimited;
+
     try {
         const body = await req.json();
         const rawIds: unknown = body?.ids;
@@ -56,6 +60,13 @@ export async function POST(req: NextRequest) {
 
         if (ids.length === 0) {
             return NextResponse.json({ error: 'No valid activity IDs provided.' }, { status: 400 });
+        }
+
+        if (isDemoMode() && ids.length > DEMO_ENTITY_LIMITS.maxBatchIdsDemo) {
+            return NextResponse.json(
+                { error: `Demo mode limits DRIP migration to ${DEMO_ENTITY_LIMITS.maxBatchIdsDemo} activities per request.` },
+                { status: 400 }
+            );
         }
 
         const updatedCount = await prisma.$transaction(async (tx) => {

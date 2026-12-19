@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { MarketDataService } from '@/lib/market-data';
 import { requireAuth } from '@/lib/api-auth';
 import { getMarketSyncStatus, runFullMarketSync, runIncrementalSync } from '@/lib/market-sync';
+import { checkDemoRateLimit, demoForbiddenResponse, isDemoMode } from '@/lib/demo-mode';
 
 export async function POST(request: Request) {
     try {
@@ -10,8 +11,26 @@ export async function POST(request: Request) {
             return authResult.response;
         }
 
+        const rateLimited = checkDemoRateLimit(request, 'market-refresh', 15, 60_000);
+        if (rateLimited) return rateLimited;
+
         const body = await request.json();
         const { symbol, symbols, scope, mode, force } = body || {};
+
+        if (isDemoMode()) {
+            if (mode === 'full') {
+                return demoForbiddenResponse('Full market sync is disabled in demo mode. Pre-loaded snapshot data is active.');
+            }
+            const syncStatus = await getMarketSyncStatus();
+            return NextResponse.json({
+                success: true,
+                mode: 'snapshot',
+                ran: false,
+                coalesced: false,
+                skippedReason: 'demo_snapshot',
+                syncStatus,
+            });
+        }
 
         if (typeof symbol === 'string' && symbol.trim().length > 0) {
             const trimmedSymbol = symbol.trim();

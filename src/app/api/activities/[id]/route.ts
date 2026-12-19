@@ -12,6 +12,12 @@ import {
     validateHoldingForActivity,
     validateLedgerNoOversell,
 } from '@/lib/symbol-holdings';
+import {
+    DEMO_ENTITY_LIMITS,
+    checkDemoRateLimit,
+    isDemoMode,
+    validateMaxStringLength,
+} from '@/lib/demo-mode';
 
 export async function PUT(
     request: Request,
@@ -21,6 +27,9 @@ export async function PUT(
     if (!authResult.authorized) {
         return authResult.response;
     }
+
+    const rateLimited = checkDemoRateLimit(request, 'activities-write', 60, 60_000);
+    if (rateLimited) return rateLimited;
 
     try {
         const { id } = await params;
@@ -41,6 +50,16 @@ export async function PUT(
 
         if (accountId !== undefined && accountId !== null && typeof accountId !== 'string') {
             return NextResponse.json({ error: 'Invalid accountId' }, { status: 400 });
+        }
+
+        if (
+            isDemoMode() &&
+            (!validateMaxStringLength(normalizedType) || !validateMaxStringLength(normalizedCurrency, 16))
+        ) {
+            return NextResponse.json(
+                { error: `Activity fields must be at most ${DEMO_ENTITY_LIMITS.maxStringLength} characters.` },
+                { status: 400 }
+            );
         }
 
         if (
@@ -274,6 +293,9 @@ export async function DELETE(
     if (!authResult.authorized) {
         return authResult.response;
     }
+
+    const rateLimited = checkDemoRateLimit(request, 'activities-write', 30, 60_000);
+    if (rateLimited) return rateLimited;
 
     try {
         const { id } = await params;

@@ -11,6 +11,7 @@ export const dynamic = 'force-dynamic';
 
 import { auth } from "@/auth";
 import { checkRateLimit } from "@/lib/rate-limit";
+import { checkDemoRateLimit, isDemoMode } from "@/lib/demo-mode";
 
 export async function POST(request: Request) {
     const session = await auth();
@@ -22,6 +23,12 @@ export async function POST(request: Request) {
     const userRole = (session.user as any)?.role;
     if (userRole !== 'ADMIN' && userRole !== 'EDITOR') {
         return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+    }
+
+    if (isDemoMode()) {
+        const rateLimited = checkDemoRateLimit(request, 'dividend-scan', 5, 60_000);
+        if (rateLimited) return rateLimited;
+        return NextResponse.json([]);
     }
 
     // Rate Limit: 5 scans per minute per user

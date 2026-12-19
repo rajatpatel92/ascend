@@ -5,6 +5,7 @@ import { SUPPORTED_CURRENCIES } from '@/lib/currencies';
 import { ACTIVE_QUANTITY_EPSILON, buildBehaviorMap } from '@/lib/activity-helpers';
 import { getEffectivePriceTtlMs, getMarketConfig } from '@/lib/market-hours';
 import { getCacheVersions, invalidateMarketCaches } from '@/lib/cache-invalidation';
+import { isDemoMode } from '@/lib/demo-mode';
 import {
     appendFullSyncRunLogLine,
     beginFullSyncRunLog,
@@ -353,6 +354,17 @@ async function hasStaleSymbolsInDb(symbols: string[], ttlMs: number): Promise<bo
  * Supports optional manual cooldown enforcement and market-hours off-peak skipping.
  */
 export async function runIncrementalSync(options: IncrementalSyncOptions = {}): Promise<IncrementalSyncResult> {
+    if (isDemoMode()) {
+        return {
+            ran: false,
+            coalesced: false,
+            skippedReason: 'empty',
+            cooldownRemainingMs: 0,
+            stats: { total: 0, success: 0, failed: 0 },
+            syncedAt: null,
+        };
+    }
+
     const state = getSyncState();
     const config = getMarketConfig();
     const inFlightMap = getIncrementalInFlightMap();
@@ -543,6 +555,14 @@ export async function runFullMarketSync(
     options: FullSyncOptions = {},
     onLog?: (msg: string) => void
 ): Promise<FullSyncResult> {
+    if (isDemoMode()) {
+        return {
+            coalesced: false,
+            stats: { total: 0, success: 0, failed: 0, skipped: 0 },
+            syncedAt: null,
+        };
+    }
+
     const state = getSyncState();
     const config = getMarketConfig();
     const inFlightMap = getFullSyncInFlightMap();

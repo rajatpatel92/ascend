@@ -18,6 +18,7 @@ import { requireAuth } from '@/lib/api-auth';
 import { getCacheVersions } from '@/lib/cache-invalidation';
 import { getEffectivePriceTtlMs } from '@/lib/market-hours';
 import { getThrottlerSnapshot, isSyncActive } from '@/lib/sync-state';
+import { checkDemoRateLimit } from '@/lib/demo-mode';
 
 export const dynamic = 'force-dynamic';
 
@@ -44,6 +45,9 @@ export async function GET(request: NextRequest) {
     if (!authResult.authorized) {
         return authResult.response;
     }
+
+    const rateLimited = checkDemoRateLimit(request, 'portfolio-read', 60, 60_000);
+    if (rateLimited) return rateLimited;
 
     try {
         const { searchParams } = new URL(request.url);

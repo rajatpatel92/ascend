@@ -4,6 +4,7 @@ import { requireAuth } from '@/lib/api-auth';
 import { getCacheVersions } from '@/lib/cache-invalidation';
 import { sanitizeStoredHoldings } from '@/lib/issuers/holdings';
 import type { UnderlyingHoldingEntry } from '@/lib/issuers/types';
+import { checkDemoRateLimit } from '@/lib/demo-mode';
 
 export const dynamic = 'force-dynamic';
 
@@ -37,6 +38,9 @@ export async function GET(request: NextRequest) {
     if (!authResult.authorized) {
         return authResult.response;
     }
+
+    const rateLimited = checkDemoRateLimit(request, 'portfolio-holdings-read', 60, 60_000);
+    if (rateLimited) return rateLimited;
 
     try {
         const { searchParams } = new URL(request.url);

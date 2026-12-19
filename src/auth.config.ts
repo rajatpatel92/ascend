@@ -45,6 +45,10 @@ export function getSafeRedirectUrl(target: string | null | undefined, baseUrl: U
 }
 
 export const authConfig = {
+    session: {
+        strategy: 'jwt' as const,
+        maxAge: (process.env.DEMO_MODE || '').trim().toLowerCase() === 'true' ? 4 * 60 * 60 : 30 * 24 * 60 * 60,
+    },
     pages: {
         signIn: '/login',
     },

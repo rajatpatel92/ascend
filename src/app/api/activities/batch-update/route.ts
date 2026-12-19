@@ -9,12 +9,21 @@ import {
     validateHoldingForActivity,
     validateLedgerNoOversell,
 } from '@/lib/symbol-holdings';
+import {
+    DEMO_ENTITY_LIMITS,
+    checkDemoRateLimit,
+    isDemoMode,
+    validateMaxStringLength,
+} from '@/lib/demo-mode';
 
 export async function POST(req: NextRequest) {
     const authResult = await requireAuth(req, ['ADMIN', 'EDITOR'], true);
     if (!authResult.authorized) {
         return authResult.response;
     }
+
+    const rateLimited = checkDemoRateLimit(req, 'activities-batch-update', 30, 60_000);
+    if (rateLimited) return rateLimited;
 
     try {
         const body = await req.json();
@@ -29,6 +38,13 @@ export async function POST(req: NextRequest) {
         }
 
         const normalizedIds = Array.from(new Set(ids.map((id: string) => id.trim())));
+
+        if (isDemoMode() && normalizedIds.length > DEMO_ENTITY_LIMITS.maxBatchIdsDemo) {
+            return NextResponse.json(
+                { error: `Demo mode limits batch update to ${DEMO_ENTITY_LIMITS.maxBatchIdsDemo} activities per request.` },
+                { status: 400 }
+            );
+        }
 
         const activityUpdates: {
             accountId?: string;
@@ -77,6 +93,12 @@ export async function POST(req: NextRequest) {
             if (typeof updates.type !== 'string' || !updates.type.trim()) {
                 return NextResponse.json({ error: 'Invalid activity type' }, { status: 400 });
             }
+            if (isDemoMode() && !validateMaxStringLength(updates.type)) {
+                return NextResponse.json(
+                    { error: `Activity type must be at most ${DEMO_ENTITY_LIMITS.maxStringLength} characters.` },
+                    { status: 400 }
+                );
+            }
             activityUpdates.type = normalizeActivityType(updates.type);
         }
 
@@ -84,6 +106,13 @@ export async function POST(req: NextRequest) {
             typeof updates.investmentType === 'string' && updates.investmentType.trim()
                 ? updates.investmentType.trim()
                 : undefined;
+
+        if (isDemoMode() && !validateMaxStringLength(investmentTypeUpdate)) {
+            return NextResponse.json(
+                { error: `Investment type must be at most ${DEMO_ENTITY_LIMITS.maxStringLength} characters.` },
+                { status: 400 }
+            );
+        }
 
         const txResult = await prisma.$transaction(async (tx) => {
             const targetActivities = await tx.activity.findMany({

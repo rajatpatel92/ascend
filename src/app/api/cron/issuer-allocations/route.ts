@@ -10,6 +10,7 @@ import { MAX_UNDERLYING_HOLDINGS, type UnderlyingHoldingEntry } from '@/lib/issu
 import { normalizeCountryName, normalizeSectorName } from '@/lib/look-through';
 import { collectSyncSymbols } from '@/lib/market-sync';
 import { prisma } from '@/lib/prisma';
+import { demoForbiddenResponse, isDemoMode } from '@/lib/demo-mode';
 
 export const dynamic = 'force-dynamic';
 
@@ -80,6 +81,9 @@ function normalizeAllocationEntries(
 }
 
 export async function GET(request: Request) {
+    if (isDemoMode()) {
+        return demoForbiddenResponse('Cron endpoints are disabled in demo mode.');
+    }
     if (!(await isAuthorizedRequest(request))) {
         return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
@@ -183,6 +187,9 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+    if (isDemoMode()) {
+        return demoForbiddenResponse('Cron endpoints are disabled in demo mode.');
+    }
     if (!(await isAuthorizedRequest(request))) {
         return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }

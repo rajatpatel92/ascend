@@ -5,6 +5,7 @@ import { prisma } from '@/lib/prisma';
 import { auth } from '@/auth';
 import { requireAuth } from '@/lib/api-auth';
 import { invalidatePortfolioMutationCaches } from '@/lib/cache-invalidation';
+import { checkDemoRateLimit } from '@/lib/demo-mode';
 
 export async function DELETE(
     req: Request,
@@ -14,6 +15,9 @@ export async function DELETE(
     if (!authResult.authorized) {
         return authResult.response;
     }
+
+    const rateLimited = checkDemoRateLimit(req, 'benchmarks-write', 30, 60_000);
+    if (rateLimited) return rateLimited;
 
     try {
         const { id } = await params;

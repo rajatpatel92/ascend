@@ -3,12 +3,16 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { PortfolioAnalytics } from '@/lib/portfolio-analytics';
 import { requireAuth } from '@/lib/api-auth';
+import { checkDemoRateLimit } from '@/lib/demo-mode';
 
 export const dynamic = 'force-dynamic';
 
 export async function POST(req: Request) {
     const authResult = await requireAuth(req, ['ADMIN', 'EDITOR', 'VIEWER'], true);
     if (!authResult.authorized) return authResult.response;
+
+    const rateLimited = checkDemoRateLimit(req, 'analytics-benchmark', 60, 60_000);
+    if (rateLimited) return rateLimited;
 
     try {
         const body = await req.json();
@@ -20,17 +24,33 @@ export async function POST(req: Request) {
             investment: { not: undefined } // Ensure linked investment
         };
 
-        if (filters) {
-            if (filters.accountIds && filters.accountIds.length > 0) {
-                whereClause.accountId = { in: filters.accountIds };
+        if (filters !== undefined && filters !== null) {
+            if (typeof filters !== 'object' || Array.isArray(filters)) {
+                return NextResponse.json({ error: 'Invalid filters object' }, { status: 400 });
             }
-            if (filters.accountTypes && filters.accountTypes.length > 0) {
-                whereClause.account = { type: { in: filters.accountTypes } };
+            const parseStringArray = (val: unknown): string[] | null => {
+                if (val === undefined || val === null) return [];
+                if (!Array.isArray(val) || val.length > 200) return null;
+                if (!val.every((entry) => typeof entry === 'string' && entry.trim() && entry.length <= 128)) {
+                    return null;
+                }
+                return val as string[];
+            };
+            const accountIds = parseStringArray(filters.accountIds);
+            const accountTypes = parseStringArray(filters.accountTypes);
+            const investmentTypes = parseStringArray(filters.investmentTypes);
+            if (!accountIds || !accountTypes || !investmentTypes) {
+                return NextResponse.json({ error: 'Invalid filter array' }, { status: 400 });
             }
-            if (filters.investmentTypes && filters.investmentTypes.length > 0) {
-                // InvestmentType is usually on the Investment model
+            if (accountIds.length > 0) {
+                whereClause.accountId = { in: accountIds };
+            }
+            if (accountTypes.length > 0) {
+                whereClause.account = { type: { in: accountTypes } };
+            }
+            if (investmentTypes.length > 0) {
                 whereClause.investment = {
-                    type: { in: filters.investmentTypes }
+                    type: { in: investmentTypes }
                 };
             }
         }

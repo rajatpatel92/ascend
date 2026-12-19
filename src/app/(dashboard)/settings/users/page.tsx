@@ -49,6 +49,7 @@ export default function UserManagementPage() {
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
     const [editingId, setEditingId] = useState<string | null>(null);
+    const [isDemo, setIsDemo] = useState(false);
 
     const fetchUsers = useCallback(async (signal?: AbortSignal) => {
         try {
@@ -67,6 +68,15 @@ export default function UserManagementPage() {
         const controller = new AbortController();
         const run = async () => {
             await fetchUsers(controller.signal);
+            try {
+                const demoRes = await fetch('/api/demo/status', { signal: controller.signal, cache: 'no-store' });
+                if (demoRes.ok) {
+                    const demoData = (await demoRes.json()) as { enabled?: boolean };
+                    if (demoData?.enabled) setIsDemo(true);
+                }
+            } catch {
+                // Non-critical check
+            }
         };
         run();
         return () => controller.abort();
@@ -183,7 +193,7 @@ export default function UserManagementPage() {
                     <span className={`${styles.pill} ${styles.pillViewer}`}>
                         {users.length} User{users.length === 1 ? '' : 's'}
                     </span>
-                    {isAdmin && (
+                    {isAdmin && !isDemo && (
                         <button
                             type="button"
                             className={showForm && !editingId ? styles.cancelButton : styles.addButton}
@@ -198,6 +208,12 @@ export default function UserManagementPage() {
                     )}
                 </div>
             </div>
+
+            {isDemo && (
+                <div role="status" className={styles.noteBanner}>
+                    <strong>Demo Mode:</strong> User creation, role changes, and password edits are disabled to keep the shared demo account accessible for all visitors.
+                </div>
+            )}
 
             {error && (
                 <div role="alert" className={styles.errorBanner}>
@@ -300,11 +316,14 @@ export default function UserManagementPage() {
                                                     type="button"
                                                     className={styles.editButton}
                                                     onClick={() => handleEdit(user)}
+                                                    disabled={isDemo}
+                                                    title={isDemo ? 'Disabled in demo mode' : undefined}
+                                                    style={isDemo ? { opacity: 0.5, cursor: 'not-allowed' } : undefined}
                                                 >
                                                     Edit
                                                 </button>
                                             )}
-                                            {isAdmin && !isSelf && (
+                                            {isAdmin && !isSelf && !isDemo && (
                                                 <button
                                                     type="button"
                                                     className={styles.deleteButton}
