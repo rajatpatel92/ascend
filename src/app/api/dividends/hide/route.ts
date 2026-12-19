@@ -2,9 +2,11 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { auth } from "@/auth";
 import {
+    DEMO_MAX_BODY_BYTES,
     checkDemoRateLimit,
     demoLimitResponse,
     isDemoMode,
+    readDemoBoundedJson,
     validateMaxStringLength,
 } from '@/lib/demo-mode';
 
@@ -23,7 +25,13 @@ export async function POST(request: Request) {
     const rateLimited = checkDemoRateLimit(request, 'dividends-hide', 30, 60_000);
     if (rateLimited) return rateLimited;
     try {
-        const body = await request.json();
+        const bounded = await readDemoBoundedJson<{
+            symbol?: unknown;
+            date?: string | number | Date;
+            amount?: unknown;
+        }>(request, DEMO_MAX_BODY_BYTES);
+        if (!bounded.ok) return bounded.response;
+        const body = bounded.data && typeof bounded.data === 'object' ? bounded.data : {};
         const { symbol, date, amount } = body;
 
         if (!symbol || !date) {
@@ -114,7 +122,12 @@ export async function DELETE(request: Request) {
     const rateLimited = checkDemoRateLimit(request, 'dividends-hide', 30, 60_000);
     if (rateLimited) return rateLimited;
     try {
-        const body = await request.json();
+        const bounded = await readDemoBoundedJson<{
+            symbol?: unknown;
+            date?: string | number | Date;
+        }>(request, DEMO_MAX_BODY_BYTES);
+        if (!bounded.ok) return bounded.response;
+        const body = bounded.data && typeof bounded.data === 'object' ? bounded.data : {};
         const { symbol, date } = body;
 
         if (typeof symbol !== 'string' || !symbol.trim() || !date) {

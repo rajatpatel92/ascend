@@ -2,7 +2,12 @@ import { NextResponse } from 'next/server';
 import { MarketDataService } from '@/lib/market-data';
 import { requireAuth } from '@/lib/api-auth';
 import { getMarketSyncStatus, runFullMarketSync, runIncrementalSync } from '@/lib/market-sync';
-import { checkDemoRateLimit, demoForbiddenResponse, isDemoMode } from '@/lib/demo-mode';
+import {
+    checkDemoRateLimit,
+    demoForbiddenResponse,
+    isDemoMode,
+    readDemoBoundedJson,
+} from '@/lib/demo-mode';
 
 export async function POST(request: Request) {
     try {
@@ -14,8 +19,16 @@ export async function POST(request: Request) {
         const rateLimited = checkDemoRateLimit(request, 'market-refresh', 15, 60_000);
         if (rateLimited) return rateLimited;
 
-        const body = await request.json();
-        const { symbol, symbols, scope, mode, force } = body || {};
+        const bounded = await readDemoBoundedJson<{
+            symbol?: unknown;
+            symbols?: unknown;
+            scope?: unknown;
+            mode?: unknown;
+            force?: unknown;
+        }>(request, 16 * 1024);
+        if (!bounded.ok) return bounded.response;
+        const body = bounded.data && typeof bounded.data === 'object' ? bounded.data : {};
+        const { symbol, symbols, scope, mode, force } = body;
 
         if (isDemoMode()) {
             if (mode === 'full') {

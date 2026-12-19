@@ -12,9 +12,11 @@ import {
 } from '@/lib/symbol-holdings';
 import {
     DEMO_ENTITY_LIMITS,
+    DEMO_MAX_BODY_BYTES,
     checkDemoRateLimit,
     demoLimitResponse,
     isDemoMode,
+    readDemoBoundedJson,
     validateMaxStringLength,
 } from '@/lib/demo-mode';
 
@@ -26,7 +28,12 @@ export async function POST(request: Request) {
     if (rateLimited) return rateLimited;
 
     try {
-        const body = await request.json();
+        const bounded = await readDemoBoundedJson<{ dividends?: unknown }>(
+            request,
+            DEMO_MAX_BODY_BYTES
+        );
+        if (!bounded.ok) return bounded.response;
+        const body = bounded.data && typeof bounded.data === 'object' ? bounded.data : {};
         const { dividends } = body;
 
         if (!Array.isArray(dividends)) {

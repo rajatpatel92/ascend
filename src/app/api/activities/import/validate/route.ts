@@ -9,6 +9,7 @@ import {
     DEMO_ENTITY_LIMITS,
     checkDemoRateLimit,
     isDemoMode,
+    readDemoBoundedJson,
 } from '@/lib/demo-mode';
 
 export async function POST(req: NextRequest) {
@@ -21,8 +22,9 @@ export async function POST(req: NextRequest) {
     if (rateLimited) return rateLimited;
 
     try {
-        const body = await req.json();
-        const { csvContent } = body;
+        const bounded = await readDemoBoundedJson<{ csvContent?: unknown }>(req, 128 * 1024);
+        if (!bounded.ok) return bounded.response;
+        const { csvContent } = bounded.data && typeof bounded.data === 'object' ? bounded.data : {};
 
         if (!csvContent || typeof csvContent !== 'string') {
             return NextResponse.json({ error: 'No CSV content provided' }, { status: 400 });

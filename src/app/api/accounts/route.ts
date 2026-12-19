@@ -4,9 +4,11 @@ import { requireAuth } from '@/lib/api-auth';
 import { invalidatePortfolioMutationCaches } from '@/lib/cache-invalidation';
 import {
     DEMO_ENTITY_LIMITS,
+    DEMO_MAX_BODY_BYTES,
     checkDemoRateLimit,
     demoLimitResponse,
     isDemoMode,
+    readDemoBoundedJson,
     validateMaxStringLength,
 } from '@/lib/demo-mode';
 
@@ -47,7 +49,14 @@ export async function POST(request: Request) {
     if (rateLimited) return rateLimited;
 
     try {
-        const body = await request.json();
+        const bounded = await readDemoBoundedJson<{
+            name?: unknown;
+            type?: unknown;
+            platformId?: string;
+            currency?: unknown;
+        }>(request, DEMO_MAX_BODY_BYTES);
+        if (!bounded.ok) return bounded.response;
+        const body = bounded.data && typeof bounded.data === 'object' ? bounded.data : {};
         const { name, type, platformId, currency } = body;
 
         if (typeof name !== 'string' || !name.trim() || typeof type !== 'string' || !type.trim() || !platformId) {

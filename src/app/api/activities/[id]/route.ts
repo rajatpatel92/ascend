@@ -14,8 +14,10 @@ import {
 } from '@/lib/symbol-holdings';
 import {
     DEMO_ENTITY_LIMITS,
+    DEMO_MAX_BODY_BYTES,
     checkDemoRateLimit,
     isDemoMode,
+    readDemoBoundedJson,
     validateMaxStringLength,
 } from '@/lib/demo-mode';
 
@@ -33,7 +35,18 @@ export async function PUT(
 
     try {
         const { id } = await params;
-        const body = await request.json();
+        const bounded = await readDemoBoundedJson<{
+            date?: unknown;
+            type?: unknown;
+            quantity?: unknown;
+            price?: unknown;
+            fee?: unknown;
+            currency?: unknown;
+            platformId?: unknown;
+            accountId?: unknown;
+        }>(request, DEMO_MAX_BODY_BYTES);
+        if (!bounded.ok) return bounded.response;
+        const body = bounded.data && typeof bounded.data === 'object' ? bounded.data : {};
         const { date, type, quantity, price, fee, currency, platformId, accountId } = body;
 
         const parsedDate = parseStrictActivityDate(date);

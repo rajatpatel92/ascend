@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/api-auth';
 import { PortfolioAnalytics } from '@/lib/portfolio-analytics';
-import { checkDemoRateLimit } from '@/lib/demo-mode';
+import { checkDemoRateLimit, readDemoBoundedJson } from '@/lib/demo-mode';
 
 export const dynamic = 'force-dynamic';
 
@@ -38,7 +38,9 @@ export async function POST(req: Request) {
 
     let body: unknown;
     try {
-        body = await req.json();
+        const bounded = await readDemoBoundedJson(req, 64 * 1024);
+        if (!bounded.ok) return bounded.response;
+        body = bounded.data;
     } catch {
         return NextResponse.json({ error: 'Invalid JSON request body' }, { status: 400 });
     }

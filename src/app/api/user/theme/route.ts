@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/api-auth';
 import { sanitizeThemePreference, type ThemePreferenceV2 } from '@/lib/themes';
-import { checkDemoRateLimit, isDemoMode } from '@/lib/demo-mode';
+import { checkDemoRateLimit, isDemoMode, readDemoBoundedText } from '@/lib/demo-mode';
 
 const SETTING_PREFIX = 'user_theme_v1:';
 const MAX_PAYLOAD_BYTES = 32 * 1024;
@@ -54,7 +54,9 @@ export async function PUT(request: Request) {
 
     let rawText = '';
     try {
-        rawText = await request.text();
+        const bounded = await readDemoBoundedText(request, MAX_PAYLOAD_BYTES);
+        if (!bounded.ok) return bounded.response;
+        rawText = bounded.text;
     } catch {
         return NextResponse.json({ error: 'Unable to read request body' }, { status: 400 });
     }

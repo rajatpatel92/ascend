@@ -4,8 +4,10 @@ import { requireAuth } from '@/lib/api-auth';
 import { invalidatePortfolioMutationCaches } from '@/lib/cache-invalidation';
 import {
     DEMO_ENTITY_LIMITS,
+    DEMO_MAX_BODY_BYTES,
     checkDemoRateLimit,
     isDemoMode,
+    readDemoBoundedJson,
     validateMaxStringLength,
 } from '@/lib/demo-mode';
 
@@ -23,7 +25,13 @@ export async function PUT(
 
     try {
         const { id } = await params;
-        const { name, currency } = await request.json();
+        const bounded = await readDemoBoundedJson<{ name?: string; currency?: string }>(
+            request,
+            DEMO_MAX_BODY_BYTES
+        );
+        if (!bounded.ok) return bounded.response;
+        const { name, currency } =
+            bounded.data && typeof bounded.data === 'object' ? bounded.data : {};
 
         if (!name) return NextResponse.json({ error: 'Name is required' }, { status: 400 });
 

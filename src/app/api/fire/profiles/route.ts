@@ -13,6 +13,7 @@ import {
     checkDemoRateLimit,
     demoLimitResponse,
     isDemoMode,
+    readDemoBoundedJson,
 } from '@/lib/demo-mode';
 
 const SETTING_KEY = 'fire_profiles_v1';
@@ -80,12 +81,14 @@ export async function POST(request: Request) {
 
     try {
         const demo = isDemoMode();
-        const body = (await request.json()) as {
+        const bounded = await readDemoBoundedJson<{
             activeProfileId?: string;
             profile?: Partial<FireProfile>;
             activateOnly?: boolean;
             currency?: string;
-        };
+        }>(request, 64 * 1024);
+        if (!bounded.ok) return bounded.response;
+        const body = bounded.data && typeof bounded.data === 'object' ? bounded.data : {};
 
         const seedCurrency = normalizeFireCurrency(
             body.profile?.currency ?? body.currency

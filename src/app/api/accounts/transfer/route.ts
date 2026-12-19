@@ -5,9 +5,11 @@ import { invalidatePortfolioMutationCaches } from '@/lib/cache-invalidation';
 import { buildBehaviorMap } from '@/lib/activity-helpers';
 import {
     DEMO_ENTITY_LIMITS,
+    DEMO_MAX_BODY_BYTES,
     checkDemoRateLimit,
     demoLimitResponse,
     isDemoMode,
+    readDemoBoundedJson,
 } from '@/lib/demo-mode';
 
 export async function POST(request: Request) {
@@ -18,7 +20,13 @@ export async function POST(request: Request) {
     if (rateLimited) return rateLimited;
 
     try {
-        const body = await request.json();
+        const bounded = await readDemoBoundedJson<{
+            sourceAccountId?: unknown;
+            destinationAccountId?: unknown;
+            deactivateSourceAccount?: unknown;
+        }>(request, DEMO_MAX_BODY_BYTES);
+        if (!bounded.ok) return bounded.response;
+        const body = bounded.data && typeof bounded.data === 'object' ? bounded.data : {};
         const { sourceAccountId, destinationAccountId } = body;
 
         if (

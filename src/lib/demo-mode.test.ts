@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {
     DEFAULT_DEMO_PASSWORD,
     DEFAULT_DEMO_USERNAME,
+    DEMO_MAX_BODY_BYTES,
+    checkDemoContentLength,
     checkDemoRateLimit,
     checkMemoryRateLimit,
     extractTrustedClientIp,
@@ -11,6 +13,8 @@ import {
     getDemoResetIntervalHours,
     getDemoWebsiteUrl,
     isDemoMode,
+    readDemoBoundedJson,
+    readDemoBoundedText,
     resetMemoryRateLimitForTests,
     validateMaxStringLength,
 } from './demo-mode.ts';
@@ -171,3 +175,115 @@ describe('demo-mode rate limiting', () => {
         assert.equal(blocked.allowed, false);
     });
 });
+
+describe('demo-mode streaming body limits', () => {
+    const originalEnv = { ...process.env };
+
+    beforeEach(() => {
+        process.env.DEMO_MODE = 'true';
+    });
+
+    afterEach(() => {
+        process.env = { ...originalEnv };
+    });
+
+    it('rejects oversized Content-Length in demo mode and allows outside demo mode', () => {
+        const req = new Request('https://ascend-demo.air0.net/api/activities', {
+            method: 'POST',
+            headers: { 'content-length': String(DEMO_MAX_BODY_BYTES + 1) },
+            body: 'x',
+        });
+        const blocked = checkDemoContentLength(req);
+        assert.ok(blocked);
+        assert.equal(blocked.status, 413);
+
+        const okReq = new Request('https://ascend-demo.air0.net/api/activities', {
+            method: 'POST',
+            headers: { 'content-length': String(DEMO_MAX_BODY_BYTES) },
+            body: 'x',
+        });
+        assert.equal(checkDemoContentLength(okReq), null);
+
+        const multiReq = new Request('https://ascend-demo.air0.net/api/activities', {
+            method: 'POST',
+            headers: { 'content-length': `10, ${DEMO_MAX_BODY_BYTES + 5}` },
+            body: 'x',
+        });
+        assert.equal(checkDemoContentLength(multiReq)?.status, 413);
+
+        process.env.DEMO_MODE = 'false';
+        assert.equal(checkDemoContentLength(req), null);
+    });
+
+    it('cancels oversized chunked ReadableStream without Content-Length', async () => {
+        let cancelled = false;
+        let pulls = 0;
+        const chunk = new Uint8Array(64);
+        const stream = new ReadableStream<Uint8Array>({
+            pull(controller) {
+                pulls += 1;
+                if (pulls > 10) {
+                    controller.close();
+                    return;
+                }
+                controller.enqueue(chunk);
+            },
+            cancel() {
+                cancelled = true;
+            },
+        });
+
+        const req = new Request('https://ascend-demo.air0.net/api/activities', {
+            method: 'POST',
+            body: stream,
+            duplex: 'half',
+        } as RequestInit & { duplex: 'half' });
+
+        const result = await readDemoBoundedText(req, 100);
+        assert.equal(result.ok, false);
+        assert.equal(result.response.status, 413);
+        assert.equal(cancelled, true);
+        assert.ok(pulls <= 2);
+    });
+
+    it('parses valid JSON, returns 400 on malformed JSON, and bypasses cap outside demo mode', async () => {
+        const validReq = new Request('https://ascend-demo.air0.net/api/test', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ hello: 'world' }),
+        });
+        const valid = await readDemoBoundedJson<{ hello: string }>(validReq, 100);
+        assert.equal(valid.ok, true);
+        assert.deepEqual(valid.data, { hello: 'world' });
+
+        const badReq = new Request('https://ascend-demo.air0.net/api/test', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: '{not-json',
+        });
+        const bad = await readDemoBoundedJson(badReq, 100);
+        assert.equal(bad.ok, false);
+        assert.equal(bad.response.status, 400);
+
+        const oversizedText = JSON.stringify({ data: 'a'.repeat(200) });
+        const overReq = new Request('https://ascend-demo.air0.net/api/test', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: oversizedText,
+        });
+        const over = await readDemoBoundedJson(overReq, 100);
+        assert.equal(over.ok, false);
+        assert.equal(over.response.status, 413);
+
+        process.env.DEMO_MODE = 'false';
+        const bypassReq = new Request('https://ascend-demo.air0.net/api/test', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: oversizedText,
+        });
+        const bypassed = await readDemoBoundedJson<{ data: string }>(bypassReq, 100);
+        assert.equal(bypassed.ok, true);
+        assert.equal(bypassed.data.data.length, 200);
+    });
+});
+

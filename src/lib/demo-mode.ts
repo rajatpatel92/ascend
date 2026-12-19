@@ -283,6 +283,127 @@ export function checkDemoRateLimit(
     );
 }
 
+export const DEMO_MAX_BODY_BYTES = 512 * 1024;
+
+function payloadTooLargeResponse(maxBytes: number): Response {
+    const maxKb = Math.max(1, Math.ceil(maxBytes / 1024));
+    return Response.json(
+        { error: `Request body too large in demo mode (max ${maxKb} KB).` },
+        { status: 413 }
+    );
+}
+
+/**
+ * Fast-fails requests whose Content-Length exceeds maxBytes when DEMO_MODE is active.
+ * Returns a 413 Response when oversized, or null when allowed (or outside demo mode).
+ */
+export function checkDemoContentLength(
+    request: Request,
+    maxBytes: number = DEMO_MAX_BODY_BYTES
+): Response | null {
+    if (!isDemoMode()) return null;
+
+    const raw = request.headers.get('content-length');
+    if (!raw) return null;
+
+    const parts = raw.split(',');
+    for (const part of parts) {
+        const trimmed = part.trim();
+        if (!/^\d+$/.test(trimmed)) continue;
+        const parsed = Number(trimmed);
+        if (parsed > maxBytes) {
+            return payloadTooLargeResponse(maxBytes);
+        }
+    }
+    return null;
+}
+
+/**
+ * Reads a request body as UTF-8 text while enforcing a strict byte cap in demo mode.
+ * Cancels the underlying stream immediately if total bytes exceed maxBytes.
+ */
+export async function readDemoBoundedText(
+    request: Request,
+    maxBytes: number = DEMO_MAX_BODY_BYTES
+): Promise<{ ok: true; text: string } | { ok: false; response: Response }> {
+    if (!isDemoMode()) {
+        return { ok: true, text: await request.text() };
+    }
+
+    const clError = checkDemoContentLength(request, maxBytes);
+    if (clError) return { ok: false, response: clError };
+
+    if (!request.body) {
+        const text = await request.text();
+        if (new TextEncoder().encode(text).byteLength > maxBytes) {
+            return { ok: false, response: payloadTooLargeResponse(maxBytes) };
+        }
+        return { ok: true, text };
+    }
+
+    const reader = request.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+
+    try {
+        while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (!value || value.byteLength === 0) continue;
+
+            totalBytes += value.byteLength;
+            if (totalBytes > maxBytes) {
+                try {
+                    await reader.cancel('Request body exceeds demo size limit');
+                } catch {
+                    // Ignore cancel errors from already-closed streams
+                }
+                return { ok: false, response: payloadTooLargeResponse(maxBytes) };
+            }
+            chunks.push(value);
+        }
+    } finally {
+        reader.releaseLock();
+    }
+
+    const combined = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const chunk of chunks) {
+        combined.set(chunk, offset);
+        offset += chunk.byteLength;
+    }
+
+    return { ok: true, text: new TextDecoder().decode(combined) };
+}
+
+/**
+ * Parses a JSON request body while enforcing a strict byte cap in demo mode.
+ * Returns 413 on oversized bodies and 400 on malformed JSON.
+ */
+export async function readDemoBoundedJson<T = unknown>(
+    request: Request,
+    maxBytes: number = DEMO_MAX_BODY_BYTES
+): Promise<{ ok: true; data: T } | { ok: false; response: Response }> {
+    if (!isDemoMode()) {
+        return { ok: true, data: (await request.json()) as T };
+    }
+
+    const bounded = await readDemoBoundedText(request, maxBytes);
+    if (!bounded.ok) return bounded;
+
+    try {
+        return { ok: true, data: JSON.parse(bounded.text) as T };
+    } catch {
+        return {
+            ok: false,
+            response: Response.json(
+                { error: 'Invalid JSON request body.' },
+                { status: 400 }
+            ),
+        };
+    }
+}
+
 /**
  * Enforces a maximum length on optional string inputs in demo mode.
  * Checks raw length to prevent whitespace-padding bypasses.
@@ -295,3 +416,4 @@ export function validateMaxStringLength(
     if (typeof value !== 'string') return false;
     return value.length <= maxLength;
 }
+

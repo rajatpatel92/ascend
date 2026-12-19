@@ -3,7 +3,12 @@ import NextAuth from 'next-auth';
 import { authConfig } from './auth.config';
 import { hasSessionCookieName } from './lib/auth-session';
 import { buildProxyLoginRedirectUrl, checkAllowedDomain } from './lib/proxy-helpers';
-import { isDemoMode } from './lib/demo-mode';
+import {
+    DEMO_MAX_BODY_BYTES,
+    checkDemoContentLength,
+    checkDemoRateLimit,
+    isDemoMode,
+} from './lib/demo-mode';
 
 const { auth } = NextAuth(authConfig);
 
@@ -34,6 +39,23 @@ export default async function proxy(req: NextRequest, event: unknown) {
     if (!domainCheck.allowed) {
         console.warn(`[Security] Blocked access attempt from unauthorized domain: ${domainCheck.hostname}`);
         return new NextResponse(`Forbidden: Unauthorized Domain (${domainCheck.hostname})`, { status: 403 });
+    }
+
+    if (isDemoMode()) {
+        if (req.method !== 'GET' && req.method !== 'HEAD') {
+            const tooLarge = checkDemoContentLength(req, DEMO_MAX_BODY_BYTES);
+            if (tooLarge) return tooLarge;
+        }
+
+        const pathname = req.nextUrl.pathname;
+        const isPublicPage =
+            pathname === '/login' ||
+            pathname.startsWith('/login/') ||
+            pathname === '/robots.txt';
+        const rateLimited = isPublicPage
+            ? checkDemoRateLimit(req, 'page-public', 60, 60_000)
+            : checkDemoRateLimit(req, 'page-ssr', 120, 60_000);
+        if (rateLimited) return rateLimited;
     }
 
     const res = await (authProxy as (req: NextRequest, event: unknown) => Response | Promise<Response>)(req, event);

@@ -3,7 +3,13 @@ import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/api-auth';
 import { invalidatePortfolioMutationCaches } from '@/lib/cache-invalidation';
 import { scanDripCandidates } from '@/lib/drip-migration';
-import { DEMO_ENTITY_LIMITS, checkDemoRateLimit, isDemoMode } from '@/lib/demo-mode';
+import {
+    DEMO_ENTITY_LIMITS,
+    DEMO_MAX_BODY_BYTES,
+    checkDemoRateLimit,
+    isDemoMode,
+    readDemoBoundedJson,
+} from '@/lib/demo-mode';
 
 export async function GET(req: NextRequest) {
     const authResult = await requireAuth(req, ['ADMIN', 'EDITOR'], true);
@@ -42,8 +48,10 @@ export async function POST(req: NextRequest) {
     if (rateLimited) return rateLimited;
 
     try {
-        const body = await req.json();
-        const rawIds: unknown = body?.ids;
+        const bounded = await readDemoBoundedJson<{ ids?: unknown }>(req, DEMO_MAX_BODY_BYTES);
+        if (!bounded.ok) return bounded.response;
+        const body = bounded.data;
+        const rawIds: unknown = body && typeof body === 'object' ? body.ids : undefined;
 
         if (!Array.isArray(rawIds) || rawIds.length === 0) {
             return NextResponse.json({ error: 'Please select at least one activity to migrate.' }, { status: 400 });

@@ -7,6 +7,7 @@ import {
     checkDemoRateLimit,
     demoLimitResponse,
     isDemoMode,
+    readDemoBoundedJson,
     validateMaxStringLength,
 } from '@/lib/demo-mode';
 
@@ -219,11 +220,13 @@ export async function POST(request: Request) {
 
     try {
         const demo = isDemoMode();
-        const body = (await request.json()) as {
+        const bounded = await readDemoBoundedJson<{
             activeProfileId?: unknown;
             profile?: unknown;
             activateOnly?: unknown;
-        };
+        }>(request, 128 * 1024);
+        if (!bounded.ok) return bounded.response;
+        const body = bounded.data && typeof bounded.data === 'object' ? bounded.data : {};
 
         let incomingProfile: RebalanceProfile | null = null;
         if (body.profile && typeof body.profile === 'object' && !Array.isArray(body.profile)) {

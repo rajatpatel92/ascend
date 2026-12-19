@@ -3,7 +3,7 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { PortfolioAnalytics } from '@/lib/portfolio-analytics';
 import { requireAuth } from '@/lib/api-auth';
-import { checkDemoRateLimit } from '@/lib/demo-mode';
+import { checkDemoRateLimit, readDemoBoundedJson } from '@/lib/demo-mode';
 
 export const dynamic = 'force-dynamic';
 
@@ -15,7 +15,14 @@ export async function POST(req: Request) {
     if (rateLimited) return rateLimited;
 
     try {
-        const body = await req.json();
+        const bounded = await readDemoBoundedJson<{
+            timeRange?: string;
+            benchmarkSymbol?: string;
+            filters?: Record<string, unknown> | null;
+            currency?: unknown;
+        }>(req, 64 * 1024);
+        if (!bounded.ok) return bounded.response;
+        const body = bounded.data && typeof bounded.data === 'object' ? bounded.data : {};
         const { timeRange, benchmarkSymbol, filters, currency } = body;
         const targetCurrency = typeof currency === 'string' && currency.trim() ? currency : 'CAD';
 

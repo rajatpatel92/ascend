@@ -4,7 +4,13 @@ import { prisma } from '@/lib/prisma';
 import { auth } from '@/auth';
 import { requireAuth } from '@/lib/api-auth';
 import { invalidatePortfolioMutationCaches } from '@/lib/cache-invalidation';
-import { DEMO_ENTITY_LIMITS, checkDemoRateLimit, isDemoMode } from '@/lib/demo-mode';
+import {
+    DEMO_ENTITY_LIMITS,
+    DEMO_MAX_BODY_BYTES,
+    checkDemoRateLimit,
+    isDemoMode,
+    readDemoBoundedJson,
+} from '@/lib/demo-mode';
 
 export async function POST(req: Request) {
     const authResult = await requireAuth(req, ['ADMIN', 'EDITOR'], true);
@@ -16,7 +22,9 @@ export async function POST(req: Request) {
     if (rateLimited) return rateLimited;
 
     try {
-        const { ids } = await req.json();
+        const bounded = await readDemoBoundedJson<{ ids?: unknown }>(req, DEMO_MAX_BODY_BYTES);
+        if (!bounded.ok) return bounded.response;
+        const { ids } = bounded.data && typeof bounded.data === 'object' ? bounded.data : {};
 
         if (!Array.isArray(ids) || ids.length === 0) {
             return NextResponse.json({ error: 'Invalid input' }, { status: 400 });

@@ -10,9 +10,11 @@ import { normalizeActivityType } from '@/lib/activity-helpers';
 import { canonicalizeSymbolInput } from '@/lib/symbol-holdings';
 import {
     DEMO_ENTITY_LIMITS,
+    DEMO_MAX_BODY_BYTES,
     checkDemoRateLimit,
     demoLimitResponse,
     isDemoMode,
+    readDemoBoundedJson,
     validateMaxStringLength,
 } from '@/lib/demo-mode';
 
@@ -29,7 +31,12 @@ export async function POST(req: NextRequest) {
 
     try {
         const demo = isDemoMode();
-        const body = await req.json();
+        const bounded = await readDemoBoundedJson<{ activities?: unknown }>(
+            req,
+            DEMO_MAX_BODY_BYTES
+        );
+        if (!bounded.ok) return bounded.response;
+        const body = bounded.data && typeof bounded.data === 'object' ? bounded.data : {};
         const { activities } = body;
 
         if (!Array.isArray(activities) || activities.length === 0) {

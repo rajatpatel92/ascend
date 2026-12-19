@@ -5,6 +5,7 @@ import {
     checkDemoRateLimit,
     demoLimitResponse,
     isDemoMode,
+    readDemoBoundedJson,
     validateMaxStringLength,
 } from '@/lib/demo-mode';
 
@@ -33,7 +34,9 @@ export async function POST(request: Request) {
     if (rateLimited) return rateLimited;
 
     try {
-        const body = await request.json();
+        const bounded = await readDemoBoundedJson<{ targets?: unknown }>(request, 64 * 1024);
+        if (!bounded.ok) return bounded.response;
+        const body = bounded.data && typeof bounded.data === 'object' ? bounded.data : {};
         const { targets } = body;
 
         if (!Array.isArray(targets)) {
