@@ -1,11 +1,13 @@
-# Ascend — Personal Portfolio Manager [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+# Ascend — Personal Portfolio Manager [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT) [![Live Demo](https://img.shields.io/badge/Live%20Demo-ascend--demo.air0.net-3b82f6)](https://ascend-demo.air0.net)
 
 A comprehensive, self-hosted, multi-currency portfolio management platform designed to track, analyze, and rebalance investments across multiple brokerages, currencies, tax accounts, and household owners.
 
 <p align="center">
-  <img src="public/dashboard-light.png" width="45%" alt="Light Mode Dashboard" />
-  &nbsp; &nbsp;
-  <img src="public/dashboard-dark.png" width="45%" alt="Dark Mode Dashboard" />
+  <img src="public/logo.png" width="140" alt="Ascend Logo" />
+</p>
+
+<p align="center">
+  <a href="https://ascend-demo.air0.net"><strong>Try the Live Demo →</strong></a>
 </p>
 
 ## Features
