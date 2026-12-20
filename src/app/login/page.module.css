@@ -3,6 +3,7 @@
     justify-content: center;
     align-items: center;
     min-height: 100vh;
+    padding: 1.5rem 1rem;
     background-color: var(--background);
 }
 
@@ -259,4 +260,84 @@
 
 .demoFooterLink a:hover {
     text-decoration: underline;
+}
+
+.themeBar {
+    margin-top: 1.25rem;
+    padding-top: 1rem;
+    border-top: 1px solid var(--card-border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.65rem;
+    flex-wrap: wrap;
+}
+
+.themeBarLabel {
+    font-size: 0.72rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-secondary);
+}
+
+.themeOptions {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    flex-wrap: wrap;
+}
+
+.themeChip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.3rem 0.6rem;
+    border-radius: 9999px;
+    border: 1px solid var(--card-border);
+    background: var(--background);
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: 0.75rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.themeChip:hover {
+    background: var(--hover-bg);
+    color: var(--text-primary);
+}
+
+.themeChip:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+}
+
+.themeChipActive {
+    background: var(--primary-soft);
+    border-color: var(--primary-border);
+    color: var(--primary-text);
+}
+
+.themeChipActive:hover {
+    background: var(--primary-soft);
+    color: var(--primary-text);
+}
+
+.themeSwatch {
+    width: 12px;
+    height: 12px;
+    border-radius: 9999px;
+    border: 1px solid transparent;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.themeSwatchDot {
+    width: 5px;
+    height: 5px;
+    border-radius: 9999px;
 }

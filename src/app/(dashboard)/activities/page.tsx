@@ -998,7 +998,7 @@ export default function ActivitiesPage() {
                                 <table className={styles.table}>
                                     <thead>
                                         <tr>
-                                            <th style={{ width: '44px' }}>
+                                            <th style={{ width: '36px' }}>
                                                 <input
                                                     type="checkbox"
                                                     className={styles.checkboxInput}
@@ -1083,10 +1083,16 @@ export default function ActivitiesPage() {
                                                             {isSplit ? '—' : format(convertedTotal)}
                                                         </td>
                                                         <td>
-                                                            <div className={styles.accountPrimary}>
+                                                            <div
+                                                                className={styles.accountPrimary}
+                                                                title={formatAccountDisplay(activity)}
+                                                            >
                                                                 {formatAccountDisplay(activity)}
                                                             </div>
-                                                            <div className={styles.cellSubtext}>
+                                                            <div
+                                                                className={styles.cellSubtext}
+                                                                title={activity.platform?.name || undefined}
+                                                            >
                                                                 {activity.platform?.name || '—'}
                                                             </div>
                                                         </td>

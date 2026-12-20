@@ -855,14 +855,23 @@
     align-items: center;
     justify-content: center;
     font-weight: 700;
-    font-size: 0.75rem;
-    padding: 0 4px;
+    font-size: 0.72rem;
+    padding: 0 5px;
+    min-width: 0;
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
     transition: opacity 0.15s ease, flex 0.25s ease;
     border-right: 1px solid rgba(255, 255, 255, 0.25);
     cursor: default;
+}
+
+.heatmapSegmentLabel {
+    display: block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .heatmapSegment:last-child {

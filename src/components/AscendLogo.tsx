@@ -1,7 +1,5 @@
 'use client';
 
-import { useId } from 'react';
-
 interface AscendLogoProps {
     compact?: boolean;
     size?: 'md' | 'lg';
@@ -15,8 +13,6 @@ export default function AscendLogo({
     showSubtitle = true,
     subtitle = 'Portfolio Manager',
 }: AscendLogoProps) {
-    const rawId = useId();
-    const gradientId = `ascend-prism-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
     const iconDimension = size === 'lg' ? 44 : 34;
 
     return (
@@ -36,33 +32,30 @@ export default function AscendLogo({
                 aria-hidden="true"
                 style={{ flexShrink: 0, display: 'block' }}
             >
-                <defs>
-                    <linearGradient
-                        id={gradientId}
-                        x1="0"
-                        y1="36"
-                        x2="36"
-                        y2="0"
-                        gradientUnits="userSpaceOnUse"
-                    >
-                        <stop offset="0%" stopColor="var(--primary, #2563eb)" />
-                        <stop offset="100%" stopColor="var(--success, #10b981)" />
-                    </linearGradient>
-                </defs>
-                <rect width="36" height="36" rx="10" fill={`url(#${gradientId})`} />
-                <path
-                    d="M9 24L15.5 17.5L19.5 21.5L27 12"
-                    stroke="#ffffff"
-                    strokeWidth="2.6"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
+                <rect width="36" height="36" rx="9" fill="#09090b" />
+                <rect
+                    x="0.75"
+                    y="0.75"
+                    width="34.5"
+                    height="34.5"
+                    rx="8.25"
+                    stroke="rgba(255, 255, 255, 0.14)"
+                    strokeWidth="1.25"
                 />
                 <path
-                    d="M21.5 12H27V17.5"
-                    stroke="#ffffff"
-                    strokeWidth="2.6"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
+                    d="M18 7.5L7.5 27.5H13.6L18 18.6V7.5Z"
+                    fill="#2563eb"
+                    style={{ fill: 'color-mix(in srgb, var(--primary, #3b82f6) 78%, #09090b)' }}
+                />
+                <path
+                    d="M18 7.5V18.6L22.4 27.5H28.5L18 7.5Z"
+                    fill="#3b82f6"
+                    style={{ fill: 'var(--primary, #3b82f6)' }}
+                />
+                <path
+                    d="M18 20.8L14.8 27.5H21.2L18 20.8Z"
+                    fill="#10b981"
+                    style={{ fill: 'var(--success, #10b981)' }}
                 />
             </svg>
 

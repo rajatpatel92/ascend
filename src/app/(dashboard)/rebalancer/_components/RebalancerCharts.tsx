@@ -24,6 +24,10 @@ import {
     type TargetConfig
 } from '@/lib/rebalance-planner';
 import { validateGlidePathSchedule, type RebalanceDimension } from '@/lib/rebalance-extensions';
+import {
+    computeDriftStripWeight,
+    shouldShowDriftStripLabel,
+} from '@/lib/rebalance-strip';
 
 type ChartTab = 'allocation' | 'drift' | 'glidePath';
 
@@ -132,6 +136,10 @@ export default function RebalancerCharts({
         return rows.filter((d) => d.targetPercent > 0 || d.currentPercent > 0);
     }, [rows]);
 
+    const totalStripWeight = useMemo(() => {
+        return stripSegments.reduce((sum, item) => sum + computeDriftStripWeight(item), 0);
+    }, [stripSegments]);
+
     const getSegmentStyle = (item: PlannedRebalanceRow): React.CSSProperties => {
         const absDrift = Math.abs(item.driftPercent);
         const ratio = Math.min(absDrift / 15, 1);
@@ -148,7 +156,7 @@ export default function RebalancerCharts({
             color = ratio > 0.35 ? '#ffffff' : 'var(--text-primary)';
         }
 
-        const weight = Math.max(item.targetPercent || item.currentPercent || 1, 1);
+        const weight = computeDriftStripWeight(item);
         return {
             backgroundColor: background,
             color,
@@ -453,17 +461,37 @@ export default function RebalancerCharts({
                         </span>
                         <span>Hover segments for exact drift</span>
                     </div>
-                    <div className={styles.heatmapContainer}>
+                    <div
+                        className={styles.heatmapContainer}
+                        role="list"
+                        aria-label={
+                            dimension === 'CATEGORY'
+                                ? 'Asset class drift allocation strip'
+                                : 'Portfolio drift allocation strip'
+                        }
+                    >
                         {stripSegments.map((item) => {
-                            const labelWeight = Math.max(item.targetPercent, item.currentPercent);
+                            const segmentWeight = computeDriftStripWeight(item);
+                            const showLabel = shouldShowDriftStripLabel(
+                                item.symbol,
+                                segmentWeight,
+                                totalStripWeight
+                            );
+                            const tooltipText = `${item.symbol}: ${item.driftPercent > 0 ? '+' : ''}${item.driftPercent.toFixed(2)}% Drift (${item.effectiveAction})`;
                             return (
                                 <div
                                     key={item.symbol}
+                                    role="listitem"
                                     className={styles.heatmapSegment}
                                     style={getSegmentStyle(item)}
-                                    title={`${item.symbol}: ${item.driftPercent > 0 ? '+' : ''}${item.driftPercent.toFixed(2)}% Drift (${item.effectiveAction})`}
+                                    title={tooltipText}
+                                    aria-label={tooltipText}
                                 >
-                                    {labelWeight >= 5.5 ? item.symbol : ''}
+                                    {showLabel && (
+                                        <span className={styles.heatmapSegmentLabel}>
+                                            {item.symbol}
+                                        </span>
+                                    )}
                                 </div>
                             );
                         })}
