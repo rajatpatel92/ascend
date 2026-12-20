@@ -7,6 +7,7 @@ import { MdCheck, MdContentCopy, MdInfoOutline, MdRocketLaunch } from 'react-ico
 import styles from './page.module.css';
 import AscendLogo from '@/components/AscendLogo';
 import { PageTransition } from '@/components/MotionPrimitives';
+import { useTheme } from '@/context/ThemeContext';
 import type { DemoPublicConfig } from '@/lib/demo-mode';
 import {
     REMEMBER_ME_STORAGE_KEY,
@@ -15,6 +16,12 @@ import {
     recordLastActivity,
     sanitizeRelativeCallbackPath,
 } from '@/lib/auth-session';
+
+const LOGIN_THEME_PRESETS = [
+    { id: 'obsidian-carbon', label: 'Obsidian', name: 'Obsidian Carbon', bg: '#09090b', accent: '#3b82f6' },
+    { id: 'daylight-slate', label: 'Daylight', name: 'Daylight Slate', bg: '#f8fafc', accent: '#2563eb' },
+    { id: 'bloomberg-amber', label: 'Amber', name: 'Bloomberg Terminal Amber', bg: '#0a0a0c', accent: '#f59e0b' },
+] as const;
 
 interface LoginFormProps {
     demoConfig: DemoPublicConfig;
@@ -29,6 +36,7 @@ function LoginFormInner({ demoConfig }: LoginFormProps) {
     const [copiedField, setCopiedField] = useState<'username' | 'password' | null>(null);
     const searchParams = useSearchParams();
     const { update } = useSession();
+    const { resolvedThemeId, setActiveTheme } = useTheme();
 
     const reason = normalizeAuthReason(searchParams.get('reason'));
     const callbackUrl = sanitizeRelativeCallbackPath(searchParams.get('callbackUrl'));
@@ -216,6 +224,34 @@ function LoginFormInner({ demoConfig }: LoginFormProps) {
                         {isSubmitting ? 'Signing In…' : 'Sign In'}
                     </button>
                 </form>
+
+                <div className={styles.themeBar} role="group" aria-label="Preview color theme">
+                    <span className={styles.themeBarLabel}>Theme</span>
+                    <div className={styles.themeOptions}>
+                        {LOGIN_THEME_PRESETS.map((preset) => {
+                            const isActive = resolvedThemeId === preset.id;
+                            return (
+                                <button
+                                    key={preset.id}
+                                    type="button"
+                                    className={`${styles.themeChip} ${isActive ? styles.themeChipActive : ''}`}
+                                    aria-pressed={isActive}
+                                    aria-label={`Switch to ${preset.name} theme`}
+                                    onClick={() => setActiveTheme(preset.id)}
+                                >
+                                    <span
+                                        className={styles.themeSwatch}
+                                        style={{ background: preset.bg, borderColor: preset.accent }}
+                                        aria-hidden="true"
+                                    >
+                                        <span className={styles.themeSwatchDot} style={{ background: preset.accent }} />
+                                    </span>
+                                    {preset.label}
+                                </button>
+                            );
+                        })}
+                    </div>
+                </div>
 
                 {demoConfig.enabled && (
                     <p className={styles.demoFooterLink}>

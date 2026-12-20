@@ -1,11 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 36 36" fill="none">
-  <defs>
-    <linearGradient id="ascend-prism-grad" x1="0" y1="36" x2="36" y2="0" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#2563eb"/>
-      <stop offset="100%" stop-color="#10b981"/>
-    </linearGradient>
-  </defs>
-  <rect width="36" height="36" rx="10" fill="url(#ascend-prism-grad)"/>
-  <path d="M9 24L15.5 17.5L19.5 21.5L27 12" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M21.5 12H27V17.5" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect width="36" height="36" rx="9" fill="#09090B"/>
+  <rect x="0.75" y="0.75" width="34.5" height="34.5" rx="8.25" stroke="#27272A" stroke-width="1.5"/>
+  <path d="M18 7.5L7.5 27.5H13.6L18 18.6V7.5Z" fill="#2563EB"/>
+  <path d="M18 7.5V18.6L22.4 27.5H28.5L18 7.5Z" fill="#3B82F6"/>
+  <path d="M18 20.8L14.8 27.5H21.2L18 20.8Z" fill="#10B981"/>
 </svg>
