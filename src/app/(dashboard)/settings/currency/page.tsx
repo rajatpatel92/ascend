@@ -10,7 +10,17 @@ import { MdTableChart } from 'react-icons/md';
 
 const QUICK_CURRENCIES = ['USD', 'CAD', 'EUR', 'GBP', 'INR', 'AUD'];
 
-function ExchangeRateCell({ from, to, refreshToken }: { from: string; to: string; refreshToken: number }) {
+function ExchangeRateCell({
+    from,
+    to,
+    activeCurrency,
+    refreshToken,
+}: {
+    from: string;
+    to: string;
+    activeCurrency: string;
+    refreshToken: number;
+}) {
     const [rate, setRate] = useState<number | null>(null);
 
     useEffect(() => {
@@ -28,11 +38,19 @@ function ExchangeRateCell({ from, to, refreshToken }: { from: string; to: string
     }, [from, to, refreshToken]);
 
     const isSelf = from === to;
+    const isActiveCol = to === activeCurrency;
+    const cellClass = [
+        isSelf ? styles.matrixSelfCell : '',
+        isActiveCol ? styles.matrixActiveCol : '',
+    ]
+        .filter(Boolean)
+        .join(' ') || undefined;
+
     if (rate === null) {
-        return <td className={isSelf ? styles.matrixSelfCell : undefined}>{isSelf ? '1.0000' : '—'}</td>;
+        return <td className={cellClass}>{isSelf ? '1.0000' : '—'}</td>;
     }
 
-    return <td className={isSelf ? styles.matrixSelfCell : undefined}>{rate.toFixed(4)}</td>;
+    return <td className={cellClass}>{rate.toFixed(4)}</td>;
 }
 
 export default function CurrencySettingsPage() {
@@ -47,52 +65,44 @@ export default function CurrencySettingsPage() {
 
     return (
         <div className={styles.stack}>
-            <section className={styles.rowListCard} aria-label="Default reporting currency">
-                <div className={styles.rowItem}>
-                    <div className={styles.rowLabelCol}>
-                        <label htmlFor="defaultCurrency" className={styles.rowTitle}>
-                            Reporting Currency
+            <section className={`${styles.card} ${styles.controlBar}`} aria-label="Default reporting currency">
+                <div className={styles.controlBarGroup}>
+                    <div className={styles.controlBarMeta}>
+                        <label htmlFor="defaultCurrency" className={styles.controlBarLabel}>
+                            Base Reporting Currency
                         </label>
                         <span className={styles.rowHint}>
-                            Portfolio totals &amp; charts normalize into this currency · Sample:{' '}
-                            <span className={styles.rowPreviewValue}>{format(10000)}</span>
+                            Sample: <span className={styles.rowPreviewValue}>{format(10000)}</span>
                         </span>
                     </div>
-                    <div className={styles.rowControl}>
-                        <select
-                            id="defaultCurrency"
-                            value={currency}
-                            onChange={(e) => setCurrency(e.target.value)}
-                            className={styles.rowSelect}
-                        >
-                            {SUPPORTED_CURRENCIES.map((c) => (
-                                <option key={c.code} value={c.code}>
-                                    {c.code} ({c.symbol}) · {c.name}
-                                </option>
-                            ))}
-                        </select>
-                    </div>
+                    <select
+                        id="defaultCurrency"
+                        value={currency}
+                        onChange={(e) => setCurrency(e.target.value)}
+                        className={styles.rowSelect}
+                    >
+                        {SUPPORTED_CURRENCIES.map((c) => (
+                            <option key={c.code} value={c.code}>
+                                {c.code} ({c.symbol}) · {c.name}
+                            </option>
+                        ))}
+                    </select>
                 </div>
 
-                <div className={styles.rowItem}>
-                    <div className={styles.rowLabelCol}>
-                        <span className={styles.rowTitle}>Quick Switch</span>
-                        <span className={styles.rowHint}>One-tap toggle for common reporting currencies</span>
-                    </div>
-                    <div className={styles.rowControl}>
-                        <div className={styles.chipRow} role="group" aria-label="Quick currency switcher">
-                            {QUICK_CURRENCIES.filter((code) => SUPPORTED_CURRENCIES.some((c) => c.code === code)).map((code) => (
-                                <button
-                                    key={code}
-                                    type="button"
-                                    className={styles.chipBtn}
-                                    aria-pressed={currency === code}
-                                    onClick={() => setCurrency(code)}
-                                >
-                                    {code}
-                                </button>
-                            ))}
-                        </div>
+                <div className={styles.controlBarGroup}>
+                    <span className={styles.controlBarLabel}>Quick Switch</span>
+                    <div className={styles.chipRow} role="group" aria-label="Quick currency switcher">
+                        {QUICK_CURRENCIES.filter((code) => SUPPORTED_CURRENCIES.some((c) => c.code === code)).map((code) => (
+                            <button
+                                key={code}
+                                type="button"
+                                className={styles.chipBtn}
+                                aria-pressed={currency === code}
+                                onClick={() => setCurrency(code)}
+                            >
+                                {code}
+                            </button>
+                        ))}
                     </div>
                 </div>
             </section>
@@ -140,6 +150,7 @@ export default function CurrencySettingsPage() {
                                             key={`${from.code}-${to.code}`}
                                             from={from.code}
                                             to={to.code}
+                                            activeCurrency={currency}
                                             refreshToken={refreshToken}
                                         />
                                     ))}

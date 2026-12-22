@@ -19,11 +19,24 @@ export default function SettingsHubPage() {
     const sampleCurrencyPreview = format(12345.67);
 
     return (
-        <div className={styles.stack}>
+        <div className={styles.generalGrid}>
             <section className={styles.rowListCard} aria-label="General preferences">
+                <div className={styles.rowListCardHeader}>
+                    <div className={styles.cardTitleGroup}>
+                        <h2 className={styles.cardTitle}>Workspace Preferences</h2>
+                        <p className={styles.cardSubheading}>
+                            Display formatting, color mode, and default reporting units.
+                        </p>
+                    </div>
+                    <Link href="/settings/appearance" className={styles.studioLinkBtn}>
+                        <MdPalette size={15} aria-hidden="true" />
+                        <span>Themes &amp; Studio</span>
+                    </Link>
+                </div>
+
                 <div className={styles.rowItem}>
                     <div className={styles.rowLabelCol}>
-                        <span className={styles.rowTitle}>Appearance</span>
+                        <span className={styles.rowTitle}>Color Mode</span>
                         <span className={styles.rowHint}>
                             Active theme: <span className={styles.rowPreviewValue}>{resolvedThemeName}</span>
                             {' · '}
@@ -64,11 +77,6 @@ export default function SettingsHubPage() {
                                 Dark
                             </button>
                         </div>
-
-                        <Link href="/settings/appearance" className={styles.studioLinkBtn}>
-                            <MdPalette size={15} aria-hidden="true" />
-                            <span>Themes &amp; Studio</span>
-                        </Link>
                     </div>
                 </div>
 

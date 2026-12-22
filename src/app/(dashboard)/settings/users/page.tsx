@@ -40,6 +40,13 @@ function getRoleBadgeClass(role: string): string {
     return styles.pillViewer;
 }
 
+function getInitials(displayName: string): string {
+    const parts = displayName.trim().split(/\s+/).filter(Boolean);
+    if (parts.length === 0) return 'U';
+    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+    return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
 export default function UserManagementPage() {
     const { data: session } = useSession();
     const { formatDate } = useDate();
@@ -288,28 +295,34 @@ export default function UserManagementPage() {
                             <th className={styles.th}>Username</th>
                             <th className={styles.th}>Role</th>
                             <th className={styles.th}>Created</th>
-                            <th className={styles.th}>Actions</th>
+                            <th className={`${styles.th} ${styles.thRight}`}>Actions</th>
                         </tr>
                     </thead>
                     <tbody>
                         {users.map((user) => {
                             const isSelf = user.id === sessionUser.id;
+                            const label = user.name || user.username;
                             return (
                                 <tr key={user.id}>
                                     <td className={styles.td}>
                                         <span className={styles.userCell}>
+                                            <span className={styles.avatar} aria-hidden="true">
+                                                {getInitials(label)}
+                                            </span>
                                             <span>{user.name || '—'}</span>
                                             {isSelf && <span className={`${styles.pill} ${styles.pillAdmin}`}>You</span>}
                                         </span>
                                     </td>
-                                    <td className={styles.td}>{user.username}</td>
+                                    <td className={styles.td}>
+                                        <span className={styles.usernameText}>@{user.username}</span>
+                                    </td>
                                     <td className={styles.td}>
                                         <span className={`${styles.pill} ${getRoleBadgeClass(user.role)}`}>
                                             {user.role}
                                         </span>
                                     </td>
                                     <td className={styles.td}>{formatDate(user.createdAt)}</td>
-                                    <td className={styles.td}>
+                                    <td className={`${styles.td} ${styles.tdRight}`}>
                                         <div className={styles.itemActions}>
                                             {(isAdmin || isSelf) && (
                                                 <button

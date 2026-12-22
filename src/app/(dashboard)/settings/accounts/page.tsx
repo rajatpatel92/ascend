@@ -389,7 +389,41 @@ export default function AccountsSettingsPage() {
                 </div>
             </CollapsibleBanner>
 
-            <div className={styles.settingsGrid}>
+            <section className={`${styles.card} ${styles.controlBar} ${styles.controlBarCompact}`} aria-label="Accounts summary and filter">
+                <div className={styles.pillGroup}>
+                    <span className={`${styles.statusPill} ${styles.statusInfo}`}>
+                        {platforms.length} Platform{platforms.length === 1 ? '' : 's'}
+                    </span>
+                    <span className={`${styles.statusPill} ${styles.statusPositive}`}>
+                        {activeAccountCount} Active Account{activeAccountCount === 1 ? '' : 's'}
+                    </span>
+                    <span className={`${styles.statusPill} ${styles.statusNeutral}`}>
+                        {accounts.length - activeAccountCount} Inactive
+                    </span>
+                </div>
+
+                <div className={styles.filterPillGroup} role="group" aria-label="Filter accounts by status">
+                    {(
+                        [
+                            { id: 'ALL', label: `All (${accounts.length})` },
+                            { id: 'ACTIVE', label: `Active (${activeAccountCount})` },
+                            { id: 'INACTIVE', label: `Inactive (${accounts.length - activeAccountCount})` }
+                        ] as ReadonlyArray<{ id: AccountStatusFilter; label: string }>
+                    ).map((tab) => (
+                        <button
+                            key={tab.id}
+                            type="button"
+                            className={styles.filterPillBtn}
+                            aria-pressed={statusFilter === tab.id}
+                            onClick={() => setStatusFilter(tab.id)}
+                        >
+                            {tab.label}
+                        </button>
+                    ))}
+                </div>
+            </section>
+
+            <div className={styles.accountsGrid}>
                 {/* Platforms Card */}
                 <section className={styles.card} aria-label="Brokerages and platforms">
                     <div className={styles.cardHeader}>
@@ -522,30 +556,9 @@ export default function AccountsSettingsPage() {
                             </p>
                         </div>
 
-                        <div className={styles.pillGroup}>
-                            <span className={`${styles.statusPill} ${styles.statusPositive}`}>
-                                {activeAccountCount} Active
-                            </span>
-                            <div className={styles.filterPillGroup} role="group" aria-label="Filter accounts by status">
-                                {(
-                                    [
-                                        { id: 'ALL', label: `All (${accounts.length})` },
-                                        { id: 'ACTIVE', label: `Active (${activeAccountCount})` },
-                                        { id: 'INACTIVE', label: `Inactive (${accounts.length - activeAccountCount})` }
-                                    ] as ReadonlyArray<{ id: AccountStatusFilter; label: string }>
-                                ).map((tab) => (
-                                    <button
-                                        key={tab.id}
-                                        type="button"
-                                        className={styles.filterPillBtn}
-                                        aria-pressed={statusFilter === tab.id}
-                                        onClick={() => setStatusFilter(tab.id)}
-                                    >
-                                        {tab.label}
-                                    </button>
-                                ))}
-                            </div>
-                        </div>
+                        <span className={`${styles.statusPill} ${styles.statusNeutral}`}>
+                            {filteredAccounts.length} Shown
+                        </span>
                     </div>
 
                     <form onSubmit={handleAddAccount} className={styles.formColumnWrap}>

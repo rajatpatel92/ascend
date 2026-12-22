@@ -2,7 +2,7 @@
 .stack {
     display: flex;
     flex-direction: column;
-    gap: 1.5rem;
+    gap: var(--density-gap, 1.25rem);
     min-width: 0;
 }
 
@@ -10,9 +10,19 @@
 .rowListCard {
     background: var(--card-bg);
     border: 1px solid var(--card-border);
-    border-radius: 0.9rem;
+    border-radius: var(--radius-card, 14px);
     overflow: hidden;
     min-width: 0;
+}
+
+.rowListCardHeader {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 0.75rem 1rem;
+    flex-wrap: wrap;
+    padding: var(--density-card-pad, 1.25rem);
+    border-bottom: 1px solid var(--card-border);
 }
 
 .rowItem {
@@ -69,7 +79,7 @@
     min-height: 38px;
     padding: 0.4rem 0.75rem;
     border-radius: 0.55rem;
-    border: 1px solid #cbd5e1;
+    border: 1px solid var(--card-border);
     background: var(--input-bg);
     color: var(--text-primary);
     font: inherit;
@@ -81,17 +91,11 @@
 }
 
 :global([data-theme='dark']) .rowSelect {
-    border-color: #27272a;
-    background: #09090b;
     color-scheme: dark;
 }
 
 .rowSelect:hover {
-    border-color: #94a3b8;
-}
-
-:global([data-theme='dark']) .rowSelect:hover {
-    border-color: #3f3f46;
+    border-color: var(--text-tertiary);
 }
 
 .rowSelect:focus-visible {
@@ -106,7 +110,7 @@
     gap: 0.2rem;
     padding: 0.2rem;
     border-radius: 0.55rem;
-    background: var(--hover-bg);
+    background: var(--background);
     border: 1px solid var(--card-border);
 }
 
@@ -149,15 +153,22 @@
     outline-offset: 2px;
 }
 
-:global([data-theme='dark']) .rowToggle {
-    background: #09090b;
-    border-color: #27272a;
+.generalGrid {
+    display: grid;
+    grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+    gap: var(--density-gap, 1.25rem);
+    align-items: start;
+    min-width: 0;
+}
+
+.generalGrid > * {
+    min-width: 0;
 }
 
 .settingsGrid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 1.25rem;
+    gap: var(--density-gap, 1.25rem);
     align-items: start;
     min-width: 0;
 }
@@ -173,20 +184,71 @@
 .grid {
     display: grid;
     grid-template-columns: 1fr;
-    gap: 1.25rem;
+    gap: var(--density-gap, 1.25rem);
+    min-width: 0;
+}
+
+.accountsGrid {
+    display: grid;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+    gap: var(--density-gap, 1.25rem);
+    align-items: start;
+    min-width: 0;
+}
+
+.accountsGrid > * {
     min-width: 0;
 }
 
 .card {
     background: var(--card-bg);
     border: 1px solid var(--card-border);
-    border-radius: 1.125rem;
-    padding: 1.4rem;
+    border-radius: var(--radius-card, 14px);
+    padding: var(--density-card-pad, 1.5rem);
     box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.04);
     display: flex;
     flex-direction: column;
-    gap: 1.15rem;
+    gap: var(--density-gap, 1.25rem);
     min-width: 0;
+}
+
+/* Placed after .card so horizontal row layout and compact padding take precedence */
+.controlBar {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.85rem 1.5rem;
+    padding: 0.9rem var(--density-card-pad, 1.35rem);
+}
+
+.controlBarCompact {
+    border-radius: calc(var(--radius-card, 14px) - 2px);
+    padding: 0.7rem 1rem;
+    gap: 0.75rem 1.25rem;
+}
+
+.controlBarGroup {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.6rem 0.9rem;
+    min-width: 0;
+}
+
+.controlBarMeta {
+    display: flex;
+    flex-direction: column;
+    gap: 0.12rem;
+    min-width: 0;
+}
+
+.controlBarLabel {
+    font-size: 0.72rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-secondary);
 }
 
 .cardHeader {
@@ -369,7 +431,7 @@
     min-height: 44px;
     padding: 0.5rem 0.75rem;
     border-radius: 0.625rem;
-    border: 1px solid #cbd5e1;
+    border: 1px solid var(--card-border);
     background: var(--input-bg);
     color: var(--text-primary);
     font: inherit;
@@ -380,18 +442,12 @@
 
 :global([data-theme='dark']) .input,
 :global([data-theme='dark']) .select {
-    border-color: #27272a;
     color-scheme: dark;
 }
 
 .input:hover,
 .select:hover {
-    border-color: #94a3b8;
-}
-
-:global([data-theme='dark']) .input:hover,
-:global([data-theme='dark']) .select:hover {
-    border-color: #3f3f46;
+    border-color: var(--text-tertiary);
 }
 
 .input:focus-visible,
@@ -427,7 +483,7 @@
     border: none;
     border-radius: 0.45rem;
     background: transparent;
-    color: #475569;
+    color: var(--text-secondary);
     font: inherit;
     font-size: 0.8125rem;
     font-weight: 600;
@@ -438,10 +494,6 @@
 .rowToggle .modeBtn {
     min-height: 32px;
     padding: 0.3rem 0.85rem;
-}
-
-:global([data-theme='dark']) .modeBtn {
-    color: #a1a1aa;
 }
 
 .modeBtn:hover {
@@ -481,14 +533,14 @@
     font: inherit;
     font-size: 0.78rem;
     font-weight: 600;
-    color: #475569;
+    color: var(--text-secondary);
     cursor: pointer;
     transition: color 0.15s ease, background-color 0.15s ease;
     font-variant-numeric: tabular-nums;
 }
 
-:global([data-theme='dark']) .filterPillBtn {
-    color: #a1a1aa;
+.filterPillBtn:hover {
+    color: var(--text-primary);
 }
 
 .filterPillBtn[aria-pressed='true'] {
@@ -511,8 +563,8 @@
 .chipBtn {
     padding: 0.32rem 0.72rem;
     border-radius: 9999px;
-    border: 1px solid #cbd5e1;
-    background: var(--input-bg);
+    border: 1px solid var(--card-border);
+    background: var(--background);
     color: var(--text-secondary);
     font: inherit;
     font-size: 0.78rem;
@@ -521,18 +573,9 @@
     transition: all 0.15s ease;
 }
 
-:global([data-theme='dark']) .chipBtn {
-    border-color: #27272a;
-    background: #09090b;
-}
-
 .chipBtn:hover {
     color: var(--text-primary);
-    border-color: #94a3b8;
-}
-
-:global([data-theme='dark']) .chipBtn:hover {
-    border-color: #3f3f46;
+    border-color: var(--text-tertiary);
 }
 
 .chipBtn[aria-pressed='true'] {
@@ -689,11 +732,7 @@
 }
 
 .item:hover {
-    border-color: #cbd5e1;
-}
-
-:global([data-theme='dark']) .item:hover {
-    border-color: #3f3f46;
+    border-color: var(--text-tertiary);
 }
 
 .itemInactive {
@@ -860,7 +899,7 @@
 
 .matrixTable th,
 .matrixTable td {
-    padding: 0.65rem 0.6rem;
+    padding: 0.75rem 0.9rem;
     border-bottom: 1px solid var(--card-border);
     text-align: right;
 }
@@ -888,25 +927,18 @@
     background: var(--primary-soft) !important;
 }
 
-:global([data-theme='dark']) .matrixActiveHeader {
-    color: var(--primary-text) !important;
-    background: var(--primary-soft) !important;
+.matrixActiveCol {
+    background: var(--primary-soft);
+    font-weight: 600;
 }
 
 .matrixActiveRow td {
     background: var(--primary-soft);
 }
 
-:global([data-theme='dark']) .matrixActiveRow td {
-    background: var(--primary-soft);
-}
-
 .matrixActiveRow td:first-child {
-    background: var(--card-bg);
-    color: var(--primary-text);
-}
-
-:global([data-theme='dark']) .matrixActiveRow td:first-child {
+    background-color: var(--card-bg);
+    background-image: linear-gradient(var(--primary-soft), var(--primary-soft));
     color: var(--primary-text);
 }
 
@@ -953,7 +985,7 @@
 /* Market Sync Diagnostics Grid */
 .diagGrid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 0.75rem;
 }
 
@@ -1010,6 +1042,174 @@
     padding: 2rem 1rem;
     color: var(--text-secondary);
     font-size: 0.875rem;
+}
+
+/* Account Types & Annual Contribution Limits Card Grid */
+.accountTypesGrid {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.75rem;
+}
+
+.accountTypeCard {
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+    padding: 0.9rem 1rem;
+    border-radius: 0.75rem;
+    background: var(--background);
+    border: 1px solid var(--card-border);
+    min-width: 0;
+    transition: border-color 0.15s ease;
+}
+
+.accountTypeCard:hover {
+    border-color: var(--text-tertiary);
+}
+
+.accountTypeCardExpanded {
+    grid-column: 1 / -1;
+    border-color: var(--primary-border);
+}
+
+.accountTypeTopRow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    min-width: 0;
+}
+
+.accountTypeTitle {
+    font-size: 0.92rem;
+    font-weight: 700;
+    color: var(--text-primary);
+    line-height: 1.3;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.accountTypeCurr {
+    font-size: 0.75rem;
+    font-weight: 500;
+    color: var(--text-secondary);
+    margin-left: 0.3rem;
+}
+
+.accountTypeLimitLine {
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--text-primary);
+    font-variant-numeric: tabular-nums;
+    line-height: 1.35;
+}
+
+.accountTypeLimitMuted {
+    color: var(--text-secondary);
+    font-weight: 500;
+}
+
+.accountTypeLimitWarning {
+    color: #92400e;
+}
+
+:global([data-theme='dark']) .accountTypeLimitWarning {
+    color: #fbbf24;
+}
+
+.accountTypeFooter {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    margin-top: auto;
+    padding-top: 0.55rem;
+    border-top: 1px solid var(--card-border);
+}
+
+.accountTypeWindow {
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+    min-width: 0;
+}
+
+.accountTypeFooterActions {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.55rem;
+    flex-shrink: 0;
+}
+
+.manageLimitsBtn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.15rem;
+    border: none;
+    background: transparent;
+    padding: 0.15rem 0;
+    font: inherit;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--primary-text);
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.manageLimitsBtn:hover {
+    text-decoration: underline;
+}
+
+.manageLimitsBtn:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+    border-radius: 0.25rem;
+}
+
+.cardTextBtn {
+    border: none;
+    background: transparent;
+    padding: 0.15rem 0;
+    font: inherit;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.cardTextBtn:hover {
+    color: var(--text-primary);
+    text-decoration: underline;
+}
+
+.cardTextBtnDanger {
+    color: #b91c1c;
+}
+
+:global([data-theme='dark']) .cardTextBtnDanger {
+    color: #f87171;
+}
+
+.cardTextBtnDanger:hover {
+    color: #dc2626;
+}
+
+.cardTextBtn:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+    border-radius: 0.25rem;
+}
+
+.cardTextBtn:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
 }
 
 /* Account Type Tax & Yearly Contribution Limits Sub-Panel */
@@ -1118,15 +1318,43 @@
 }
 
 @media (max-width: 1180px) {
-    .settingsGrid {
+    .settingsGrid,
+    .generalGrid,
+    .accountsGrid {
         grid-template-columns: 1fr;
+    }
+
+    .diagGrid,
+    .accountTypesGrid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 }
 
 @media (max-width: 640px) {
+    .diagGrid,
+    .accountTypesGrid {
+        grid-template-columns: 1fr;
+    }
+
     .card {
         padding: 1rem;
-        border-radius: 0.875rem;
+        border-radius: var(--radius-card, 0.875rem);
+    }
+
+    .controlBar {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 0.85rem;
+    }
+
+    .rowListCardHeader {
+        padding: 1rem;
+    }
+
+    .manageLimitsBtn,
+    .cardTextBtn {
+        min-height: 36px;
+        padding: 0.3rem 0.25rem;
     }
 
     .rowItem {

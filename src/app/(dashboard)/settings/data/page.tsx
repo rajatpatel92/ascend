@@ -1387,10 +1387,11 @@ export default function MasterDataSettingsPage() {
                                         <span>{curr}</span>
                                         <span>{groupItems.length}</span>
                                     </div>
-                                    <ul className={styles.list}>
+                                    <ul className={styles.accountTypesGrid}>
                                         {groupItems.map((type) => {
                                             const limits = type.contributionLimits || [];
                                             const isExpanded = expandedLimitTypeIds.has(type.id);
+                                            const isEditingThis = editingScope === 'ACC' && editingId === type.id;
                                             const activeWindows = resolveActiveWindows(limits, todayUtc);
                                             const primaryWin = activeWindows[0];
                                             const draft = getLimitDraft(type);
@@ -1398,83 +1399,97 @@ export default function MasterDataSettingsPage() {
                                             const isSavingLimit = savingLimitTypeId === type.id;
 
                                             return (
-                                                <li key={type.id} className={`${styles.item} ${styles.itemColumn}`}>
-                                                    <div className={styles.itemMainRow}>
-                                                        {editingScope === 'ACC' && editingId === type.id ? (
-                                                            <div className={styles.editForm}>
-                                                                <input
-                                                                    value={editName}
-                                                                    onChange={(e) => setEditName(e.target.value)}
-                                                                    aria-label="Edit account type name"
-                                                                    className={styles.input}
-                                                                    style={{ flex: '2 1 150px' }}
-                                                                />
-                                                                <select
-                                                                    value={editCurrency}
-                                                                    onChange={(e) => setEditCurrency(e.target.value)}
-                                                                    aria-label="Edit account type currency"
-                                                                    className={styles.select}
-                                                                    style={{ flex: '1 1 95px' }}
-                                                                >
-                                                                    {SUPPORTED_CURRENCIES.map((c) => (
-                                                                        <option key={c.code} value={c.code}>{c.code}</option>
-                                                                    ))}
-                                                                </select>
-                                                                <select
-                                                                    value={editTaxStatus}
-                                                                    onChange={(e) => setEditTaxStatus(e.target.value as TaxStatus)}
-                                                                    aria-label="Edit account type tax status"
-                                                                    className={styles.select}
-                                                                    style={{ flex: '1 1 135px' }}
-                                                                >
-                                                                    {TAX_STATUS_OPTIONS.map((opt) => (
-                                                                        <option key={opt.value} value={opt.value}>{opt.label}</option>
-                                                                    ))}
-                                                                </select>
-                                                                <div className={styles.editActions}>
-                                                                    <button type="button" onClick={handleUpdateAccountType} className={styles.saveButton} disabled={busyAccountTypeId === type.id}>
-                                                                        {busyAccountTypeId === type.id ? 'Saving...' : 'Save'}
-                                                                    </button>
-                                                                    <button type="button" onClick={cancelEditing} className={styles.cancelButton} disabled={busyAccountTypeId === type.id}>Cancel</button>
-                                                                </div>
+                                                <li
+                                                    key={type.id}
+                                                    className={`${styles.accountTypeCard} ${(isExpanded || isEditingThis) ? styles.accountTypeCardExpanded : ''}`}
+                                                >
+                                                    {isEditingThis ? (
+                                                        <div className={styles.editForm}>
+                                                            <input
+                                                                value={editName}
+                                                                onChange={(e) => setEditName(e.target.value)}
+                                                                aria-label="Edit account type name"
+                                                                className={styles.input}
+                                                                style={{ flex: '2 1 150px' }}
+                                                            />
+                                                            <select
+                                                                value={editCurrency}
+                                                                onChange={(e) => setEditCurrency(e.target.value)}
+                                                                aria-label="Edit account type currency"
+                                                                className={styles.select}
+                                                                style={{ flex: '1 1 95px' }}
+                                                            >
+                                                                {SUPPORTED_CURRENCIES.map((c) => (
+                                                                    <option key={c.code} value={c.code}>{c.code}</option>
+                                                                ))}
+                                                            </select>
+                                                            <select
+                                                                value={editTaxStatus}
+                                                                onChange={(e) => setEditTaxStatus(e.target.value as TaxStatus)}
+                                                                aria-label="Edit account type tax status"
+                                                                className={styles.select}
+                                                                style={{ flex: '1 1 135px' }}
+                                                            >
+                                                                {TAX_STATUS_OPTIONS.map((opt) => (
+                                                                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                                                                ))}
+                                                            </select>
+                                                            <div className={styles.editActions}>
+                                                                <button type="button" onClick={handleUpdateAccountType} className={styles.saveButton} disabled={busyAccountTypeId === type.id}>
+                                                                    {busyAccountTypeId === type.id ? 'Saving...' : 'Save'}
+                                                                </button>
+                                                                <button type="button" onClick={cancelEditing} className={styles.cancelButton} disabled={busyAccountTypeId === type.id}>Cancel</button>
                                                             </div>
-                                                        ) : (
-                                                            <>
-                                                                <div className={styles.accountInfo}>
-                                                                    <span className={styles.accountName}>
-                                                                        <span>{type.name}</span>
-                                                                        <span className={`${styles.statusPill} ${getTaxStatusPillClass(type.taxStatus)}`}>
-                                                                            {getTaxStatusLabel(type.taxStatus)}
-                                                                        </span>
-                                                                        {primaryWin ? (
-                                                                            primaryWin.isStaleLimit ? (
-                                                                                <span className={`${styles.statusPill} ${styles.statusWarning}`}>
-                                                                                    Stale limit ({type.currency} {primaryWin.limitAmount.toLocaleString()}) — Add {currentYear}
-                                                                                </span>
-                                                                            ) : (
-                                                                                <span className={`${styles.statusPill} ${styles.statusNeutral}`}>
-                                                                                    {primaryWin.taxYear}: {type.currency} {primaryWin.limitAmount.toLocaleString()}
-                                                                                </span>
-                                                                            )
-                                                                        ) : (
-                                                                            <span className={`${styles.statusPill} ${styles.statusNeutral}`}>
-                                                                                Unlimited
-                                                                            </span>
-                                                                        )}
-                                                                    </span>
-                                                                </div>
-                                                                <div className={styles.itemActions}>
+                                                        </div>
+                                                    ) : (
+                                                        <>
+                                                            <div className={styles.accountTypeTopRow}>
+                                                                <span className={styles.accountTypeTitle} title={type.name}>
+                                                                    {type.name}
+                                                                    <span className={styles.accountTypeCurr}>({type.currency})</span>
+                                                                </span>
+                                                                <span className={`${styles.statusPill} ${getTaxStatusPillClass(type.taxStatus)}`}>
+                                                                    {getTaxStatusLabel(type.taxStatus)}
+                                                                </span>
+                                                            </div>
+
+                                                            <div
+                                                                className={`${styles.accountTypeLimitLine} ${
+                                                                    primaryWin
+                                                                        ? primaryWin.isStaleLimit
+                                                                            ? styles.accountTypeLimitWarning
+                                                                            : ''
+                                                                        : styles.accountTypeLimitMuted
+                                                                }`}
+                                                            >
+                                                                {primaryWin
+                                                                    ? primaryWin.isStaleLimit
+                                                                        ? `Stale: ${type.currency} ${primaryWin.limitAmount.toLocaleString()} — Add ${currentYear}`
+                                                                        : `${type.currency} ${primaryWin.limitAmount.toLocaleString()} / ${primaryWin.taxYear}`
+                                                                    : 'Unlimited contributions'}
+                                                            </div>
+
+                                                            <div className={styles.accountTypeFooter}>
+                                                                <span className={styles.accountTypeWindow}>
+                                                                    {primaryWin
+                                                                        ? `${toUtcDateKey(primaryWin.windowStart)} – ${toUtcDateKey(primaryWin.windowEnd)}`
+                                                                        : 'No annual cap'}
+                                                                </span>
+                                                                <div className={styles.accountTypeFooterActions}>
                                                                     <button
                                                                         type="button"
                                                                         onClick={() => toggleExpandLimits(type)}
-                                                                        className={styles.editButton}
+                                                                        className={styles.manageLimitsBtn}
                                                                         aria-expanded={isExpanded}
-                                                                        style={{ display: 'inline-flex', alignItems: 'center', gap: '0.2rem' }}
                                                                     >
-                                                                        <span>Limits{limits.length > 0 ? ` (${limits.length})` : ''}</span>
+                                                                        <span>
+                                                                            {isExpanded
+                                                                                ? 'Hide Limits'
+                                                                                : `Manage Limits${limits.length > 0 ? ` (${limits.length})` : ''}`}
+                                                                        </span>
                                                                         {isExpanded
-                                                                            ? <MdExpandLess size={16} aria-hidden="true" />
-                                                                            : <MdExpandMore size={16} aria-hidden="true" />}
+                                                                            ? <MdExpandLess size={15} aria-hidden="true" />
+                                                                            : <MdExpandMore size={15} aria-hidden="true" />}
                                                                     </button>
                                                                     <button
                                                                         type="button"
@@ -1485,22 +1500,22 @@ export default function MasterDataSettingsPage() {
                                                                             setEditCurrency(type.currency);
                                                                             setEditTaxStatus(type.taxStatus || 'TAXABLE');
                                                                         }}
-                                                                        className={styles.editButton}
+                                                                        className={styles.cardTextBtn}
                                                                     >
                                                                         Edit
                                                                     </button>
                                                                     <button
                                                                         type="button"
                                                                         onClick={() => handleDeleteAccountType(type.id)}
-                                                                        className={styles.deleteButton}
+                                                                        className={`${styles.cardTextBtn} ${styles.cardTextBtnDanger}`}
                                                                         disabled={busyAccountTypeId === type.id}
                                                                     >
                                                                         {busyAccountTypeId === type.id ? '...' : 'Delete'}
                                                                     </button>
                                                                 </div>
-                                                            </>
-                                                        )}
-                                                    </div>
+                                                            </div>
+                                                        </>
+                                                    )}
 
                                                     {isExpanded && (
                                                         <div className={styles.limitsPanel} aria-label={`Contribution limits for ${type.name}`}>

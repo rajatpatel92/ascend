@@ -304,8 +304,9 @@ export default function AppearanceSettings() {
 
     return (
         <div className={styles.container}>
-            {/* Color Mode & System Day/Night Pairing */}
-            <section className={styles.sectionCard} aria-label="Color mode">
+            <div className={styles.topControlsGrid}>
+                {/* Color Mode & System Day/Night Pairing */}
+                <section className={styles.sectionCard} aria-label="Color mode">
                 <div className={styles.modeBar}>
                     <div>
                         <h2 className={styles.sectionTitle}>Color Mode &amp; System Schedule</h2>
@@ -483,6 +484,7 @@ export default function AppearanceSettings() {
                     </div>
                 </div>
             </section>
+            </div>
 
             {/* Pre-Configured Themes */}
             <section className={styles.sectionCard} aria-label="Pre-configured themes">

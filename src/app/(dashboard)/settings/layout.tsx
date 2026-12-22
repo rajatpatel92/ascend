@@ -44,7 +44,6 @@ export default function SettingsLayout({ children }: { children: React.ReactNode
 
     const user = session?.user as SessionUser | undefined;
     const role = user?.role || 'VIEWER';
-    const displayName = user?.name || user?.username;
 
     const visibleSections = getVisibleSettingsSections(role);
     const activeSection = getActiveSettingsSection(pathname);
@@ -53,19 +52,11 @@ export default function SettingsLayout({ children }: { children: React.ReactNode
         <div className={styles.container}>
             <header className={styles.header}>
                 <div className={styles.headerLeft}>
-                    <span className={styles.eyebrow}>Settings</span>
                     <h1 className={styles.title}>{activeSection.name}</h1>
                     <p className={styles.subtitle}>{activeSection.description}</p>
                 </div>
 
                 <div className={styles.headerRight}>
-                    {session?.user && (
-                        <div className={styles.userBadge}>
-                            {displayName && <span>{displayName}</span>}
-                            <span className={styles.rolePill}>{role}</span>
-                        </div>
-                    )}
-
                     <button
                         type="button"
                         className={styles.mobileSectionsBtn}
