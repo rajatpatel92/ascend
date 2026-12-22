@@ -36,26 +36,36 @@ The **Portfolio Rebalancer** (`/rebalancer`) is a strategic portfolio discipline
 
 ---
 
-## 📊 3. Drift Math, Summary Metrics & Visualizations
+## 📊 3. Layout, Drift Math, Summary Metrics & Visualizations
 
-Ascend evaluates portfolio weights in your selected display currency (`src/lib/rebalance-planner.ts` & `src/lib/rebalance-extensions.ts`):
+Ascend uses an **Execution-First Command Ribbon** layout (`/rebalancer`):
+* **Strategy Command Ribbon**: Single-row bar housing **Mode** (`Full` / `Buy-Only` + inline cash deposit), **Scope** (`Ticker` / `Asset Type`), **Tolerance Band**, **Share Sizing** (`Fractional` / `Whole`), and an anchored **`Excluded`** symbols popover.
+* **Compact KPI Strip**: Shows **Evaluated Portfolio Value**, **Drift & Turnover**, **Trade Volume**, and **Execution Progress**.
+* **Yearly Contribution Room Strip**: Tracks per-owner net external inflows YTD + planned rebalance buys against configured account-type limits, flagging overlapping grace deadlines (e.g., RRSP `Mar 31`) and stale limits.
+* **Execution Checklist (Above the Fold)**: Interactive Portfolio Drift Strip, inline `Weight vs. Target` bullet bars, filter tabs, and expandable tax- & limit-aware account routing.
+* **Balanced 2-Up Visual Analytics**: Collapsible full-width panel displaying **Current vs. Target vs. Post-Trade** alongside **Drift & Tolerance Band** (plus a **5Y Glide Path** tab).
+* **Slide-Over Target Studio Drawer**: Opens over the right side of the page without shifting the checklist layout.
+
+Ascend evaluates portfolio weights in your selected display currency (`src/lib/rebalance-planner.ts`, `src/lib/rebalance-extensions.ts`, and `src/lib/contribution-limits.ts`):
 
 1. **Current Weight ($W_{\text{current}}$)**:
    $$W_{\text{current}, i} = \left( \frac{V_{\text{asset}, i}}{V_{\text{total}}} \right) \times 100\%$$
 2. **Drift Percentage ($\Delta W_i$) & Monetary Drift ($\Delta V_i$)**:
    $$\Delta W_i = W_{\text{current}, i} - W_{\text{target}, i}$$
    $$\Delta V_i = V_{\text{asset}, i} - (W_{\text{target}, i} \times V_{\text{total}})$$
-3. **Summary Diagnostics**: Displays **Total Buy Value**, **Total Sell Value**, **Portfolio Turnover %**, **Max Absolute Drift**, **Out-of-Band Count**, and **Unallocated Cash**.
-4. **Interactive Charts**: Visual comparison charts plotting **Current vs. Target Allocation Weights** and **Post-Trade Projected Weights**.
+3. **Summary Diagnostics**: Displays **Total Buy Value**, **Total Sell Value**, **Portfolio Turnover %**, **Max Absolute Drift**, **Out-of-Band Count**, **Execution Progress**, and **Unallocated Cash**.
 
 ---
 
-## 🏦 4. Tax-Aware Account Routing & Trade Checklist
+## 🏦 4. Tax-Aware Account Routing, Contribution Limits & Auto-Spill
 
-When a position spans multiple accounts (e.g., held in both a `TFSA`, `RRSP`, and `Taxable Margin` account), expanding a rebalance row reveals per-account trade guidance (`allocateTradeAcrossAccounts`):
-* **Sell Prioritization**: Sells are routed to **`Tax-Free`** accounts first, **`Tax-Deferred`** accounts second, and **`Taxable`** accounts last—displaying a clear **`Taxable Sale`** warning badge whenever a taxable liquidation is unavoidable.
-* **Buy Routing**: Allocates buys across eligible active accounts within scope.
-* **Trade Execution Checklist**: Mark rows complete as you place orders in your brokerage; share counts respect native trading currencies and execution prices.
+Account tax tiers (`Tax-Free`, `Tax-Deferred`, `Taxable`) and per-year contribution limits (with configurable contribution windows such as RRSP `Jan 1 – Mar 31` next year, US IRA `Apr 15`, India FY `Apr 1 – Mar 31`, or custom dates) are managed in **Settings → Master Data → Account Types**.
+
+Ascend runs a portfolio-wide two-pass router (`allocatePlanAcrossAccounts`):
+* **Pass 1 (Sells)**: Routes sells to **`Tax-Free`** → **`Tax-Deferred`** → **`Taxable`**, flagging **`Taxable Sale`** warnings when taxable liquidations occur and crediting same-account **Internal Sell Proceeds** (`$0` contribution room consumed).
+* **Pass 2 (Buys)**: Consumes same-account internal proceeds first, then routes new contributions across **`Tax-Free`** → **`Tax-Deferred`** → **`Taxable`** while enforcing shared **per-owner yearly limits** (calculated from YTD net external inflows: `DEPOSIT` + `BUY` + `ADD` minus `DRIP`, reinvested dividends, `TRANSFER_IN`, and same-account sells). Excluded symbols still count against yearly room.
+* **Auto-Spill Overflow**: When a tax-sheltered account hits its yearly limit, excess buys automatically spill into the next eligible active account in tax-priority order (even if it does not hold the ticker yet), showing a **`Cap Reached — Overflow Routed`** badge and exact **`Funding Source`** inside the expanded row.
+* **Overlapping Grace Windows**: During Jan–Mar RRSP/IRA overlaps, contributions are attributed **FIFO** to the earliest expiring open window first.
 
 ---
 

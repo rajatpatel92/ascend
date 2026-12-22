@@ -114,11 +114,28 @@ model ActivityType {
 }
 
 model AccountType {
-  id       String @id @default(uuid())
-  name     String
-  currency String @default("USD")
+  id                 String                         @id @default(uuid())
+  name               String
+  currency           String                         @default("USD")
+  taxStatus          String                         @default("TAXABLE") // TAX_FREE, TAX_DEFERRED, TAXABLE
+  contributionLimits AccountTypeContributionLimit[]
 
   @@unique([name, currency])
+}
+
+model AccountTypeContributionLimit {
+  id            String      @id @default(uuid())
+  accountTypeId String
+  accountType   AccountType @relation(fields: [accountTypeId], references: [id], onDelete: Cascade)
+  taxYear       Int
+  limitAmount   Float
+  windowStart   DateTime
+  windowEnd     DateTime
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  @@unique([accountTypeId, taxYear])
+  @@index([accountTypeId])
 }
 
 model User {

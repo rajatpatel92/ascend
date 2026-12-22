@@ -7,6 +7,8 @@ import { SUPPORTED_CURRENCIES } from '@/lib/currencies';
 import { emitLiveSyncEvent } from '@/lib/live-sync';
 import { CollapsibleBanner } from '@/components/MotionPrimitives';
 import { MdAccountBalance, MdAdd, MdClose, MdStorefront } from 'react-icons/md';
+import { buildTaxStatusMap, type TaxStatus } from '@/lib/contribution-limits';
+import { classifyAccountTaxStatus, getTaxStatusLabel } from '@/lib/rebalance-extensions';
 
 interface UserRecord {
     id: string;
@@ -25,6 +27,7 @@ interface AccountTypeRecord {
     id: string;
     name: string;
     currency: string;
+    taxStatus?: TaxStatus;
 }
 
 interface AccountRecord {
@@ -325,6 +328,8 @@ export default function AccountsSettingsPage() {
         [accounts]
     );
 
+    const taxStatusMap = useMemo(() => buildTaxStatusMap(accountTypes), [accountTypes]);
+
     const groupByCurrency = <T extends { currency?: string }>(items: T[]): Array<[string, T[]]> => {
         const map: Record<string, T[]> = {};
         for (const item of items) {
@@ -347,6 +352,12 @@ export default function AccountsSettingsPage() {
 
     const platformGroups = groupByCurrency(platforms);
     const accountGroups = groupByCurrency(filteredAccounts);
+
+    const getTaxPillClass = (status: TaxStatus) => {
+        if (status === 'TAX_FREE') return styles.statusPositive;
+        if (status === 'TAX_DEFERRED') return styles.statusInfo;
+        return styles.statusWarning;
+    };
 
     return (
         <div className={styles.stack}>
@@ -706,7 +717,21 @@ export default function AccountsSettingsPage() {
 
                                                             <select
                                                                 value={editAccountData.currency}
-                                                                onChange={(e) => setEditAccountData({ ...editAccountData, currency: e.target.value })}
+                                                                onChange={(e) => {
+                                                                    const nextCurrency = e.target.value;
+                                                                    const matchingType = accountTypes.some(
+                                                                        (t) => t.currency === nextCurrency && t.name === editAccountData.type
+                                                                    );
+                                                                    const matchingPlatform = platforms.find(
+                                                                        (p) => p.id === editAccountData.platformId && p.currency === nextCurrency
+                                                                    );
+                                                                    setEditAccountData({
+                                                                        ...editAccountData,
+                                                                        currency: nextCurrency,
+                                                                        type: matchingType ? editAccountData.type : '',
+                                                                        platformId: matchingPlatform ? editAccountData.platformId : ''
+                                                                    });
+                                                                }}
                                                                 aria-label="Account currency"
                                                                 className={styles.select}
                                                                 style={{ flex: '1 1 85px' }}
@@ -760,9 +785,19 @@ export default function AccountsSettingsPage() {
                                                                 <span className={styles.accountName}>
                                                                     <span>{ownerDisplay}</span>
                                                                     {account.type && (
-                                                                        <span className={`${styles.statusPill} ${styles.statusInfo}`}>
-                                                                            {account.type}
-                                                                        </span>
+                                                                        <>
+                                                                            <span className={`${styles.statusPill} ${styles.statusInfo}`}>
+                                                                                {account.type}
+                                                                            </span>
+                                                                            {(() => {
+                                                                                const taxStatus = classifyAccountTaxStatus(account.type, taxStatusMap, account.currency);
+                                                                                return (
+                                                                                    <span className={`${styles.statusPill} ${getTaxPillClass(taxStatus)}`}>
+                                                                                        {getTaxStatusLabel(taxStatus)}
+                                                                                    </span>
+                                                                                );
+                                                                            })()}
+                                                                        </>
                                                                     )}
                                                                     {account.isActive === false && (
                                                                         <span className={`${styles.statusPill} ${styles.statusNegative}`}>

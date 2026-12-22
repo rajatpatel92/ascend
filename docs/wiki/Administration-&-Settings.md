@@ -80,7 +80,7 @@ Located at `/settings/data`:
 * **Platforms**: Brokerage custodians (`Interactive Brokers`, `Questrade`, `Wealthsimple`, `Zerodha`).
 * **Investment Types & Yahoo Mapping**: Local asset classes (`Equity`, `ETF`, `Mutual Fund`, `Crypto`, `Fixed Income`) mapped cleanly to upstream Yahoo security types for CSV import auto-categorization.
 * **Activity Types**: Transaction definitions (`BUY`, `SELL`, `DIVIDEND`, `DRIP`, `STOCK_SPLIT`, `DEPOSIT`, `WITHDRAWAL`, `TRANSFER_IN`, `TRANSFER_OUT`) with behavioral flags (`ADD`, `REMOVE`, `NEUTRAL`, `SPLIT`).
-* **Account Types**: Reusable tax/currency container templates (`TFSA`, `RRSP`, `Taxable`, `401(k)`, etc.).
+* **Account Types, Tax Status & Yearly Contribution Limits**: Reusable tax/currency container templates (`TFSA`, `RRSP`, `Taxable`, `401(k)`, `HSA`, etc.) with user-configurable **Tax Status** (`Tax-Free`, `Tax-Deferred`, `Taxable`) and a per-year **Contribution Limit History** (`AccountTypeContributionLimit`) supporting custom or preset contribution windows (`Cal Year Jan 1–Dec 31`, `RRSP +Mar 31`, `US IRA +Apr 15`, `India FY Apr 1–Mar 31`). Limits are enforced per owner inside the Portfolio Rebalancer.
 * **Market Sync Diagnostics & Manual Sync**: Displays live market session status, effective price TTL, active vs. stale symbol counts, last incremental/full run stats, `marketDataVersion`, and throttler cooldown state (`/api/market-data/status`), with **Run Quick Price Sync** and **Run Full Metadata & History Sync** (live streamed output) actions. Note that ETF look-through `countryAllocations` and `topHoldings` pushed from direct-issuer cron jobs (`/api/cron/issuer-allocations`) are preserved across Yahoo fallback refreshes.
 
 ---

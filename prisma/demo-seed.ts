@@ -60,7 +60,11 @@ function getDemoEnvIntervalHours(): number {
  * Seeds master reference tables (Yahoo types, Investment types, Account types, Activity types, Benchmarks).
  * Shared between normal seeding and demo resets so schema defaults stay consistent.
  */
-export async function seedMasterReferenceData(client: any, includeDefaultRates = true): Promise<void> {
+export async function seedMasterReferenceData(
+    client: any,
+    includeDefaultRates = true,
+    resetAccountTypeTaxStatus = false
+): Promise<void> {
     if (includeDefaultRates) {
         const rates = [
             { symbol: 'INR=X', price: 89.43, currency: 'INR' },
@@ -129,32 +133,32 @@ export async function seedMasterReferenceData(client: any, includeDefaultRates =
 
     const accountTypes = [
         // Canada
-        { name: 'TFSA', currency: 'CAD' },
-        { name: 'RRSP', currency: 'CAD' },
-        { name: 'FHSA', currency: 'CAD' },
-        { name: 'RESP', currency: 'CAD' },
-        { name: 'LIRA', currency: 'CAD' },
-        { name: 'Non-Registered', currency: 'CAD' },
-        { name: 'Margin', currency: 'CAD' },
+        { name: 'TFSA', currency: 'CAD', taxStatus: 'TAX_FREE' },
+        { name: 'RRSP', currency: 'CAD', taxStatus: 'TAX_DEFERRED' },
+        { name: 'FHSA', currency: 'CAD', taxStatus: 'TAX_FREE' },
+        { name: 'RESP', currency: 'CAD', taxStatus: 'TAX_DEFERRED' },
+        { name: 'LIRA', currency: 'CAD', taxStatus: 'TAX_DEFERRED' },
+        { name: 'Non-Registered', currency: 'CAD', taxStatus: 'TAXABLE' },
+        { name: 'Margin', currency: 'CAD', taxStatus: 'TAXABLE' },
         // India
-        { name: 'Demat', currency: 'INR' },
-        { name: 'PPF', currency: 'INR' },
-        { name: 'EPF', currency: 'INR' },
-        { name: 'NPS', currency: 'INR' },
-        { name: 'Savings', currency: 'INR' },
-        { name: 'NRE', currency: 'INR' },
-        { name: 'NRO', currency: 'INR' },
+        { name: 'Demat', currency: 'INR', taxStatus: 'TAXABLE' },
+        { name: 'PPF', currency: 'INR', taxStatus: 'TAX_FREE' },
+        { name: 'EPF', currency: 'INR', taxStatus: 'TAX_DEFERRED' },
+        { name: 'NPS', currency: 'INR', taxStatus: 'TAX_DEFERRED' },
+        { name: 'Savings', currency: 'INR', taxStatus: 'TAXABLE' },
+        { name: 'NRE', currency: 'INR', taxStatus: 'TAX_FREE' },
+        { name: 'NRO', currency: 'INR', taxStatus: 'TAXABLE' },
         // US
-        { name: '401(k)', currency: 'USD' },
-        { name: 'Roth IRA', currency: 'USD' },
-        { name: 'Traditional IRA', currency: 'USD' },
-        { name: 'Brokerage', currency: 'USD' },
+        { name: '401(k)', currency: 'USD', taxStatus: 'TAX_DEFERRED' },
+        { name: 'Roth IRA', currency: 'USD', taxStatus: 'TAX_FREE' },
+        { name: 'Traditional IRA', currency: 'USD', taxStatus: 'TAX_DEFERRED' },
+        { name: 'Brokerage', currency: 'USD', taxStatus: 'TAXABLE' },
     ];
     for (const type of accountTypes) {
         await client.accountType.upsert({
             where: { name_currency: { name: type.name, currency: type.currency } },
-            update: {},
-            create: { name: type.name, currency: type.currency },
+            update: resetAccountTypeTaxStatus ? { taxStatus: type.taxStatus } : {},
+            create: { name: type.name, currency: type.currency, taxStatus: type.taxStatus },
         });
     }
 
@@ -634,6 +638,8 @@ export async function resetDemoDatabaseCore(
             await tx.rateLimit.deleteMany({});
             await tx.systemSetting.deleteMany({});
             await tx.account.deleteMany({});
+            await tx.accountTypeContributionLimit.deleteMany({});
+            await tx.accountType.deleteMany({});
             await tx.platform.deleteMany({});
             await tx.investment.deleteMany({});
             await tx.benchmark.deleteMany({});
@@ -642,7 +648,74 @@ export async function resetDemoDatabaseCore(
             await tx.user.deleteMany({});
 
             // 2. Seed master reference tables (skip placeholder rates; we insert full 5Y FX rows below)
-            await seedMasterReferenceData(tx, false);
+            await seedMasterReferenceData(tx, false, true);
+
+            // Seed sample annual contribution limits for demo mode so Contribution Room UI works out of the box
+            const currentYear = now.getUTCFullYear();
+            const sampleLimits = [
+                {
+                    name: 'TFSA',
+                    currency: 'CAD',
+                    limitAmount: 7000,
+                    windowStart: new Date(Date.UTC(currentYear, 0, 1)),
+                    windowEnd: new Date(Date.UTC(currentYear, 11, 31)),
+                },
+                {
+                    name: 'RRSP',
+                    currency: 'CAD',
+                    limitAmount: 32490,
+                    windowStart: new Date(Date.UTC(currentYear, 0, 1)),
+                    windowEnd: new Date(Date.UTC(currentYear + 1, 2, 31)),
+                },
+                {
+                    name: 'FHSA',
+                    currency: 'CAD',
+                    limitAmount: 8000,
+                    windowStart: new Date(Date.UTC(currentYear, 0, 1)),
+                    windowEnd: new Date(Date.UTC(currentYear, 11, 31)),
+                },
+                {
+                    name: 'Roth IRA',
+                    currency: 'USD',
+                    limitAmount: 7000,
+                    windowStart: new Date(Date.UTC(currentYear, 0, 1)),
+                    windowEnd: new Date(Date.UTC(currentYear + 1, 3, 15)),
+                },
+                {
+                    name: 'PPF',
+                    currency: 'INR',
+                    limitAmount: 150000,
+                    windowStart: new Date(Date.UTC(currentYear, 3, 1)),
+                    windowEnd: new Date(Date.UTC(currentYear + 1, 2, 31)),
+                },
+            ];
+            for (const spec of sampleLimits) {
+                const accountTypeRow = await tx.accountType.findUnique({
+                    where: { name_currency: { name: spec.name, currency: spec.currency } },
+                    select: { id: true },
+                });
+                if (!accountTypeRow) continue;
+                await tx.accountTypeContributionLimit.upsert({
+                    where: {
+                        accountTypeId_taxYear: {
+                            accountTypeId: accountTypeRow.id,
+                            taxYear: currentYear,
+                        },
+                    },
+                    update: {
+                        limitAmount: spec.limitAmount,
+                        windowStart: spec.windowStart,
+                        windowEnd: spec.windowEnd,
+                    },
+                    create: {
+                        accountTypeId: accountTypeRow.id,
+                        taxYear: currentYear,
+                        limitAmount: spec.limitAmount,
+                        windowStart: spec.windowStart,
+                        windowEnd: spec.windowEnd,
+                    },
+                });
+            }
 
             // 3. Seed demo users with deterministic fixed UUIDs so sessions survive hourly resets
             await tx.user.createMany({

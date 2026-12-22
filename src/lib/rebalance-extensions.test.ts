@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+    allocatePlanAcrossAccounts,
     allocateTradeAcrossAccounts,
     buildEqualWeightTargets,
     classifyAccountTaxStatus,
@@ -10,7 +11,8 @@ import {
     validateGlidePathSchedule,
     type CategoryTargetConfig
 } from './rebalance-extensions.ts';
-import type { RebalanceItem, TargetConfig } from './rebalance-planner.ts';
+import { buildTaxStatusMap, type OwnerAccountTypeRoomSummary } from './contribution-limits.ts';
+import type { PlannedRebalanceRow, RebalanceItem, TargetConfig } from './rebalance-planner.ts';
 
 test('classifyAccountTaxStatus maps Canadian, US, Indian, and Taxable account types', () => {
     assert.equal(classifyAccountTaxStatus('TFSA'), 'TAX_FREE');
@@ -212,4 +214,201 @@ test('computeCategoryRebalancePlan uses priceInTargetCurrency and caps SELL shar
     );
     assert.equal(result.rows[0].constituents[0].suggestedShares, 10);
     assert.equal(result.rows[0].constituents[0].suggestedValue, 1400);
+});
+
+test('classifyAccountTaxStatus prefers user-configured DB taxStatusMap over hardcoded defaults', () => {
+    const map = buildTaxStatusMap([
+        { name: 'HSA', currency: 'USD', taxStatus: 'TAX_FREE' },
+        { name: 'TFSA', currency: 'CAD', taxStatus: 'TAXABLE' } // user override
+    ]);
+    assert.equal(classifyAccountTaxStatus('HSA', map, 'USD'), 'TAX_FREE');
+    assert.equal(classifyAccountTaxStatus('TFSA', map, 'CAD'), 'TAXABLE');
+    assert.equal(classifyAccountTaxStatus('RRSP', map, 'CAD'), 'TAX_DEFERRED'); // fallback when missing
+});
+
+test('allocatePlanAcrossAccounts uses internal sell proceeds first and auto-spills capped buys across accounts', () => {
+    const eligibleAccounts = [
+        { id: 'tfsa-1', name: 'alex', type: 'TFSA', currency: 'CAD', platformName: 'WS', taxStatus: 'TAX_FREE' as const },
+        { id: 'rrsp-1', name: 'alex', type: 'RRSP', currency: 'CAD', platformName: 'QT', taxStatus: 'TAX_DEFERRED' as const },
+        { id: 'tax-1', name: 'alex', type: 'Margin', currency: 'CAD', platformName: 'IBKR', taxStatus: 'TAXABLE' as const }
+    ];
+
+    const roomSummaries: OwnerAccountTypeRoomSummary[] = [
+        {
+            bucketKey: 'ALEX::TFSA::CAD',
+            ownerName: 'alex',
+            accountType: 'TFSA',
+            accountCurrency: 'CAD',
+            taxStatus: 'TAX_FREE',
+            hasLimit: true,
+            taxYear: 2026,
+            windowStart: '2026-01-01',
+            windowEnd: '2026-12-31',
+            isStaleLimit: false,
+            limitNative: 7000,
+            usedNative: 5500,
+            remainingNative: 1500,
+            limitDisplay: 7000,
+            usedDisplay: 5500,
+            remainingDisplay: 1500,
+            plannedContributionDisplay: 0,
+            remainingAfterDisplay: 1500,
+            isCapReached: false
+        }
+    ];
+
+    const rows: PlannedRebalanceRow[] = [
+        {
+            symbol: 'OVER',
+            currentPercent: 60,
+            targetPercent: 50,
+            glidePathPercent: null,
+            driftPercent: 10,
+            currentValue: 6000,
+            targetValue: 5000,
+            driftValue: 1000,
+            action: 'SELL',
+            actionShares: 10,
+            assetPrice: 100,
+            assetCurrency: 'CAD',
+            priceInTargetCurrency: 100,
+            effectiveAction: 'SELL',
+            tradeValue: 1000,
+            tradeShares: 10,
+            postTradeValue: 5000,
+            postTradePercent: 50,
+            postTradeDriftPercent: 0,
+            isOutOfBand: true,
+            isUntargeted: false,
+            accounts: [
+                { accountId: 'tfsa-1', accountName: 'alex', accountType: 'TFSA', accountCurrency: 'CAD', taxStatus: 'TAX_FREE', platformName: 'WS', quantity: 60, value: 6000 }
+            ]
+        },
+        {
+            symbol: 'UNDER',
+            currentPercent: 40,
+            targetPercent: 50,
+            glidePathPercent: null,
+            driftPercent: -10,
+            currentValue: 4000,
+            targetValue: 5000,
+            driftValue: -1000,
+            action: 'BUY',
+            actionShares: 35,
+            assetPrice: 100,
+            assetCurrency: 'CAD',
+            priceInTargetCurrency: 100,
+            effectiveAction: 'BUY',
+            tradeValue: 3500,
+            tradeShares: 35,
+            postTradeValue: 7500,
+            postTradePercent: 50,
+            postTradeDriftPercent: 0,
+            isOutOfBand: true,
+            isUntargeted: false,
+            accounts: [
+                { accountId: 'tfsa-1', accountName: 'alex', accountType: 'TFSA', accountCurrency: 'CAD', taxStatus: 'TAX_FREE', platformName: 'WS', quantity: 40, value: 4000 }
+            ]
+        }
+    ];
+
+    const result = allocatePlanAcrossAccounts({
+        rows,
+        eligibleAccounts,
+        roomSummaries,
+        wholeShares: true,
+        formatMoney: (v) => `$${v.toFixed(0)}`
+    });
+
+    // $1,000 internal proceeds from OVER sell in TFSA + $1,500 remaining TFSA room = $2,500 in TFSA
+    // Remaining $1,000 auto-spills to RRSP (even though RRSP holds 0 shares of UNDER)
+    const underGuidance = result.guidanceBySymbol.get('UNDER')!;
+    assert.equal(underGuidance.hasContributionCapSpill, true);
+    assert.equal(result.capSpillCount, 1);
+
+    const tfsaAlloc = underGuidance.allocations.find((a) => a.accountType === 'TFSA')!;
+    const rrspAlloc = underGuidance.allocations.find((a) => a.accountType === 'RRSP')!;
+    assert.equal(tfsaAlloc.suggestedValue, 2500);
+    assert.equal(rrspAlloc.suggestedValue, 1000);
+    assert.equal(rrspAlloc.fundingSource, 'OVERFLOW');
+
+    const postTfsaRoom = result.postPlanRoomSummaries.find((r) => r.bucketKey === 'ALEX::TFSA::CAD')!;
+    assert.equal(postTfsaRoom.plannedContributionDisplay, 1500);
+    assert.equal(postTfsaRoom.remainingAfterDisplay, 0);
+    assert.equal(postTfsaRoom.isCapReached, true);
+    // TFSA received both $1,000 internal proceeds + $1,500 new contribution -> MIXED funding badge
+    assert.equal(tfsaAlloc.fundingSource, 'MIXED');
+    assert.equal(tfsaAlloc.internalProceedsValue, 1000);
+    assert.equal(tfsaAlloc.newContributionValue, 1500);
+});
+
+test('allocatePlanAcrossAccounts detects whole-share cap exhaustion when leftover room < 1 share', () => {
+    const eligibleAccounts = [
+        { id: 'tfsa-1', name: 'alex', type: 'TFSA', currency: 'CAD', platformName: 'WS', taxStatus: 'TAX_FREE' as const },
+        { id: 'tax-1', name: 'alex', type: 'Margin', currency: 'CAD', platformName: 'IBKR', taxStatus: 'TAXABLE' as const }
+    ];
+    const roomSummaries: OwnerAccountTypeRoomSummary[] = [
+        {
+            bucketKey: 'ALEX::TFSA::CAD',
+            ownerName: 'alex',
+            accountType: 'TFSA',
+            accountCurrency: 'CAD',
+            taxStatus: 'TAX_FREE',
+            hasLimit: true,
+            taxYear: 2026,
+            windowStart: '2026-01-01',
+            windowEnd: '2026-12-31',
+            isStaleLimit: false,
+            limitNative: 7000,
+            usedNative: 6450,
+            remainingNative: 550, // Can buy 5 shares @ $100, leaving $50 < $100
+            limitDisplay: 7000,
+            usedDisplay: 6450,
+            remainingDisplay: 550,
+            plannedContributionDisplay: 0,
+            remainingAfterDisplay: 550,
+            isCapReached: false
+        }
+    ];
+    const rows: PlannedRebalanceRow[] = [
+        {
+            symbol: 'ETF',
+            currentPercent: 0,
+            targetPercent: 100,
+            glidePathPercent: null,
+            driftPercent: -100,
+            currentValue: 0,
+            targetValue: 1000,
+            driftValue: -1000,
+            action: 'BUY',
+            actionShares: 10,
+            assetPrice: 100,
+            assetCurrency: 'CAD',
+            priceInTargetCurrency: 100,
+            effectiveAction: 'BUY',
+            tradeValue: 1000,
+            tradeShares: 10,
+            postTradeValue: 1000,
+            postTradePercent: 100,
+            postTradeDriftPercent: 0,
+            isOutOfBand: true,
+            isUntargeted: false,
+            accounts: []
+        }
+    ];
+
+    const result = allocatePlanAcrossAccounts({
+        rows,
+        eligibleAccounts,
+        roomSummaries,
+        wholeShares: true
+    });
+    const guidance = result.guidanceBySymbol.get('ETF')!;
+    assert.equal(guidance.hasContributionCapSpill, true);
+    assert.equal(result.capSpillCount, 1);
+    const tfsa = guidance.allocations.find((a) => a.accountType === 'TFSA')!;
+    const taxable = guidance.allocations.find((a) => a.accountType === 'Margin')!;
+    assert.equal(tfsa.suggestedShares, 5);
+    assert.equal(taxable.suggestedShares, 5);
+    assert.equal(taxable.fundingSource, 'OVERFLOW');
 });

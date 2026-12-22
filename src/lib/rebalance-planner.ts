@@ -2,6 +2,8 @@ export interface AccountHoldingBreakdown {
     accountId: string | null;
     accountName: string;
     accountType: string;
+    accountCurrency?: string;
+    taxStatus?: 'TAX_FREE' | 'TAX_DEFERRED' | 'TAXABLE';
     platformName: string;
     quantity: number;
     value: number;

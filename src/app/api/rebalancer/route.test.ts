@@ -433,4 +433,71 @@ test('GET /api/rebalancer route handler integration and unit test', async (t) =>
         assert.strictEqual(body.data[0].accounts[0].quantity, 15);
         assert.strictEqual(body.data[0].accounts[0].value, 450);
     });
+
+    await t.test('Returns DB-configured taxStatus, eligibleAccounts, and contributionRoom (including excluded symbols in YTD room)', async () => {
+        const currentYear = new Date().getUTCFullYear();
+        prismaMock.targetAllocation.findMany = async () => [
+            { symbol: 'VFV.TO', targetPercentage: 100, yearlyDriftAdjustment: null }
+        ];
+        prismaMock.accountType.findMany = async () => [
+            {
+                id: 'at-hsa',
+                name: 'HSA',
+                currency: 'USD',
+                taxStatus: 'TAX_FREE',
+                contributionLimits: [
+                    {
+                        id: 'lim-1',
+                        taxYear: currentYear,
+                        limitAmount: 4300,
+                        windowStart: new Date(Date.UTC(currentYear, 0, 1)),
+                        windowEnd: new Date(Date.UTC(currentYear, 11, 31))
+                    }
+                ]
+            }
+        ];
+        prismaMock.activity.findMany = async () => [
+            {
+                type: 'BUY',
+                quantity: 10,
+                price: 100,
+                fee: 0,
+                currency: 'USD',
+                date: new Date(Date.UTC(currentYear, 1, 1)),
+                accountId: 'acc-hsa',
+                investment: { symbol: 'VFV.TO', type: 'ETF', currencyCode: 'USD' },
+                account: { id: 'acc-hsa', name: 'alex', type: 'HSA', currency: 'USD', isActive: true },
+                platform: { name: 'Fidelity' }
+            },
+            {
+                type: 'BUY',
+                quantity: 5,
+                price: 100,
+                fee: 0,
+                currency: 'USD',
+                date: new Date(Date.UTC(currentYear, 2, 1)),
+                accountId: 'acc-hsa',
+                investment: { symbol: 'CASH', type: 'Cash', currencyCode: 'USD' },
+                account: { id: 'acc-hsa', name: 'alex', type: 'HSA', currency: 'USD', isActive: true },
+                platform: { name: 'Fidelity' }
+            }
+        ];
+
+        portfolioAnalyticsMock.computeHoldingsState = () => ({ 'VFV.TO': 10 });
+        marketDataServiceMock.getPrice = async () => ({ symbol: 'VFV.TO', price: 100, currency: 'USD' });
+        marketDataServiceMock.getExchangeRate = async () => 1.0;
+
+        const { NextRequest } = await import('next/server' as any);
+        const req = new NextRequest('http://localhost/api/rebalancer?currency=USD&excludeSymbols=CASH');
+        const res = await GET(req as any);
+        const body = await res.json();
+
+        assert.strictEqual(body.data[0].accounts[0].taxStatus, 'TAX_FREE');
+        assert.ok(Array.isArray(body.eligibleAccounts));
+        assert.ok(Array.isArray(body.contributionRoom));
+        assert.strictEqual(body.contributionRoom.length, 1);
+        // Excluded CASH ($500) + VFV.TO ($1,000) = $1,500 used against $4,300 limit
+        assert.strictEqual(body.contributionRoom[0].usedDisplay, 1500);
+        assert.strictEqual(body.contributionRoom[0].remainingDisplay, 2800);
+    });
 });

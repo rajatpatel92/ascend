@@ -1012,6 +1012,111 @@
     font-size: 0.875rem;
 }
 
+/* Account Type Tax & Yearly Contribution Limits Sub-Panel */
+.itemColumn {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.7rem;
+}
+
+.itemMainRow {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.75rem;
+    width: 100%;
+    flex-wrap: wrap;
+}
+
+.limitsPanel {
+    width: 100%;
+    padding: 0.85rem 1rem;
+    border-radius: 0.65rem;
+    background: var(--card-bg);
+    border: 1px dashed var(--card-border);
+    display: flex;
+    flex-direction: column;
+    gap: 0.8rem;
+}
+
+.limitsHeader {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+}
+
+.limitsTitle {
+    font-size: 0.74rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-secondary);
+}
+
+.limitsTableWrap {
+    width: 100%;
+    overflow-x: auto;
+}
+
+.limitsTable {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.8125rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.limitsTable th,
+.limitsTable td {
+    padding: 0.45rem 0.6rem;
+    text-align: left;
+    border-bottom: 1px solid var(--card-border);
+    vertical-align: middle;
+    white-space: nowrap;
+}
+
+.limitsTable th {
+    font-size: 0.72rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-secondary);
+}
+
+.limitsTable tr:last-child td {
+    border-bottom: none;
+}
+
+.limitFormGrid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+    gap: 0.55rem;
+    align-items: end;
+}
+
+.limitPresetRow {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+}
+
+.limitPresetLabel {
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    margin-right: 0.15rem;
+}
+
+.limitInput {
+    min-height: 36px;
+    padding: 0.35rem 0.6rem;
+    font-size: 0.8125rem;
+}
+
 @media (max-width: 1180px) {
     .settingsGrid {
         grid-template-columns: 1fr;

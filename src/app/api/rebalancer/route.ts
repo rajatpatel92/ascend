@@ -4,6 +4,16 @@ import { MarketDataService } from '@/lib/market-data';
 import { PortfolioAnalytics } from '@/lib/portfolio-analytics';
 import { requireAuth } from '@/lib/api-auth';
 import { checkDemoRateLimit } from '@/lib/demo-mode';
+import {
+    buildTaxStatusMap,
+    computeOwnerContributionUsage,
+    normalizeTaxStatus,
+    toUtcDateKey,
+    type AccountForContribution,
+    type AccountTypeTaxConfig,
+    type ContributionLimitRecord
+} from '@/lib/contribution-limits';
+import { classifyAccountTaxStatus, type EligibleAccountInfo } from '@/lib/rebalance-extensions';
 
 export const dynamic = 'force-dynamic';
 
@@ -12,11 +22,28 @@ const QUANTITY_EPSILON = 0.00001;
 interface ActivityWithRelations {
     type: string;
     quantity: number;
+    price: number;
+    fee?: number;
+    currency?: string;
     date: Date;
     accountId: string | null;
-    investment: { symbol: string; type: string };
-    account: { id?: string; name: string; type: string; isActive: boolean } | null;
+    investment: { symbol: string; type: string; currencyCode?: string; currency?: string };
+    account: { id?: string; name: string; type: string; currency?: string; isActive: boolean } | null;
     platform?: { name: string } | null;
+}
+
+interface RawAccountTypeRow {
+    id?: string;
+    name: string;
+    currency?: string;
+    taxStatus?: string | null;
+    contributionLimits?: Array<{
+        id?: string;
+        taxYear: number;
+        limitAmount: number;
+        windowStart: Date | string;
+        windowEnd: Date | string;
+    }>;
 }
 
 export async function GET(request: NextRequest) {
@@ -30,14 +57,65 @@ export async function GET(request: NextRequest) {
         const { searchParams } = new URL(request.url);
         const targetCurrency = searchParams.get('currency') || 'USD';
         const investmentTypes = searchParams.get('investmentTypes')?.split(',').map(s => s.trim()).filter(Boolean) || [];
-        const accountTypes = searchParams.get('accountTypes')?.split(',').map(s => s.trim()).filter(Boolean) || [];
+        const accountTypesFilter = searchParams.get('accountTypes')?.split(',').map(s => s.trim()).filter(Boolean) || [];
         const excludeSymbols = searchParams.get('excludeSymbols')?.split(',').map(s => s.trim().toUpperCase()).filter(Boolean) || [];
 
-        // 1. Fetch Targets & Configured Account Types
-        const [rawTargets, configuredAccountTypes] = await Promise.all([
+        // 1. Fetch Targets, Configured Account Types (with Tax Status & Limits), and Active Accounts
+        const [rawTargets, configuredAccountTypesRaw, activeAccountsRaw] = await Promise.all([
             prisma.targetAllocation.findMany(),
-            prisma.accountType ? prisma.accountType.findMany({ select: { name: true } }) : Promise.resolve([] as Array<{ name: string }>)
+            prisma.accountType
+                ? prisma.accountType.findMany({
+                    include: {
+                        contributionLimits: {
+                            orderBy: { taxYear: 'desc' }
+                        }
+                    }
+                })
+                : Promise.resolve([] as RawAccountTypeRow[]),
+            prisma.account?.findMany
+                ? prisma.account.findMany({
+                    where: { isActive: true },
+                    include: { platform: true },
+                    orderBy: { name: 'asc' }
+                })
+                : Promise.resolve([] as Array<{
+                    id: string;
+                    name: string;
+                    type: string;
+                    currency?: string;
+                    isActive?: boolean;
+                    platform?: { name: string } | null;
+                }>)
         ]);
+
+        const configuredAccountTypes: RawAccountTypeRow[] = Array.isArray(configuredAccountTypesRaw)
+            ? configuredAccountTypesRaw
+            : [];
+
+        const accountTypeConfigs: AccountTypeTaxConfig[] = configuredAccountTypes.map((at) => {
+            const currency = (at.currency || 'USD').toUpperCase();
+            const resolvedTax = at.taxStatus
+                ? normalizeTaxStatus(at.taxStatus, classifyAccountTaxStatus(at.name))
+                : classifyAccountTaxStatus(at.name);
+            const limits: ContributionLimitRecord[] = Array.isArray(at.contributionLimits)
+                ? at.contributionLimits.map((l) => ({
+                    id: l.id,
+                    taxYear: l.taxYear,
+                    limitAmount: l.limitAmount,
+                    windowStart: toUtcDateKey(l.windowStart),
+                    windowEnd: toUtcDateKey(l.windowEnd)
+                }))
+                : [];
+            return {
+                id: at.id,
+                name: at.name,
+                currency,
+                taxStatus: resolvedTax,
+                contributionLimits: limits
+            };
+        });
+
+        const taxStatusMap = buildTaxStatusMap(accountTypeConfigs);
 
         let targets = rawTargets;
         if (excludeSymbols.length > 0) {
@@ -45,7 +123,7 @@ export async function GET(request: NextRequest) {
         }
         const targetMap = new Map(targets.map(t => [t.symbol, t]));
 
-        // 2. Fetch Holdings Chronologically
+        // 2. Fetch Holdings Chronologically (explicit select projection for efficiency)
         const allActivities = (await prisma.activity.findMany({
             where: {
                 OR: [
@@ -53,30 +131,94 @@ export async function GET(request: NextRequest) {
                     { account: { isActive: true } }
                 ]
             },
-            include: { investment: true, account: true, platform: true },
+            select: {
+                type: true,
+                quantity: true,
+                price: true,
+                fee: true,
+                currency: true,
+                date: true,
+                accountId: true,
+                investment: {
+                    select: {
+                        symbol: true,
+                        type: true,
+                        currencyCode: true
+                    }
+                },
+                account: {
+                    select: {
+                        id: true,
+                        name: true,
+                        type: true,
+                        currency: true,
+                        isActive: true
+                    }
+                },
+                platform: {
+                    select: {
+                        name: true
+                    }
+                }
+            },
             orderBy: { date: 'asc' }
         })) as unknown as ActivityWithRelations[];
 
-        let activities = allActivities;
-        if (investmentTypes.length > 0) {
-            activities = activities.filter(a => investmentTypes.includes(a.investment.type));
-        }
-
         // Preserve unassigned (accountId: null) activities when all configured account types are selected
         // or when 'Unassigned' is explicitly requested.
-        const allConfiguredAccTypes = new Set(configuredAccountTypes.map(a => a.name));
+        const allConfiguredAccTypes = new Set(accountTypeConfigs.map(a => a.name));
         const isAllAccountTypesSelected =
             allConfiguredAccTypes.size > 0 &&
-            Array.from(allConfiguredAccTypes).every(name => accountTypes.includes(name));
+            Array.from(allConfiguredAccTypes).every(name => accountTypesFilter.includes(name));
         const includeUnassigned =
-            accountTypes.length === 0 ||
+            accountTypesFilter.length === 0 ||
             isAllAccountTypesSelected ||
-            accountTypes.includes('Unassigned');
+            accountTypesFilter.includes('Unassigned');
 
-        if (accountTypes.length > 0) {
-            activities = activities.filter(a =>
-                a.account ? accountTypes.includes(a.account.type) : includeUnassigned
-            );
+        // Scope accounts for contribution-limit tracking and auto-spill routing
+        // IMPORTANT: Contribution usage uses ALL activities for in-scope accounts (NOT filtered by
+        // investmentTypes or excludeSymbols), because excluded holdings still consume yearly room.
+        const scopedAccountActivities = accountTypesFilter.length > 0
+            ? allActivities.filter(a => (a.account ? accountTypesFilter.includes(a.account.type) : includeUnassigned))
+            : allActivities;
+
+        let eligibleAccounts: AccountForContribution[] = Array.isArray(activeAccountsRaw)
+            ? activeAccountsRaw.map((acc) => ({
+                id: acc.id,
+                name: acc.name,
+                type: acc.type,
+                currency: (acc.currency || 'USD').toUpperCase(),
+                isActive: acc.isActive !== false,
+                platform: acc.platform ?? null
+            }))
+            : [];
+
+        // If prisma.account.findMany was not populated (e.g., partial test mock), derive accounts from activities
+        if (eligibleAccounts.length === 0 && scopedAccountActivities.length > 0) {
+            const seen = new Map<string, AccountForContribution>();
+            for (const a of scopedAccountActivities) {
+                if (a.accountId && a.account && !seen.has(a.accountId)) {
+                    seen.set(a.accountId, {
+                        id: a.accountId,
+                        name: a.account.name,
+                        type: a.account.type,
+                        currency: (a.account.currency || 'USD').toUpperCase(),
+                        isActive: a.account.isActive !== false,
+                        platform: a.platform ?? null
+                    });
+                }
+            }
+            eligibleAccounts = Array.from(seen.values());
+        }
+
+        if (accountTypesFilter.length > 0) {
+            eligibleAccounts = eligibleAccounts.filter((acc) => accountTypesFilter.includes(acc.type));
+        }
+
+        // Apply full filter set for portfolio holdings/rebalance targets
+        let activities = scopedAccountActivities;
+        if (investmentTypes.length > 0) {
+            activities = activities.filter(a => investmentTypes.includes(a.investment.type));
         }
         if (excludeSymbols.length > 0) {
             activities = activities.filter(a => !excludeSymbols.includes(a.investment.symbol.toUpperCase()));
@@ -90,6 +232,7 @@ export async function GET(request: NextRequest) {
             accountId: string | null;
             accountName: string;
             accountType: string;
+            accountCurrency: string;
             platformName: string;
             quantity: number;
         }>>();
@@ -141,6 +284,7 @@ export async function GET(request: NextRequest) {
 
             const accountName = a.account?.name || 'Unassigned';
             const accountType = a.account?.type || 'Unassigned';
+            const accountCurrency = (a.account?.currency || 'USD').toUpperCase();
             const platformName = a.platform?.name || 'Direct';
             const accKey = `${a.accountId || 'unassigned'}:${accountName}:${accountType}:${platformName}`;
 
@@ -150,6 +294,7 @@ export async function GET(request: NextRequest) {
                     accountId: a.accountId ?? null,
                     accountName,
                     accountType,
+                    accountCurrency,
                     platformName,
                     quantity: 0
                 };
@@ -174,7 +319,7 @@ export async function GET(request: NextRequest) {
             invRecords.forEach(inv => symbolTypeMap.set(inv.symbol, inv.type));
         }
 
-        // 3. Fetch Prices & Evaluate Portfolio directly in targetCurrency without same-currency round-trip drift
+        // 3. Fetch Prices & FX Rates (including currencies from accounts, account types, and activities)
         const normalizedTargetCurrency = targetCurrency.toUpperCase();
         const holdingDetails = [];
 
@@ -192,30 +337,73 @@ export async function GET(request: NextRequest) {
             }
         }));
 
-        const uniqueCurrencies = Array.from(new Set(prices.map(p => p.currency).filter(c => c !== normalizedTargetCurrency)));
+        const allRelevantCurrencies = new Set<string>();
+        prices.forEach(p => allRelevantCurrencies.add(p.currency));
+        accountTypeConfigs.forEach(at => allRelevantCurrencies.add(at.currency));
+        eligibleAccounts.forEach(acc => allRelevantCurrencies.add(acc.currency));
+        scopedAccountActivities.forEach(a => {
+            if (a.currency) allRelevantCurrencies.add(a.currency.toUpperCase());
+            if (a.investment?.currencyCode) allRelevantCurrencies.add(a.investment.currencyCode.toUpperCase());
+            if (a.investment?.currency) allRelevantCurrencies.add(a.investment.currency.toUpperCase());
+        });
+
+        const uniqueCurrencies = Array.from(allRelevantCurrencies).filter(c => c && c !== normalizedTargetCurrency);
         const needsUsdTarget = uniqueCurrencies.some(c => c !== 'USD') && normalizedTargetCurrency !== 'USD';
-        const usdToTargetRate = needsUsdTarget
-            ? ((await MarketDataService.getExchangeRate('USD', normalizedTargetCurrency)) || 1)
-            : 1;
+        const fetchedUsdToTarget = needsUsdTarget
+            ? await MarketDataService.getExchangeRate('USD', normalizedTargetCurrency)
+            : null;
+        const usdToTargetRate = fetchedUsdToTarget && fetchedUsdToTarget > 0 ? fetchedUsdToTarget : null;
 
         const rateToTargetMap = new Map<string, number>();
+        rateToTargetMap.set(normalizedTargetCurrency, 1);
+        const fxWarnings: string[] = [];
+
+        if (needsUsdTarget && usdToTargetRate) {
+            rateToTargetMap.set('USD', usdToTargetRate);
+        }
+
         await Promise.all(uniqueCurrencies.map(async (assetCurr) => {
+            if (rateToTargetMap.has(assetCurr)) return;
             if (assetCurr === 'USD') {
                 const r = await MarketDataService.getExchangeRate('USD', normalizedTargetCurrency);
-                rateToTargetMap.set(assetCurr, r || 1);
+                if (r && r > 0) {
+                    rateToTargetMap.set(assetCurr, r);
+                } else {
+                    fxWarnings.push(`USD -> ${normalizedTargetCurrency}`);
+                    rateToTargetMap.set(assetCurr, 1);
+                }
             } else if (normalizedTargetCurrency === 'USD') {
                 const r = await MarketDataService.getExchangeRate(assetCurr, 'USD');
-                rateToTargetMap.set(assetCurr, r || 1);
+                if (r && r > 0) {
+                    rateToTargetMap.set(assetCurr, r);
+                } else {
+                    fxWarnings.push(`${assetCurr} -> USD`);
+                    rateToTargetMap.set(assetCurr, 1);
+                }
             } else {
                 const toUsd = await MarketDataService.getExchangeRate(assetCurr, 'USD');
-                if (toUsd && usdToTargetRate) {
+                if (toUsd && toUsd > 0 && usdToTargetRate) {
                     rateToTargetMap.set(assetCurr, toUsd * usdToTargetRate);
                 } else {
                     const direct = await MarketDataService.getExchangeRate(assetCurr, normalizedTargetCurrency);
-                    rateToTargetMap.set(assetCurr, direct || 1);
+                    if (direct && direct > 0) {
+                        rateToTargetMap.set(assetCurr, direct);
+                    } else {
+                        fxWarnings.push(`${assetCurr} -> ${normalizedTargetCurrency}`);
+                        rateToTargetMap.set(assetCurr, 1);
+                    }
                 }
             }
         }));
+
+        const convertCurrency = (amount: number, fromCurr: string, toCurr: string): number => {
+            const from = (fromCurr || 'USD').toUpperCase();
+            const to = (toCurr || 'USD').toUpperCase();
+            if (from === to) return amount;
+            const fromToTarget = rateToTargetMap.get(from) || 1;
+            const toToTarget = rateToTargetMap.get(to) || 1;
+            return toToTarget > 0 ? (amount * fromToTarget) / toToTarget : amount;
+        };
 
         let totalValue = 0;
         for (const pd of prices) {
@@ -235,7 +423,7 @@ export async function GET(request: NextRequest) {
             });
         }
 
-        // 4. Calculate Drift & Account Breakdown
+        // 4. Calculate Drift & Account Breakdown (with DB-resolved taxStatus)
         const rebalanceData = holdingDetails.map(h => {
             const currentValue = h.currentValue;
             const currentPercent = totalValue > 0 ? (currentValue / totalValue) * 100 : 0;
@@ -272,6 +460,8 @@ export async function GET(request: NextRequest) {
                         accountId: a.accountId,
                         accountName: a.accountName,
                         accountType: a.accountType,
+                        accountCurrency: a.accountCurrency,
+                        taxStatus: classifyAccountTaxStatus(a.accountType, taxStatusMap, a.accountCurrency),
                         platformName: a.platformName,
                         quantity: a.quantity,
                         value: a.quantity * priceInTargetCurrency
@@ -302,10 +492,34 @@ export async function GET(request: NextRequest) {
 
         rebalanceData.sort((a, b) => a.driftPercent - b.driftPercent);
 
+        // 5. Compute Per-Owner Yearly Contribution Room Usage & Eligible Accounts Payload
+        const contributionRoom = computeOwnerContributionUsage({
+            activities: scopedAccountActivities,
+            accounts: eligibleAccounts,
+            accountTypeConfigs,
+            convertToCurrency: convertCurrency,
+            displayCurrency: normalizedTargetCurrency,
+            asOfDate: new Date(),
+            taxStatusFallback: (type, curr) => classifyAccountTaxStatus(type, taxStatusMap, curr)
+        });
+
+        const eligibleAccountsPayload: EligibleAccountInfo[] = eligibleAccounts.map((acc) => ({
+            id: acc.id,
+            name: acc.name,
+            type: acc.type,
+            currency: acc.currency,
+            platformName: acc.platform?.name || 'Direct',
+            taxStatus: classifyAccountTaxStatus(acc.type, taxStatusMap, acc.currency)
+        }));
+
         return NextResponse.json({
             totalValue,
-            currency: targetCurrency,
-            data: rebalanceData
+            currency: normalizedTargetCurrency,
+            data: rebalanceData,
+            accountTypes: accountTypeConfigs,
+            eligibleAccounts: eligibleAccountsPayload,
+            contributionRoom,
+            fxWarnings
         });
     } catch (error: unknown) {
         console.error('Rebalancer API Error:', error);

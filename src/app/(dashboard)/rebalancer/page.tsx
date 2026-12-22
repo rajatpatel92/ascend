@@ -20,7 +20,7 @@ import {
     type TargetConfig
 } from '@/lib/rebalance-planner';
 import {
-    allocateTradeAcrossAccounts,
+    allocatePlanAcrossAccounts,
     buildEqualWeightTargets,
     computeCategoryRebalancePlan,
     getTaxStatusLabel,
@@ -28,24 +28,50 @@ import {
     seedCategoryTargetsFromHoldings,
     simulateGlideStep,
     type CategoryTargetConfig,
+    type EligibleAccountInfo,
+    type FundingSource,
     type PlannedCategoryRow,
     type RebalanceDimension,
     type RebalanceProfile,
     type RebalanceProfileStore,
     type TaxStatus
 } from '@/lib/rebalance-extensions';
+import {
+    buildTaxStatusMap,
+    type AccountTypeTaxConfig,
+    type OwnerAccountTypeRoomSummary
+} from '@/lib/contribution-limits';
+import {
+    computeDriftStripWeight,
+    shouldShowDriftStripLabel
+} from '@/lib/rebalance-strip';
+import StrategyCommandBar from './_components/StrategyCommandBar';
+import ContributionRoomStrip from './_components/ContributionRoomStrip';
 import RebalancerCharts from './_components/RebalancerCharts';
 import RebalancerConfigPanel from './_components/RebalancerConfigPanel';
 
 type ChecklistFilter = 'ALL' | 'ACTIONABLE' | 'BUY' | 'SELL' | 'HOLD';
 
-const TOLERANCE_PRESETS = [0, 0.5, 1, 2, 5];
-const CASH_PRESETS = [500, 1000, 2500, 5000];
-
 function getTaxTierClassName(status: TaxStatus): string {
     if (status === 'TAX_FREE') return styles.taxTierFree;
     if (status === 'TAX_DEFERRED') return styles.taxTierDeferred;
     return styles.taxTierTaxable;
+}
+
+function getFundingBadge(source: FundingSource | undefined, capYear?: number | null) {
+    if (source === 'INTERNAL_PROCEEDS') {
+        return { label: 'Internal Proceeds', className: styles.fundingInternal };
+    }
+    if (source === 'MIXED') {
+        return { label: capYear ? `Mixed Funding (${capYear})` : 'Mixed Funding', className: styles.fundingOverflow };
+    }
+    if (source === 'OVERFLOW') {
+        return { label: capYear ? `Overflow (${capYear})` : 'Overflow', className: styles.fundingOverflow };
+    }
+    if (source === 'NEW_CONTRIBUTION') {
+        return { label: capYear ? `New Contrib (${capYear})` : 'New Contrib', className: styles.fundingNew };
+    }
+    return null;
 }
 
 function enrichTargetTimestamps(
@@ -79,6 +105,10 @@ export default function RebalancerPage() {
     const { format, currency } = useCurrency();
 
     const [rebalanceData, setRebalanceData] = useState<RebalanceItem[] | null>(null);
+    const [accountTypeConfigs, setAccountTypeConfigs] = useState<AccountTypeTaxConfig[]>([]);
+    const [eligibleAccounts, setEligibleAccounts] = useState<EligibleAccountInfo[]>([]);
+    const [contributionRoom, setContributionRoom] = useState<OwnerAccountTypeRoomSummary[]>([]);
+    const [fxWarnings, setFxWarnings] = useState<string[]>([]);
     const [dataCurrency, setDataCurrency] = useState<string>('');
     const [knownSymbols, setKnownSymbols] = useState<string[]>([]);
     const [configuredInvestmentTypes, setConfiguredInvestmentTypes] = useState<string[]>([]);
@@ -95,6 +125,7 @@ export default function RebalancerPage() {
     const [isLoading, setIsLoading] = useState(true);
     const [isConfigOpen, setIsConfigOpen] = useState(false);
     const [checklistFilter, setChecklistFilter] = useState<ChecklistFilter>('ALL');
+    const [highlightSymbol, setHighlightSymbol] = useState<string | null>(null);
     const [expandedRows, setExpandedRows] = useState<Set<string>>(() => new Set());
     const [errorBanner, setErrorBanner] = useState<string | null>(null);
     const [successBanner, setSuccessBanner] = useState<string | null>(null);
@@ -102,6 +133,7 @@ export default function RebalancerPage() {
     const [syncTick, setSyncTick] = useState(0);
     const hasHydratedProfilesRef = useRef(false);
     const loadedViewKeyRef = useRef<string | null>(null);
+    const lastProfileUpdatedAtRef = useRef<string | null>(null);
     const suppressSelfSyncRef = useRef(false);
     const isConfigOpenRef = useRef(isConfigOpen);
     const activeProfileIdRef = useRef(activeProfileId);
@@ -124,6 +156,7 @@ export default function RebalancerPage() {
     const [tolerancePercent, setTolerancePercent] = usePersistentState<number>('rebalancer_tolerance', 1);
     const [wholeShares, setWholeShares] = usePersistentState<boolean>('rebalancer_whole_shares', false);
     const [checkedTradeList, setCheckedTradeList] = usePersistentState<string[]>('rebalancer_checked_trades', []);
+    const [chartsOpen, setChartsOpen] = usePersistentState<boolean>('rebalancer_charts_open', true);
 
     useLiveSync({
         enabled: isFiltersLoaded,
@@ -167,6 +200,7 @@ export default function RebalancerPage() {
             setDimension(profile.dimension === 'CATEGORY' ? 'CATEGORY' : 'TICKER');
             setTargets(enrichTargetTimestamps(profile.tickerTargets || [], items, profile.updatedAt));
             setCategoryTargets(profile.categoryTargets || []);
+            lastProfileUpdatedAtRef.current = profile.updatedAt || null;
             setBindFiltersToProfile(
                 Boolean(
                     (profile.accountTypes && profile.accountTypes.length > 0) ||
@@ -194,13 +228,13 @@ export default function RebalancerPage() {
         }
 
         try {
-            let url = `/api/rebalancer?currency=${currency}`;
+            let url = `/api/rebalancer?currency=${encodeURIComponent(currency)}`;
             if (globalFilters) {
                 if (globalFilters.investmentTypes.length > 0) {
-                    url += `&investmentTypes=${globalFilters.investmentTypes.join(',')}`;
+                    url += `&investmentTypes=${encodeURIComponent(globalFilters.investmentTypes.join(','))}`;
                 }
                 if (globalFilters.accountTypes.length > 0) {
-                    url += `&accountTypes=${globalFilters.accountTypes.join(',')}`;
+                    url += `&accountTypes=${encodeURIComponent(globalFilters.accountTypes.join(','))}`;
                 }
             }
             if (debouncedExclude.trim()) {
@@ -226,6 +260,10 @@ export default function RebalancerPage() {
             loadedViewKeyRef.current = viewKey;
             setRebalanceData(items);
             setDataCurrency(dataJson.currency || currency);
+            setAccountTypeConfigs(Array.isArray(dataJson.accountTypes) ? dataJson.accountTypes : []);
+            setEligibleAccounts(Array.isArray(dataJson.eligibleAccounts) ? dataJson.eligibleAccounts : []);
+            setContributionRoom(Array.isArray(dataJson.contributionRoom) ? dataJson.contributionRoom : []);
+            setFxWarnings(Array.isArray(dataJson.fxWarnings) ? dataJson.fxWarnings : []);
             setErrorBanner(null);
 
             setKnownSymbols((prev) => {
@@ -245,19 +283,20 @@ export default function RebalancerPage() {
                 const store = (await profileRes.json()) as RebalanceProfileStore;
                 if (!signal?.aborted && Array.isArray(store.profiles) && store.profiles.length > 0) {
                     setProfiles(store.profiles);
+                    const active =
+                        store.profiles.find((p) => p.id === store.activeProfileId) || store.profiles[0];
+                    const profileChangedOnServer = Boolean(
+                        active &&
+                        (active.id !== activeProfileIdRef.current ||
+                            (active.updatedAt && active.updatedAt !== lastProfileUpdatedAtRef.current))
+                    );
                     const shouldApplyActiveProfile =
                         !hasHydratedProfilesRef.current ||
-                        (!isConfigOpenRef.current &&
-                            (Boolean(store.activeProfileId && store.activeProfileId !== activeProfileIdRef.current) ||
-                                isBackground));
+                        (!isConfigOpenRef.current && profileChangedOnServer);
 
-                    if (shouldApplyActiveProfile) {
+                    if (shouldApplyActiveProfile && active) {
                         hasHydratedProfilesRef.current = true;
-                        const active =
-                            store.profiles.find((p) => p.id === store.activeProfileId) || store.profiles[0];
-                        if (active) {
-                            applyProfileToState(active, items);
-                        }
+                        applyProfileToState(active, items);
                     } else {
                         setTargets((prev) => enrichTargetTimestamps(prev, items));
                     }
@@ -344,6 +383,7 @@ export default function RebalancerPage() {
                 applyProfileToState(active, rebalanceData || []);
             }
 
+            setIsConfigOpen(false);
             setSuccessBanner(successMessage);
             await fetchData();
             notifyPortfolioUpdated('rebalance-profile-saved');
@@ -386,6 +426,7 @@ export default function RebalancerPage() {
         setSuccessBanner(null);
         applyProfileToState(targetProfile, rebalanceData || []);
         setExpandedRows(new Set());
+        setHighlightSymbol(null);
 
         if (
             (targetProfile.accountTypes && targetProfile.accountTypes.length > 0) ||
@@ -522,7 +563,7 @@ export default function RebalancerPage() {
         const { simulatedTargets, postStepTotal } = simulateGlideStep(targets, 1);
         setTargets(simulatedTargets);
         setSuccessBanner(
-            `Previewing +1 year glide path step in Target Studio & Glide Path Preview (new sum: ${postStepTotal.toFixed(1)}%). Click "Save Profile" to commit.`
+            `Previewing +1 year glide path step (new sum: ${postStepTotal.toFixed(1)}%). Click "Save Profile" to commit.`
         );
     };
 
@@ -594,7 +635,14 @@ export default function RebalancerPage() {
         }
     };
 
-    const toggleTradeCheck = (key: string) => {
+    // Scope checklist checkmarks by active profile + dimension so checks never leak across views
+    const getCheckKey = useCallback(
+        (symbol: string) => `${activeProfileId}::${dimension}::${symbol}`,
+        [activeProfileId, dimension]
+    );
+
+    const toggleTradeCheck = (symbol: string) => {
+        const key = getCheckKey(symbol);
         setCheckedTradeList((prev) =>
             prev.includes(key) ? prev.filter((s) => s !== key) : [...prev, key]
         );
@@ -619,6 +667,8 @@ export default function RebalancerPage() {
         setExcludeSymbols(Array.from(next).join(', '));
     };
 
+    const taxStatusMap = useMemo(() => buildTaxStatusMap(accountTypeConfigs), [accountTypeConfigs]);
+
     const tickerPlan = useMemo(() => {
         return computeRebalancePlan(rebalanceData || [], {
             mode: rebalanceMode,
@@ -640,6 +690,25 @@ export default function RebalancerPage() {
     const rows = dimension === 'CATEGORY' ? categoryPlan.rows : tickerPlan.rows;
     const summary = dimension === 'CATEGORY' ? categoryPlan.summary : tickerPlan.summary;
 
+    // Portfolio-wide tax- and contribution-limit-aware account routing (independent of format reference)
+    const planRouting = useMemo(() => {
+        if (dimension !== 'TICKER') {
+            return {
+                guidanceBySymbol: new Map(),
+                postPlanRoomSummaries: contributionRoom,
+                taxableSellCount: 0,
+                capSpillCount: 0
+            };
+        }
+        return allocatePlanAcrossAccounts({
+            rows: tickerPlan.rows,
+            eligibleAccounts,
+            roomSummaries: contributionRoom,
+            taxStatusMap,
+            wholeShares
+        });
+    }, [dimension, tickerPlan.rows, eligibleAccounts, contributionRoom, taxStatusMap, wholeShares]);
+
     const itemBySymbol = useMemo(() => {
         return new Map((rebalanceData || []).map((item) => [item.symbol, item]));
     }, [rebalanceData]);
@@ -657,34 +726,86 @@ export default function RebalancerPage() {
     }, [knownSymbols, excludedSet]);
 
     const filteredRows = useMemo(() => {
+        let list = rows;
         switch (checklistFilter) {
             case 'ACTIONABLE':
-                return rows.filter((r) => r.effectiveAction !== 'HOLD');
+                list = rows.filter((r) => r.effectiveAction !== 'HOLD');
+                break;
             case 'BUY':
-                return rows.filter((r) => r.effectiveAction === 'BUY');
+                list = rows.filter((r) => r.effectiveAction === 'BUY');
+                break;
             case 'SELL':
-                return rows.filter((r) => r.effectiveAction === 'SELL');
+                list = rows.filter((r) => r.effectiveAction === 'SELL');
+                break;
             case 'HOLD':
-                return rows.filter((r) => r.effectiveAction === 'HOLD');
+                list = rows.filter((r) => r.effectiveAction === 'HOLD');
+                break;
             default:
-                return rows;
+                list = rows;
         }
-    }, [rows, checklistFilter]);
+        if (highlightSymbol) {
+            list = list.filter((r) => r.symbol === highlightSymbol);
+        }
+        return list;
+    }, [rows, checklistFilter, highlightSymbol]);
+
+    const stripSegments = useMemo(
+        () => rows.filter((d) => d.targetPercent > 0 || d.currentPercent > 0),
+        [rows]
+    );
+
+    const totalStripWeight = useMemo(
+        () => stripSegments.reduce((sum, item) => sum + computeDriftStripWeight(item), 0),
+        [stripSegments]
+    );
+
+    const maxWeightScale = useMemo(
+        () => Math.max(...rows.map((r) => Math.max(r.currentPercent, r.targetPercent)), 30),
+        [rows]
+    );
 
     const actionableCount = summary.buyCount + summary.sellCount;
-    const completedActionableCount = rows.filter(
-        (r) => r.effectiveAction !== 'HOLD' && checkedTrades.has(r.symbol)
-    ).length;
+    const completedActionableCount = useMemo(
+        () => rows.filter((r) => r.effectiveAction !== 'HOLD' && checkedTrades.has(getCheckKey(r.symbol))).length,
+        [rows, checkedTrades, getCheckKey]
+    );
+    const executionPct = actionableCount > 0 ? (completedActionableCount / actionableCount) * 100 : 100;
+    const underweightCount = useMemo(
+        () => rows.filter((r) => r.driftPercent < -(tolerancePercent + 1e-9)).length,
+        [rows, tolerancePercent]
+    );
+    const overweightCount = useMemo(
+        () => rows.filter((r) => r.driftPercent > tolerancePercent + 1e-9).length,
+        [rows, tolerancePercent]
+    );
 
     const totalVolumeBar = Math.max(summary.totalBuyValue + summary.totalSellValue, 1);
     const buyBarPct = (summary.totalBuyValue / totalVolumeBar) * 100;
     const sellBarPct = (summary.totalSellValue / totalVolumeBar) * 100;
-
     const isTargetSumValid = Math.abs(summary.targetSumPercent - 100) < 0.05;
-    const maxRowAbsDrift = useMemo(
-        () => Math.max(...rows.map((r) => Math.abs(r.driftPercent)), 1),
-        [rows]
-    );
+
+    const getDriftSegmentStyle = (item: (typeof rows)[number]): React.CSSProperties => {
+        const absDrift = Math.abs(item.driftPercent);
+        const ratio = Math.min(absDrift / 12, 1);
+        const opacity = 0.25 + ratio * 0.6;
+        let background = 'var(--hover-bg)';
+        let color = 'var(--text-primary)';
+
+        if (item.driftPercent > tolerancePercent + 1e-9) {
+            background = `rgba(239, 68, 68, ${opacity.toFixed(2)})`;
+            color = ratio > 0.35 ? '#ffffff' : 'var(--text-primary)';
+        } else if (item.driftPercent < -(tolerancePercent + 1e-9)) {
+            background = `rgba(16, 185, 129, ${opacity.toFixed(2)})`;
+            color = ratio > 0.35 ? '#ffffff' : 'var(--text-primary)';
+        }
+
+        const weight = computeDriftStripWeight(item);
+        return {
+            backgroundColor: background,
+            color,
+            flex: weight
+        };
+    };
 
     return (
         <div className={styles.container}>
@@ -692,7 +813,7 @@ export default function RebalancerPage() {
                 <div className={styles.headerLeft}>
                     <h1 className={styles.title}>Portfolio Rebalancer</h1>
                     <p className={styles.subtitle}>
-                        Monitor drift against target allocations, route trades tax-efficiently across accounts, and simulate buy-only cash inflows.
+                        Compare current weights to targets, enforce tax-tier &amp; contribution-limit routing, and simulate cash inflows.
                     </p>
                 </div>
 
@@ -718,15 +839,24 @@ export default function RebalancerPage() {
 
                     <button
                         type="button"
-                        className={`${styles.secondaryBtn} ${isConfigOpen ? styles.secondaryBtnActive : ''}`}
-                        onClick={() => setIsConfigOpen((prev) => !prev)}
+                        className={styles.primaryBtn}
+                        onClick={() => setIsConfigOpen(true)}
                         aria-expanded={isConfigOpen}
                     >
-                        <MdSettings size={18} aria-hidden="true" />
-                        <span>{isConfigOpen ? 'Hide Target Studio' : 'Configure Targets'}</span>
+                        <MdSettings size={17} aria-hidden="true" />
+                        <span>Target Studio</span>
                     </button>
                 </div>
             </header>
+
+            <CollapsibleBanner isVisible={fxWarnings.length > 0}>
+                <div role="alert" className={styles.warningBanner} style={{ marginBottom: '1rem' }}>
+                    <span>
+                        <MdWarningAmber size={15} aria-hidden="true" style={{ verticalAlign: 'text-bottom', marginRight: '0.35rem' }} />
+                        Missing exchange rate(s) for <strong>{fxWarnings.join(', ')}</strong>. Affected cross-currency values or contribution limits fell back to 1:1 — run a Market Sync in Settings to refresh FX rates.
+                    </span>
+                </div>
+            </CollapsibleBanner>
 
             <CollapsibleBanner isVisible={Boolean(errorBanner)}>
                 <div role="alert" className={styles.errorBanner}>
@@ -756,34 +886,64 @@ export default function RebalancerPage() {
                 </div>
             </CollapsibleBanner>
 
+            {/* Slide-Over Target, Profile & Glide Path Studio Drawer */}
+            <RebalancerConfigPanel
+                isOpen={isConfigOpen}
+                onClose={() => setIsConfigOpen(false)}
+                dimension={dimension}
+                onChangeDimension={(nextDim) => {
+                    setDimension(nextDim);
+                    setExpandedRows(new Set());
+                    setHighlightSymbol(null);
+                }}
+                targets={targets}
+                categoryTargets={categoryTargets}
+                portfolioSymbols={portfolioSymbols}
+                availableInvestmentTypes={availableInvestmentTypes}
+                profiles={profiles}
+                activeProfileId={activeProfileId}
+                bindFiltersToProfile={bindFiltersToProfile}
+                onToggleBindFilters={setBindFiltersToProfile}
+                onSelectProfile={handleSelectProfile}
+                onSaveAsNewProfile={handleSaveAsNewProfile}
+                onDeleteProfile={handleDeleteProfile}
+                isSaving={isSaving}
+                isApplyingGlide={isApplyingGlide}
+                onChangeTargets={setTargets}
+                onChangeCategoryTargets={setCategoryTargets}
+                onSeedFromHoldings={handleSeedFromHoldings}
+                onEqualWeight={handleEqualWeight}
+                onApplyCategoryTemplate={handleApplyCategoryTemplate}
+                onNormalizeTargets={handleNormalizeTargets}
+                onSimulateGlideStep={handleSimulateGlideStep}
+                onApplyGlideStepNow={handleApplyGlideStepNow}
+                onSaveTargets={saveTargets}
+            />
+
             <div className={styles.pageGrid}>
-                {/* Expandable Target, Profile & Glide Path Studio */}
-                <RebalancerConfigPanel
-                    isOpen={isConfigOpen}
+                {/* Single-Row Strategy Command Ribbon */}
+                <StrategyCommandBar
+                    rebalanceMode={rebalanceMode}
+                    onChangeMode={setRebalanceMode}
+                    newCash={newCash}
+                    onChangeNewCash={setNewCash}
+                    currency={currency}
                     dimension={dimension}
-                    onChangeDimension={setDimension}
-                    targets={targets}
-                    categoryTargets={categoryTargets}
+                    onChangeDimension={(nextDim) => {
+                        setDimension(nextDim);
+                        setExpandedRows(new Set());
+                        setHighlightSymbol(null);
+                    }}
+                    tolerancePercent={tolerancePercent}
+                    onChangeTolerance={setTolerancePercent}
+                    wholeShares={wholeShares}
+                    onChangeWholeShares={setWholeShares}
+                    excludeSymbols={excludeSymbols}
+                    onChangeExcludeSymbols={setExcludeSymbols}
+                    excludedSet={excludedSet}
                     portfolioSymbols={portfolioSymbols}
-                    availableInvestmentTypes={availableInvestmentTypes}
-                    profiles={profiles}
-                    activeProfileId={activeProfileId}
-                    bindFiltersToProfile={bindFiltersToProfile}
-                    onToggleBindFilters={setBindFiltersToProfile}
-                    onSelectProfile={handleSelectProfile}
-                    onSaveAsNewProfile={handleSaveAsNewProfile}
-                    onDeleteProfile={handleDeleteProfile}
-                    isSaving={isSaving}
-                    isApplyingGlide={isApplyingGlide}
-                    onChangeTargets={setTargets}
-                    onChangeCategoryTargets={setCategoryTargets}
-                    onSeedFromHoldings={handleSeedFromHoldings}
-                    onEqualWeight={handleEqualWeight}
-                    onApplyCategoryTemplate={handleApplyCategoryTemplate}
-                    onNormalizeTargets={handleNormalizeTargets}
-                    onSimulateGlideStep={handleSimulateGlideStep}
-                    onApplyGlideStepNow={handleApplyGlideStepNow}
-                    onSaveTargets={saveTargets}
+                    onToggleExcludeChip={toggleExcludeChip}
+                    formatCurrency={format}
                 />
 
                 {isLoading && (!rebalanceData || dataCurrency !== currency) ? (
@@ -802,19 +962,19 @@ export default function RebalancerPage() {
                     </>
                 ) : (
                     <FadeInContent className={styles.pageGrid}>
-                        {/* Tier 1: 4-Card KPI Strip */}
+                        {/* Compact 4-Card KPI Strip */}
                         <section className={styles.kpiStrip} aria-label="Rebalance summary metrics">
                             <article className={styles.heroCard}>
-                                <div className={styles.heroTop}>
-                                    <span className={styles.heroLabel}>Evaluated Portfolio Value</span>
-                                    <div className={styles.heroValue}>
-                                        <AnimatedNumber value={summary.totalValue} format={format} />
-                                    </div>
+                                <div className={styles.heroTopRow}>
+                                    <span className={styles.heroLabel}>Evaluated Portfolio</span>
                                     <span className={styles.heroPill}>
                                         {actionableCount === 0
-                                            ? `Balanced Within ±${tolerancePercent}%`
-                                            : `${actionableCount} Trade${actionableCount === 1 ? '' : 's'} Recommended`}
+                                            ? `Balanced ±${tolerancePercent}%`
+                                            : `${actionableCount} Trade${actionableCount === 1 ? '' : 's'}`}
                                     </span>
+                                </div>
+                                <div className={styles.heroValue}>
+                                    <AnimatedNumber value={summary.totalValue} format={format} />
                                 </div>
                                 <div className={styles.heroFooter}>
                                     <span>
@@ -828,49 +988,45 @@ export default function RebalancerPage() {
                             </article>
 
                             <article className={styles.kpiCard}>
-                                <div>
-                                    <div className={styles.kpiHeader}>
-                                        <span className={styles.kpiLabel}>Est. Turnover</span>
-                                        <span
-                                            className={`${styles.statusPill} ${
-                                                summary.outOfBandCount === 0
-                                                    ? styles.statusPositive
-                                                    : summary.maxAbsDrift > Math.max(tolerancePercent * 2, 5)
-                                                        ? styles.statusNegative
-                                                        : styles.statusWarning
-                                            }`}
-                                        >
-                                            Max &plusmn;{summary.maxAbsDrift.toFixed(1)}%
-                                        </span>
-                                    </div>
-                                    <div className={styles.kpiValue}>{summary.portfolioTurnoverPercent.toFixed(1)}%</div>
+                                <div className={styles.kpiHeader}>
+                                    <span className={styles.kpiLabel}>Drift &amp; Turnover</span>
+                                    <span
+                                        className={`${styles.statusPill} ${
+                                            summary.outOfBandCount === 0
+                                                ? styles.statusPositive
+                                                : summary.maxAbsDrift > Math.max(tolerancePercent * 2, 5)
+                                                    ? styles.statusNegative
+                                                    : styles.statusWarning
+                                        }`}
+                                    >
+                                        Max &plusmn;{summary.maxAbsDrift.toFixed(1)}%
+                                    </span>
+                                </div>
+                                <div className={styles.kpiInlineValue}>
+                                    <span className={styles.kpiValue}>{summary.portfolioTurnoverPercent.toFixed(1)}%</span>
+                                    <span className={styles.kpiInlineUnit}>turnover</span>
                                 </div>
                                 <div className={styles.kpiFooter}>
                                     <div className={styles.kpiFootRow}>
                                         <span className={styles.positiveText}>
-                                            {rows.filter((r) => r.driftPercent < -(tolerancePercent + 1e-9)).length} Underweight
+                                            {underweightCount} Underweight
                                         </span>
                                         <span className={styles.negativeText}>
-                                            {rows.filter((r) => r.driftPercent > tolerancePercent + 1e-9).length} Overweight
+                                            {overweightCount} Overweight
                                         </span>
                                     </div>
-                                    <span className={styles.kpiSubtext}>
-                                        <strong>{summary.outOfBandCount}</strong> {dimension === 'CATEGORY' ? 'class' : 'asset'}{summary.outOfBandCount === 1 ? '' : dimension === 'CATEGORY' ? 'es' : 's'} outside &plusmn;{tolerancePercent}% band
-                                    </span>
                                 </div>
                             </article>
 
                             <article className={styles.kpiCard}>
-                                <div>
-                                    <div className={styles.kpiHeader}>
-                                        <span className={styles.kpiLabel}>Trade Volume</span>
-                                        <span className={`${styles.statusPill} ${styles.statusNeutral}`}>
-                                            {rebalanceMode === 'BUY_ONLY' ? 'Buy-Only' : 'Full'}
-                                        </span>
-                                    </div>
-                                    <div className={styles.kpiValue}>
-                                        {format(summary.totalBuyValue + summary.totalSellValue, { maximumFractionDigits: 0 })}
-                                    </div>
+                                <div className={styles.kpiHeader}>
+                                    <span className={styles.kpiLabel}>Trade Volume</span>
+                                    <span className={`${styles.statusPill} ${styles.statusNeutral}`}>
+                                        {rebalanceMode === 'BUY_ONLY' ? 'Buy-Only' : 'Full'}
+                                    </span>
+                                </div>
+                                <div className={styles.kpiValue}>
+                                    {format(summary.totalBuyValue + summary.totalSellValue, { maximumFractionDigits: 0 })}
                                 </div>
                                 <div className={styles.kpiFooter}>
                                     <div className={styles.progressTrack} aria-hidden="true">
@@ -878,44 +1034,59 @@ export default function RebalancerPage() {
                                         <div className={styles.progressSell} style={{ width: `${sellBarPct}%` }} />
                                     </div>
                                     <div className={styles.kpiFootRow}>
-                                        <span className={styles.positiveText}>Buy: {format(summary.totalBuyValue, { maximumFractionDigits: 0 })}</span>
-                                        <span className={styles.negativeText}>Sell: {format(summary.totalSellValue, { maximumFractionDigits: 0 })}</span>
+                                        <span className={styles.positiveText}>Buy {format(summary.totalBuyValue, { maximumFractionDigits: 0 })}</span>
+                                        {rebalanceMode === 'BUY_ONLY' ? (
+                                            <span className={styles.kpiSubtext}>
+                                                Left {format(summary.unallocatedCash, { maximumFractionDigits: 0 })}
+                                            </span>
+                                        ) : (
+                                            <span className={styles.negativeText}>Sell {format(summary.totalSellValue, { maximumFractionDigits: 0 })}</span>
+                                        )}
                                     </div>
                                 </div>
                             </article>
 
                             <article className={styles.kpiCard}>
-                                <div>
-                                    <div className={styles.kpiHeader}>
-                                        <span className={styles.kpiLabel}>Target Coverage</span>
-                                        <span
-                                            className={`${styles.statusPill} ${
-                                                isTargetSumValid
-                                                    ? styles.statusPositive
-                                                    : summary.targetSumPercent === 0
-                                                        ? styles.statusNeutral
-                                                        : styles.statusWarning
-                                            }`}
-                                        >
-                                            {summary.targetSumPercent.toFixed(1)}% Sum
-                                        </span>
-                                    </div>
-                                    <div className={styles.kpiValue}>
-                                        {summary.targetedCount} / {rows.length}
-                                    </div>
+                                <div className={styles.kpiHeader}>
+                                    <span className={styles.kpiLabel}>Execution Progress</span>
+                                    <span
+                                        className={`${styles.statusPill} ${
+                                            isTargetSumValid
+                                                ? styles.statusPositive
+                                                : summary.targetSumPercent === 0
+                                                    ? styles.statusNeutral
+                                                    : styles.statusWarning
+                                        }`}
+                                    >
+                                        {summary.targetSumPercent.toFixed(1)}% Sum
+                                    </span>
+                                </div>
+                                <div className={styles.kpiInlineValue}>
+                                    <span className={styles.kpiValue}>{completedActionableCount} / {actionableCount}</span>
+                                    <span className={styles.kpiInlineUnit}>done</span>
                                 </div>
                                 <div className={styles.kpiFooter}>
-                                    <span className={styles.kpiSubtext}>
-                                        <strong>{summary.untargetedCount}</strong> untargeted
-                                        {dimension === 'TICKER' && (
-                                            <> &bull; <strong>{summary.glideActiveCount}</strong> glide path</>
-                                        )}
-                                    </span>
-                                    {summary.unallocatedCash > 0.01 && (
+                                    <div className={styles.progressTrack} aria-hidden="true">
+                                        <div className={styles.progressPrimary} style={{ width: `${executionPct}%` }} />
+                                    </div>
+                                    <div className={styles.kpiFootRow}>
                                         <span className={styles.kpiSubtext}>
-                                            Remainder cash: <strong>{format(summary.unallocatedCash)}</strong>
+                                            {planRouting.capSpillCount > 0 ? (
+                                                <strong className={styles.amberText}>{planRouting.capSpillCount} cap overflow</strong>
+                                            ) : planRouting.taxableSellCount > 0 ? (
+                                                <strong className={styles.amberText}>{planRouting.taxableSellCount} taxable sale{planRouting.taxableSellCount === 1 ? '' : 's'}</strong>
+                                            ) : (
+                                                'Tax-sheltered'
+                                            )}
                                         </span>
-                                    )}
+                                        <button
+                                            type="button"
+                                            className={styles.inlineLinkBtn}
+                                            onClick={() => setIsConfigOpen(true)}
+                                        >
+                                            Edit targets &rarr;
+                                        </button>
+                                    </div>
                                 </div>
                             </article>
                         </section>
@@ -925,7 +1096,7 @@ export default function RebalancerPage() {
                                 <div className={styles.emptyState}>
                                     <h3>No Holdings or Targets Found</h3>
                                     <p>
-                                        Adjust your Account/Investment filters or configure target allocations to start generating rebalance recommendations.
+                                        Adjust your Account/Investment filters or open Target Studio to configure target allocations.
                                     </p>
                                     <button
                                         type="button"
@@ -933,231 +1104,19 @@ export default function RebalancerPage() {
                                         onClick={() => setIsConfigOpen(true)}
                                     >
                                         <MdSettings size={18} aria-hidden="true" />
-                                        Configure Targets
+                                        Open Target Studio
                                     </button>
                                 </div>
                             </section>
                         ) : (
                             <>
-                                {/* Tier 2: Strategy Controls + Tabbed Visual Workspace */}
-                                <section className={styles.workspaceGrid} aria-label="Rebalance strategy and charts">
-                                    <aside className={styles.panelCard} aria-label="Rebalance strategy controls">
-                                        <div>
-                                            <h2 className={styles.panelHeading}>Rebalance Strategy</h2>
-                                            <p className={styles.panelSubheading}>
-                                                Switch dimension, simulate cash inflows, and set drift tolerance bands.
-                                            </p>
-                                        </div>
+                                {/* Contribution Room Tracker Strip (only shown if any active limit exists) */}
+                                <ContributionRoomStrip
+                                    roomSummaries={planRouting.postPlanRoomSummaries}
+                                    formatCurrency={format}
+                                />
 
-                                        <form className={styles.paramForm} onSubmit={(e) => e.preventDefault()}>
-                                            <fieldset className={styles.fieldset}>
-                                                <legend className={styles.legend}>Analysis Dimension</legend>
-                                                <div className={styles.modeToggle} role="group" aria-label="Rebalance dimension">
-                                                    <button
-                                                        type="button"
-                                                        className={`${styles.modeBtn} ${styles.modeBtnGliding}`}
-                                                        aria-pressed={dimension === 'TICKER'}
-                                                        onClick={() => setDimension('TICKER')}
-                                                    >
-                                                        {dimension === 'TICKER' && (
-                                                            <SlidingIndicator
-                                                                layoutId="rebalancer-dimension-toggle"
-                                                                className={styles.modePillBg}
-                                                            />
-                                                        )}
-                                                        <span className={styles.pillLabel}>By Ticker</span>
-                                                    </button>
-                                                    <button
-                                                        type="button"
-                                                        className={`${styles.modeBtn} ${styles.modeBtnGliding}`}
-                                                        aria-pressed={dimension === 'CATEGORY'}
-                                                        onClick={() => setDimension('CATEGORY')}
-                                                    >
-                                                        {dimension === 'CATEGORY' && (
-                                                            <SlidingIndicator
-                                                                layoutId="rebalancer-dimension-toggle"
-                                                                className={styles.modePillBg}
-                                                            />
-                                                        )}
-                                                        <span className={styles.pillLabel}>By Asset Type</span>
-                                                    </button>
-                                                </div>
-                                            </fieldset>
-
-                                            <fieldset className={styles.fieldset}>
-                                                <legend className={styles.legend}>Execution Mode</legend>
-
-                                                <div className={styles.modeToggle} role="group" aria-label="Rebalance execution mode">
-                                                    <button
-                                                        type="button"
-                                                        className={`${styles.modeBtn} ${styles.modeBtnGliding}`}
-                                                        aria-pressed={rebalanceMode === 'FULL'}
-                                                        onClick={() => setRebalanceMode('FULL')}
-                                                    >
-                                                        {rebalanceMode === 'FULL' && (
-                                                            <SlidingIndicator
-                                                                layoutId="rebalancer-mode-toggle"
-                                                                className={styles.modePillBg}
-                                                            />
-                                                        )}
-                                                        <span className={styles.pillLabel}>Full (Buy &amp; Sell)</span>
-                                                    </button>
-                                                    <button
-                                                        type="button"
-                                                        className={`${styles.modeBtn} ${styles.modeBtnGliding}`}
-                                                        aria-pressed={rebalanceMode === 'BUY_ONLY'}
-                                                        onClick={() => setRebalanceMode('BUY_ONLY')}
-                                                    >
-                                                        {rebalanceMode === 'BUY_ONLY' && (
-                                                            <SlidingIndicator
-                                                                layoutId="rebalancer-mode-toggle"
-                                                                className={styles.modePillBg}
-                                                            />
-                                                        )}
-                                                        <span className={styles.pillLabel}>Cash Inflow (Buy-Only)</span>
-                                                    </button>
-                                                </div>
-
-                                                {rebalanceMode === 'BUY_ONLY' && (
-                                                    <div className={styles.field}>
-                                                        <label className={styles.label} htmlFor="rebalance-new-cash">
-                                                            New Cash Contribution ({currency})
-                                                        </label>
-                                                        <input
-                                                            id="rebalance-new-cash"
-                                                            type="number"
-                                                            min={0}
-                                                            step={100}
-                                                            className={styles.input}
-                                                            value={newCash}
-                                                            onChange={(e) => setNewCash(Math.max(0, Number(e.target.value) || 0))}
-                                                        />
-                                                        <div className={styles.presetRow} role="group" aria-label="Quick cash presets">
-                                                            {CASH_PRESETS.map((amt) => (
-                                                                <button
-                                                                    key={amt}
-                                                                    type="button"
-                                                                    className={styles.presetChip}
-                                                                    aria-pressed={newCash === amt}
-                                                                    onClick={() => setNewCash(amt)}
-                                                                >
-                                                                    +{format(amt, { maximumFractionDigits: 0 })}
-                                                                </button>
-                                                            ))}
-                                                        </div>
-                                                        <p className={styles.fieldHint}>
-                                                            Directs new capital exclusively into underweight targets with zero taxable sells.
-                                                        </p>
-                                                    </div>
-                                                )}
-                                            </fieldset>
-
-                                            <fieldset className={styles.fieldset}>
-                                                <legend className={styles.legend}>Precision &amp; Drift Guard</legend>
-
-                                                <div className={styles.field}>
-                                                    <span className={styles.label}>
-                                                        Drift Tolerance Band
-                                                        <strong>&plusmn;{tolerancePercent}%</strong>
-                                                    </span>
-                                                    <div className={styles.presetRow} role="group" aria-label="Drift tolerance band">
-                                                        {TOLERANCE_PRESETS.map((band) => (
-                                                            <button
-                                                                key={band}
-                                                                type="button"
-                                                                className={styles.presetChip}
-                                                                aria-pressed={tolerancePercent === band}
-                                                                onClick={() => setTolerancePercent(band)}
-                                                            >
-                                                                {band === 0 ? '0% Exact' : `±${band}%`}
-                                                            </button>
-                                                        ))}
-                                                    </div>
-                                                </div>
-
-                                                <div className={styles.field}>
-                                                    <span className={styles.label}>Share Sizing</span>
-                                                    <div className={styles.modeToggle} role="group" aria-label="Share quantity precision">
-                                                        <button
-                                                            type="button"
-                                                            className={`${styles.modeBtn} ${styles.modeBtnGliding}`}
-                                                            aria-pressed={!wholeShares}
-                                                            onClick={() => setWholeShares(false)}
-                                                        >
-                                                            {!wholeShares && (
-                                                                <SlidingIndicator
-                                                                    layoutId="rebalancer-shares-toggle"
-                                                                    className={styles.modePillBg}
-                                                                />
-                                                            )}
-                                                            <span className={styles.pillLabel}>Fractional</span>
-                                                        </button>
-                                                        <button
-                                                            type="button"
-                                                            className={`${styles.modeBtn} ${styles.modeBtnGliding}`}
-                                                            aria-pressed={wholeShares}
-                                                            onClick={() => setWholeShares(true)}
-                                                        >
-                                                            {wholeShares && (
-                                                                <SlidingIndicator
-                                                                    layoutId="rebalancer-shares-toggle"
-                                                                    className={styles.modePillBg}
-                                                                />
-                                                            )}
-                                                            <span className={styles.pillLabel}>Whole Shares</span>
-                                                        </button>
-                                                    </div>
-                                                </div>
-                                            </fieldset>
-
-                                            <fieldset className={styles.fieldset}>
-                                                <legend className={styles.legend}>Exclude Symbols</legend>
-                                                <div className={styles.field}>
-                                                    <label htmlFor="excludeSymbols" className={styles.srOnly}>
-                                                        Exclude symbols comma separated
-                                                    </label>
-                                                    <input
-                                                        id="excludeSymbols"
-                                                        type="text"
-                                                        placeholder="e.g. ZMMK.TO, CASH"
-                                                        value={excludeSymbols}
-                                                        onChange={(e) => setExcludeSymbols(e.target.value)}
-                                                        className={styles.input}
-                                                    />
-                                                    {portfolioSymbols.length > 0 && (
-                                                        <div className={styles.presetRow} aria-label="Quick toggle symbols to exclude">
-                                                            {portfolioSymbols.slice(0, 14).map((sym) => {
-                                                                const isExcluded = excludedSet.has(sym);
-                                                                return (
-                                                                    <button
-                                                                        key={sym}
-                                                                        type="button"
-                                                                        className={`${styles.excludeChip} ${isExcluded ? styles.excludeChipActive : ''}`}
-                                                                        aria-pressed={isExcluded}
-                                                                        onClick={() => toggleExcludeChip(sym)}
-                                                                        title={isExcluded ? `Include ${sym}` : `Exclude ${sym}`}
-                                                                    >
-                                                                        {sym}
-                                                                    </button>
-                                                                );
-                                                            })}
-                                                        </div>
-                                                    )}
-                                                </div>
-                                            </fieldset>
-                                        </form>
-                                    </aside>
-
-                                    <RebalancerCharts
-                                        rows={rows}
-                                        targets={targets}
-                                        tolerancePercent={tolerancePercent}
-                                        dimension={dimension}
-                                        formatCurrency={format}
-                                    />
-                                </section>
-
-                                {/* Tier 3: Execution Checklist */}
+                                {/* Tier 1 Priority: Execution Checklist Immediately Above the Fold */}
                                 <section className={styles.panelCard} aria-label="Trade execution checklist">
                                     <div className={styles.checklistHeader}>
                                         <div>
@@ -1165,7 +1124,7 @@ export default function RebalancerPage() {
                                                 {dimension === 'CATEGORY' ? 'Asset Class Execution Checklist' : 'Execution Checklist'}
                                             </h2>
                                             <p className={styles.panelSubheading}>
-                                                {completedActionableCount} of {actionableCount} recommended {dimension === 'CATEGORY' ? 'allocations' : 'trades'} marked complete
+                                                {completedActionableCount} of {actionableCount} recommended {dimension === 'CATEGORY' ? 'allocations' : 'trades'} marked complete &bull; expand any row for tax- and limit-aware routing
                                             </p>
                                         </div>
 
@@ -1198,11 +1157,11 @@ export default function RebalancerPage() {
                                                 ))}
                                             </div>
 
-                                            {checkedTradeList.length > 0 && (
+                                            {checkedTradeList.some((k) => k.startsWith(`${activeProfileId}::${dimension}::`)) && (
                                                 <button
                                                     type="button"
                                                     className={`${styles.secondaryBtn} ${styles.compactBtn}`}
-                                                    onClick={() => setCheckedTradeList([])}
+                                                    onClick={() => setCheckedTradeList((prev) => prev.filter((k) => !k.startsWith(`${activeProfileId}::${dimension}::`)))}
                                                 >
                                                     Reset Checks
                                                 </button>
@@ -1213,7 +1172,7 @@ export default function RebalancerPage() {
                                     {!isTargetSumValid && (dimension === 'CATEGORY' ? categoryTargets.length > 0 : targets.length > 0) && (
                                         <div className={styles.warningBanner}>
                                             <span>
-                                                Target allocations sum to <strong>{summary.targetSumPercent.toFixed(1)}%</strong>. Open <strong>Configure Targets</strong> to normalize to 100% for balanced Buy/Sell totals.
+                                                Target allocations sum to <strong>{summary.targetSumPercent.toFixed(1)}%</strong>. Open <strong>Target Studio</strong> to normalize to 100% for balanced Buy/Sell totals.
                                             </span>
                                             <button
                                                 type="button"
@@ -1225,6 +1184,68 @@ export default function RebalancerPage() {
                                         </div>
                                     )}
 
+                                    {/* Interactive Portfolio Drift Strip */}
+                                    {stripSegments.length > 0 && (
+                                        <div className={styles.driftStripWrap}>
+                                            <div className={styles.heatmapHeader}>
+                                                <span>
+                                                    {dimension === 'CATEGORY'
+                                                        ? 'Asset Class Drift Strip (click segment to focus row)'
+                                                        : 'Portfolio Drift Strip (click segment to focus row)'}
+                                                </span>
+                                                <div className={styles.driftStripLegend}>
+                                                    <span className={styles.legendItem}>
+                                                        <span className={styles.legendSwatchEmerald} aria-hidden="true" />
+                                                        Underweight
+                                                    </span>
+                                                    <span className={styles.legendItem}>
+                                                        <span className={styles.legendSwatchRed} aria-hidden="true" />
+                                                        Overweight
+                                                    </span>
+                                                    {highlightSymbol && (
+                                                        <button
+                                                            type="button"
+                                                            className={styles.inlineLinkBtn}
+                                                            onClick={() => setHighlightSymbol(null)}
+                                                        >
+                                                            Clear filter ({highlightSymbol})
+                                                        </button>
+                                                    )}
+                                                </div>
+                                            </div>
+                                            <div className={styles.heatmapContainer}>
+                                                {stripSegments.map((item) => {
+                                                    const segmentWeight = computeDriftStripWeight(item);
+                                                    const showLabel = shouldShowDriftStripLabel(
+                                                        item.symbol,
+                                                        segmentWeight,
+                                                        totalStripWeight
+                                                    );
+                                                    const isSelected = highlightSymbol === item.symbol;
+                                                    const tooltipText = `${item.symbol}: ${item.driftPercent > 0 ? '+' : ''}${item.driftPercent.toFixed(2)}% Drift (${item.effectiveAction})`;
+                                                    return (
+                                                        <button
+                                                            key={item.symbol}
+                                                            type="button"
+                                                            className={`${styles.heatmapSegment} ${styles.heatmapSegmentBtn} ${isSelected ? styles.heatmapSegmentSelected : ''}`}
+                                                            style={getDriftSegmentStyle(item)}
+                                                            aria-pressed={isSelected}
+                                                            aria-label={tooltipText}
+                                                            onClick={() => setHighlightSymbol((curr) => (curr === item.symbol ? null : item.symbol))}
+                                                            title={tooltipText}
+                                                        >
+                                                            {showLabel && (
+                                                                <span className={styles.heatmapSegmentLabel}>
+                                                                    {item.symbol}
+                                                                </span>
+                                                            )}
+                                                        </button>
+                                                    );
+                                                })}
+                                            </div>
+                                        </div>
+                                    )}
+
                                     <div className={styles.tableResponsive}>
                                         <table className={styles.table}>
                                             <thead>
@@ -1233,40 +1254,35 @@ export default function RebalancerPage() {
                                                     <th>{dimension === 'CATEGORY' ? 'Asset Type' : 'Asset'}</th>
                                                     <th className={styles.numericCol}>Current</th>
                                                     <th className={styles.numericCol}>Target</th>
+                                                    <th className={styles.bulletHeader}>Weight vs. Target</th>
                                                     <th className={styles.numericCol}>Drift</th>
-                                                    <th>Recommended Action</th>
+                                                    <th>Recommended Action &amp; Routing</th>
                                                     <th className={styles.numericCol}>Post-Trade</th>
                                                 </tr>
                                             </thead>
                                             <tbody>
                                                 {filteredRows.length === 0 ? (
                                                     <tr>
-                                                        <td colSpan={7} style={{ textAlign: 'center', padding: '1.75rem 1rem', color: 'var(--text-secondary)' }}>
-                                                            No items match the selected checklist filter.
+                                                        <td colSpan={8} style={{ textAlign: 'center', padding: '1.75rem 1rem', color: 'var(--text-secondary)' }}>
+                                                            No items match the selected filter.
                                                         </td>
                                                     </tr>
                                                 ) : (
                                                     filteredRows.map((d) => {
-                                                        const isChecked = checkedTrades.has(d.symbol);
-                                                        const driftBarWidth = Math.min(100, (Math.abs(d.driftPercent) / maxRowAbsDrift) * 100);
+                                                        const isChecked = checkedTrades.has(getCheckKey(d.symbol));
                                                         const isExpanded = expandedRows.has(d.symbol);
+                                                        const isOver = d.driftPercent > tolerancePercent + 1e-9;
+                                                        const isUnder = d.driftPercent < -(tolerancePercent + 1e-9);
+                                                        const currBarPct = Math.min(100, (d.currentPercent / maxWeightScale) * 100);
+                                                        const tgtMarkerPct = Math.min(100, (d.targetPercent / maxWeightScale) * 100);
 
                                                         const sourceItem = dimension === 'TICKER' ? itemBySymbol.get(d.symbol) : undefined;
                                                         const categoryRow = dimension === 'CATEGORY' ? categoryRowByType.get(d.symbol) : undefined;
-
-                                                        const accountGuidance = dimension === 'TICKER'
-                                                            ? allocateTradeAcrossAccounts(
-                                                                sourceItem?.accounts,
-                                                                d.effectiveAction,
-                                                                d.tradeValue,
-                                                                d.tradeShares,
-                                                                wholeShares
-                                                            )
-                                                            : null;
+                                                        const accountGuidance = dimension === 'TICKER' ? planRouting.guidanceBySymbol.get(d.symbol) : null;
 
                                                         const canExpand = dimension === 'CATEGORY'
                                                             ? Boolean(categoryRow && categoryRow.constituents.length > 0)
-                                                            : Boolean(sourceItem?.accounts && sourceItem.accounts.length > 0);
+                                                            : Boolean(accountGuidance && accountGuidance.allocations.length > 0);
 
                                                         return (
                                                             <React.Fragment key={d.symbol}>
@@ -1311,6 +1327,11 @@ export default function RebalancerPage() {
                                                                                         {d.isUntargeted && (
                                                                                             <span className={styles.untargetedBadge}>No Target</span>
                                                                                         )}
+                                                                                        {d.glidePathPercent !== null && d.glidePathPercent !== 0 && (
+                                                                                            <span className={styles.glideChip}>
+                                                                                                {d.glidePathPercent > 0 ? '+' : ''}{d.glidePathPercent}%/y
+                                                                                            </span>
+                                                                                        )}
                                                                                     </Link>
                                                                                 )}
 
@@ -1335,33 +1356,38 @@ export default function RebalancerPage() {
                                                                     </td>
                                                                     <td className={styles.numericCol}>
                                                                         <strong>{d.targetPercent.toFixed(2)}%</strong>
-                                                                        <span className={styles.subValue}>
-                                                                            {format(d.targetValue)}
-                                                                            {d.glidePathPercent !== null && d.glidePathPercent !== 0 && (
-                                                                                <> &bull; {d.glidePathPercent > 0 ? '+' : ''}{d.glidePathPercent}%/yr</>
-                                                                            )}
-                                                                        </span>
+                                                                        <span className={styles.subValue}>{format(d.targetValue)}</span>
+                                                                    </td>
+                                                                    <td className={styles.bulletCell}>
+                                                                        <div className={styles.bulletTrack} title={`Current ${d.currentPercent.toFixed(1)}% vs Target ${d.targetPercent.toFixed(1)}%`}>
+                                                                            <div
+                                                                                className={`${styles.bulletFill} ${
+                                                                                    isOver
+                                                                                        ? styles.bulletFillOver
+                                                                                        : isUnder
+                                                                                            ? styles.bulletFillUnder
+                                                                                            : styles.bulletFillNeutral
+                                                                                }`}
+                                                                                style={{ width: `${currBarPct}%` }}
+                                                                            />
+                                                                            <div
+                                                                                className={styles.bulletTargetMarker}
+                                                                                style={{ left: `${tgtMarkerPct}%` }}
+                                                                            />
+                                                                        </div>
                                                                     </td>
                                                                     <td className={styles.numericCol}>
-                                                                        <div className={styles.driftCell}>
-                                                                            <span
-                                                                                className={`${styles.driftTag} ${
-                                                                                    d.driftPercent > tolerancePercent + 1e-9
-                                                                                        ? styles.driftOver
-                                                                                        : d.driftPercent < -(tolerancePercent + 1e-9)
-                                                                                            ? styles.driftUnder
-                                                                                            : styles.driftNeutral
-                                                                                }`}
-                                                                            >
-                                                                                {d.driftPercent > 0 ? '+' : ''}{d.driftPercent.toFixed(2)}%
-                                                                            </span>
-                                                                            <div className={styles.driftMicroTrack} aria-hidden="true">
-                                                                                <div
-                                                                                    className={d.driftPercent >= 0 ? styles.driftMicroFillOver : styles.driftMicroFillUnder}
-                                                                                    style={{ width: `${driftBarWidth}%` }}
-                                                                                />
-                                                                            </div>
-                                                                        </div>
+                                                                        <span
+                                                                            className={`${styles.driftTag} ${
+                                                                                isOver
+                                                                                    ? styles.driftOver
+                                                                                    : isUnder
+                                                                                        ? styles.driftUnder
+                                                                                        : styles.driftNeutral
+                                                                            }`}
+                                                                        >
+                                                                            {d.driftPercent > 0 ? '+' : ''}{d.driftPercent.toFixed(2)}%
+                                                                        </span>
                                                                     </td>
                                                                     <td>
                                                                         <div className={styles.actionCellStack}>
@@ -1389,6 +1415,21 @@ export default function RebalancerPage() {
                                                                                     Taxable Sale — Capital Gains May Apply
                                                                                 </span>
                                                                             )}
+
+                                                                            {dimension === 'TICKER' && accountGuidance?.hasContributionCapSpill && (
+                                                                                <span className={styles.capSpillTag}>
+                                                                                    <MdWarningAmber size={13} aria-hidden="true" />
+                                                                                    {accountGuidance.hitCapAccounts?.length
+                                                                                        ? `${accountGuidance.hitCapAccounts.length > 1
+                                                                                            ? `${accountGuidance.hitCapAccounts[0]} +${accountGuidance.hitCapAccounts.length - 1}`
+                                                                                            : accountGuidance.hitCapAccounts[0]} cap reached — ${format(accountGuidance.overflowValue || 0, { maximumFractionDigits: 0 })} overflow routed${accountGuidance.overflowTargetAccounts?.length
+                                                                                            ? ` to ${accountGuidance.overflowTargetAccounts.length > 1
+                                                                                                ? `${accountGuidance.overflowTargetAccounts[0]} +${accountGuidance.overflowTargetAccounts.length - 1}`
+                                                                                                : accountGuidance.overflowTargetAccounts[0]}`
+                                                                                            : ''}`
+                                                                                        : 'Cap Reached — Overflow Routed'}
+                                                                                </span>
+                                                                            )}
                                                                         </div>
                                                                     </td>
                                                                     <td className={styles.numericCol}>
@@ -1401,49 +1442,78 @@ export default function RebalancerPage() {
 
                                                                 {isExpanded && dimension === 'TICKER' && accountGuidance && accountGuidance.allocations.length > 0 && (
                                                                     <tr className={styles.detailRow}>
-                                                                        <td colSpan={7}>
+                                                                        <td colSpan={8}>
                                                                             <div className={styles.detailBox}>
                                                                                 <div className={styles.detailHeader}>
-                                                                                    Account-Aware Execution Breakdown ({d.symbol})
+                                                                                    Tax- &amp; Limit-Aware Account Routing ({d.symbol}) &mdash; Internal Proceeds &rarr; Tax-Free &rarr; Tax-Deferred &rarr; Taxable
                                                                                 </div>
-                                                                                <table className={styles.detailTable}>
-                                                                                    <thead>
-                                                                                        <tr>
-                                                                                            <th>Account</th>
-                                                                                            <th>Platform</th>
-                                                                                            <th>Account Type</th>
-                                                                                            <th>Tax Tier</th>
-                                                                                            <th className={styles.numericCol}>Held</th>
-                                                                                            <th>Suggested Route</th>
-                                                                                        </tr>
-                                                                                    </thead>
-                                                                                    <tbody>
-                                                                                        {accountGuidance.allocations.map((alloc, idx) => (
-                                                                                            <tr key={`${alloc.accountName}-${alloc.platformName}-${idx}`}>
-                                                                                                <td><strong>{alloc.accountName}</strong></td>
-                                                                                                <td>{alloc.platformName}</td>
-                                                                                                <td>{alloc.accountType}</td>
-                                                                                                <td>
-                                                                                                    <span className={`${styles.taxTierBadge} ${getTaxTierClassName(alloc.taxStatus)}`}>
-                                                                                                        {getTaxStatusLabel(alloc.taxStatus)}
-                                                                                                    </span>
-                                                                                                </td>
-                                                                                                <td className={styles.numericCol}>
-                                                                                                    {formatShareCount(alloc.heldShares, false)} sh ({format(alloc.heldValue)})
-                                                                                                </td>
-                                                                                                <td>
-                                                                                                    {alloc.suggestedAction === 'HOLD' ? (
-                                                                                                        <span className={styles.subValue} style={{ marginTop: 0 }}>Hold</span>
-                                                                                                    ) : (
-                                                                                                        <strong className={alloc.suggestedAction === 'BUY' ? styles.positiveText : styles.negativeText}>
-                                                                                                            {alloc.suggestedAction} {formatShareCount(alloc.suggestedShares, wholeShares)} sh ({format(alloc.suggestedValue)})
-                                                                                                        </strong>
-                                                                                                    )}
-                                                                                                </td>
+                                                                                <div className={styles.tableResponsive}>
+                                                                                    <table className={styles.detailTable}>
+                                                                                        <thead>
+                                                                                            <tr>
+                                                                                                <th>Account</th>
+                                                                                                <th>Platform</th>
+                                                                                                <th>Type</th>
+                                                                                                <th>Tax Tier</th>
+                                                                                                <th className={styles.numericCol}>Held</th>
+                                                                                                <th>Funding Source</th>
+                                                                                                <th>Suggested Route</th>
                                                                                             </tr>
-                                                                                        ))}
-                                                                                    </tbody>
-                                                                                </table>
+                                                                                        </thead>
+                                                                                        <tbody>
+                                                                                            {accountGuidance.allocations.map((alloc: {
+                                                                                                accountName: string;
+                                                                                                accountType: string;
+                                                                                                platformName: string;
+                                                                                                taxStatus: TaxStatus;
+                                                                                                heldShares: number;
+                                                                                                heldValue: number;
+                                                                                                suggestedAction: 'BUY' | 'SELL' | 'HOLD';
+                                                                                                suggestedShares: number;
+                                                                                                suggestedValue: number;
+                                                                                                fundingSource?: FundingSource;
+                                                                                                capYear?: number | null;
+                                                                                            }, idx: number) => {
+                                                                                                const fundBadge = getFundingBadge(alloc.fundingSource, alloc.capYear);
+                                                                                                return (
+                                                                                                    <tr key={`${alloc.accountName}-${alloc.accountType}-${alloc.platformName}-${idx}`}>
+                                                                                                        <td><strong>{alloc.accountName}</strong></td>
+                                                                                                        <td>{alloc.platformName}</td>
+                                                                                                        <td>{alloc.accountType}</td>
+                                                                                                        <td>
+                                                                                                            <span className={`${styles.taxTierBadge} ${getTaxTierClassName(alloc.taxStatus)}`}>
+                                                                                                                {getTaxStatusLabel(alloc.taxStatus)}
+                                                                                                            </span>
+                                                                                                        </td>
+                                                                                                        <td className={styles.numericCol}>
+                                                                                                            {alloc.heldShares > 0
+                                                                                                                ? `${formatShareCount(alloc.heldShares, false)} sh (${format(alloc.heldValue)})`
+                                                                                                                : '0 sh (New)'}
+                                                                                                        </td>
+                                                                                                        <td>
+                                                                                                            {fundBadge ? (
+                                                                                                                <span className={`${styles.fundingBadge} ${fundBadge.className}`}>
+                                                                                                                    {fundBadge.label}
+                                                                                                                </span>
+                                                                                                            ) : (
+                                                                                                                <span className={styles.subValue} style={{ marginTop: 0 }}>&mdash;</span>
+                                                                                                            )}
+                                                                                                        </td>
+                                                                                                        <td>
+                                                                                                            {alloc.suggestedAction === 'HOLD' ? (
+                                                                                                                <span className={styles.subValue} style={{ marginTop: 0 }}>Hold</span>
+                                                                                                            ) : (
+                                                                                                                <strong className={alloc.suggestedAction === 'BUY' ? styles.positiveText : styles.negativeText}>
+                                                                                                                    {alloc.suggestedAction} {formatShareCount(alloc.suggestedShares, wholeShares)} sh ({format(alloc.suggestedValue)})
+                                                                                                                </strong>
+                                                                                                            )}
+                                                                                                        </td>
+                                                                                                    </tr>
+                                                                                                );
+                                                                                            })}
+                                                                                        </tbody>
+                                                                                    </table>
+                                                                                </div>
                                                                             </div>
                                                                         </td>
                                                                     </tr>
@@ -1451,43 +1521,45 @@ export default function RebalancerPage() {
 
                                                                 {isExpanded && dimension === 'CATEGORY' && categoryRow && categoryRow.constituents.length > 0 && (
                                                                     <tr className={styles.detailRow}>
-                                                                        <td colSpan={7}>
+                                                                        <td colSpan={8}>
                                                                             <div className={styles.detailBox}>
                                                                                 <div className={styles.detailHeader}>
                                                                                     Pro-Rata Constituent Allocation ({categoryRow.investmentType})
                                                                                 </div>
-                                                                                <table className={styles.detailTable}>
-                                                                                    <thead>
-                                                                                        <tr>
-                                                                                            <th>Symbol</th>
-                                                                                            <th className={styles.numericCol}>Share of Class</th>
-                                                                                            <th className={styles.numericCol}>Current Value</th>
-                                                                                            <th>Pro-Rata Suggested Trade</th>
-                                                                                        </tr>
-                                                                                    </thead>
-                                                                                    <tbody>
-                                                                                        {categoryRow.constituents.map((c) => (
-                                                                                            <tr key={c.symbol}>
-                                                                                                <td>
-                                                                                                    <Link href={`/analysis/${encodeURIComponent(c.symbol)}`} className={styles.symbolLink}>
-                                                                                                        {c.symbol}
-                                                                                                    </Link>
-                                                                                                </td>
-                                                                                                <td className={styles.numericCol}>{c.currentPercentInCategory.toFixed(1)}%</td>
-                                                                                                <td className={styles.numericCol}>{format(c.currentValue)}</td>
-                                                                                                <td>
-                                                                                                    {d.effectiveAction === 'HOLD' ? (
-                                                                                                        <span className={styles.subValue} style={{ marginTop: 0 }}>Hold</span>
-                                                                                                    ) : (
-                                                                                                        <strong className={d.effectiveAction === 'BUY' ? styles.positiveText : styles.negativeText}>
-                                                                                                            {d.effectiveAction} {formatShareCount(c.suggestedShares, wholeShares)} sh ({format(c.suggestedValue)})
-                                                                                                        </strong>
-                                                                                                    )}
-                                                                                                </td>
+                                                                                <div className={styles.tableResponsive}>
+                                                                                    <table className={styles.detailTable}>
+                                                                                        <thead>
+                                                                                            <tr>
+                                                                                                <th>Symbol</th>
+                                                                                                <th className={styles.numericCol}>Share of Class</th>
+                                                                                                <th className={styles.numericCol}>Current Value</th>
+                                                                                                <th>Pro-Rata Suggested Trade</th>
                                                                                             </tr>
-                                                                                        ))}
-                                                                                    </tbody>
-                                                                                </table>
+                                                                                        </thead>
+                                                                                        <tbody>
+                                                                                            {categoryRow.constituents.map((c) => (
+                                                                                                <tr key={c.symbol}>
+                                                                                                    <td>
+                                                                                                        <Link href={`/analysis/${encodeURIComponent(c.symbol)}`} className={styles.symbolLink}>
+                                                                                                            {c.symbol}
+                                                                                                        </Link>
+                                                                                                    </td>
+                                                                                                    <td className={styles.numericCol}>{c.currentPercentInCategory.toFixed(1)}%</td>
+                                                                                                    <td className={styles.numericCol}>{format(c.currentValue)}</td>
+                                                                                                    <td>
+                                                                                                        {d.effectiveAction === 'HOLD' ? (
+                                                                                                            <span className={styles.subValue} style={{ marginTop: 0 }}>Hold</span>
+                                                                                                        ) : (
+                                                                                                            <strong className={d.effectiveAction === 'BUY' ? styles.positiveText : styles.negativeText}>
+                                                                                                                {d.effectiveAction} {formatShareCount(c.suggestedShares, wholeShares)} sh ({format(c.suggestedValue)})
+                                                                                                            </strong>
+                                                                                                        )}
+                                                                                                    </td>
+                                                                                                </tr>
+                                                                                            ))}
+                                                                                        </tbody>
+                                                                                    </table>
+                                                                                </div>
                                                                             </div>
                                                                         </td>
                                                                     </tr>
@@ -1500,6 +1572,17 @@ export default function RebalancerPage() {
                                         </table>
                                     </div>
                                 </section>
+
+                                {/* Balanced Full-Width Visual Analytics (Collapsible, Zero Blank Space) */}
+                                <RebalancerCharts
+                                    rows={rows}
+                                    targets={targets}
+                                    tolerancePercent={tolerancePercent}
+                                    dimension={dimension}
+                                    isOpen={chartsOpen}
+                                    onToggleOpen={() => setChartsOpen((prev) => !prev)}
+                                    formatCurrency={format}
+                                />
                             </>
                         )}
                     </FadeInContent>
