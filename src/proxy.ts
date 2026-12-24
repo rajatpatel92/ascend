@@ -9,6 +9,22 @@ import {
     checkDemoRateLimit,
     isDemoMode,
 } from './lib/demo-mode';
+import { DEMO_X_ROBOTS_TAG } from './lib/root-metadata';
+
+function withDemoRobotsHeader(res: Response): Response {
+    try {
+        res.headers.set('X-Robots-Tag', DEMO_X_ROBOTS_TAG);
+        return res;
+    } catch {
+        const headers = new Headers(res.headers);
+        headers.set('X-Robots-Tag', DEMO_X_ROBOTS_TAG);
+        return new Response(res.body, {
+            status: res.status,
+            statusText: res.statusText,
+            headers,
+        });
+    }
+}
 
 const { auth } = NextAuth(authConfig);
 
@@ -41,10 +57,11 @@ export default async function proxy(req: NextRequest, event: unknown) {
         return new NextResponse(`Forbidden: Unauthorized Domain (${domainCheck.hostname})`, { status: 403 });
     }
 
-    if (isDemoMode()) {
+    const demoMode = isDemoMode();
+    if (demoMode) {
         if (req.method !== 'GET' && req.method !== 'HEAD') {
             const tooLarge = checkDemoContentLength(req, DEMO_MAX_BODY_BYTES);
-            if (tooLarge) return tooLarge;
+            if (tooLarge) return withDemoRobotsHeader(tooLarge);
         }
 
         const pathname = req.nextUrl.pathname;
@@ -55,23 +72,12 @@ export default async function proxy(req: NextRequest, event: unknown) {
         const rateLimited = isPublicPage
             ? checkDemoRateLimit(req, 'page-public', 60, 60_000)
             : checkDemoRateLimit(req, 'page-ssr', 120, 60_000);
-        if (rateLimited) return rateLimited;
+        if (rateLimited) return withDemoRobotsHeader(rateLimited);
     }
 
     const res = await (authProxy as (req: NextRequest, event: unknown) => Response | Promise<Response>)(req, event);
-    if (isDemoMode() && res instanceof Response) {
-        try {
-            res.headers.set('X-Robots-Tag', 'noindex, nofollow, noarchive');
-            return res;
-        } catch {
-            const headers = new Headers(res.headers);
-            headers.set('X-Robots-Tag', 'noindex, nofollow, noarchive');
-            return new Response(res.body, {
-                status: res.status,
-                statusText: res.statusText,
-                headers,
-            });
-        }
+    if (demoMode && res instanceof Response) {
+        return withDemoRobotsHeader(res);
     }
     return res;
 }

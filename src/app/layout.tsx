@@ -3,6 +3,7 @@ import { Inter, Plus_Jakarta_Sans } from 'next/font/google';
 import './globals.css';
 import Providers from '@/components/Providers';
 import InactivityManager from '@/components/InactivityManager';
+import { buildRootMetadata } from '@/lib/root-metadata';
 
 const inter = Inter({
   subsets: ['latin'],
@@ -15,24 +16,11 @@ const plusJakartaSans = Plus_Jakarta_Sans({
   variable: '--font-display',
 });
 
-export const metadata: Metadata = {
-  title: 'Ascend',
-  description: 'Track your investments',
-  manifest: '/manifest.json',
-  icons: {
-    icon: [
-      { url: '/favicon.svg', type: 'image/svg+xml' },
-      { url: '/favicon.png', type: 'image/png', sizes: '512x512' },
-    ],
-    shortcut: '/favicon.ico',
-    apple: { url: '/apple-touch-icon.png', sizes: '180x180', type: 'image/png' },
-  },
-  appleWebApp: {
-    capable: true,
-    statusBarStyle: 'black-translucent',
-    title: 'Ascend',
-  },
-};
+export const dynamic = 'force-dynamic';
+
+export async function generateMetadata(): Promise<Metadata> {
+  return buildRootMetadata();
+}
 
 export const viewport: Viewport = {
   width: 'device-width',

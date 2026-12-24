@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { checkDemoRateLimit, getDemoWebsiteUrl, isDemoMode } from '@/lib/demo-mode';
 import { getDemoResetStatus } from '@/lib/demo-reset';
+import { DEMO_X_ROBOTS_TAG } from '@/lib/root-metadata';
 
 export const dynamic = 'force-dynamic';
 
@@ -24,7 +25,7 @@ export async function GET(request: Request) {
         {
             headers: {
                 'Cache-Control': 'no-store',
-                'X-Robots-Tag': 'noindex, nofollow, noarchive',
+                'X-Robots-Tag': DEMO_X_ROBOTS_TAG,
             },
         }
     );

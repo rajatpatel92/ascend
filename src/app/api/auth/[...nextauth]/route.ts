@@ -1,13 +1,24 @@
 import { NextRequest } from 'next/server';
 import { handlers } from '@/auth';
 import { checkDemoRateLimit, isDemoMode, readDemoBoundedText } from '@/lib/demo-mode';
+import { DEMO_X_ROBOTS_TAG } from '@/lib/root-metadata';
 
 const AUTH_MAX_BODY_BYTES = 16 * 1024;
 
 export async function GET(req: NextRequest) {
     const rateLimited = checkDemoRateLimit(req, 'auth-read', 60, 60_000);
     if (rateLimited) return rateLimited;
-    return handlers.GET(req);
+    const res = await handlers.GET(req);
+    if (isDemoMode() && res instanceof Response) {
+        const headers = new Headers(res.headers);
+        headers.set('X-Robots-Tag', DEMO_X_ROBOTS_TAG);
+        return new Response(res.body, {
+            status: res.status,
+            statusText: res.statusText,
+            headers,
+        });
+    }
+    return res;
 }
 
 export async function POST(req: NextRequest) {
