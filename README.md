@@ -99,11 +99,11 @@ The fastest way to get started using the official pre-built image (supports `amd
    ```
 
 3. **Create `docker-compose.yml`**:
-   Create a file named `docker-compose.yml` with the following content:
+   Create a file named `docker-compose.yml` with the following content (use `:latest` for bleeding-edge builds from `main`, or pin to a stable version tag such as `:1`, `:1.3`, or `:1.3.0`):
    ```yaml
    services:
      app:
-       image: rajatpatel7/ascend:latest
+       image: rajatpatel7/ascend:latest # Bleeding edge; for stable releases use :1, :1.x, or :1.x.y
        container_name: ascend
        restart: always
        ports:

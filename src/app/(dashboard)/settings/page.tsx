@@ -6,6 +6,7 @@ import { useTheme } from '@/context/ThemeContext';
 import { useDate, type DateFormat } from '@/context/DateContext';
 import { useCurrency } from '@/context/CurrencyContext';
 import { SUPPORTED_CURRENCIES } from '@/lib/currencies';
+import { getAppVersionInfo } from '@/lib/app-version';
 import { MdDarkMode, MdLightMode, MdPalette, MdSettingsBrightness } from 'react-icons/md';
 
 import BenchmarkSettings from '@/components/settings/BenchmarkSettings';
@@ -17,6 +18,7 @@ export default function SettingsHubPage() {
 
     const sampleDatePreview = formatDate(new Date());
     const sampleCurrencyPreview = format(12345.67);
+    const appVersion = getAppVersionInfo();
 
     return (
         <div className={styles.generalGrid}>
@@ -126,6 +128,22 @@ export default function SettingsHubPage() {
                                 </option>
                             ))}
                         </select>
+                    </div>
+                </div>
+
+                <div className={styles.rowItem}>
+                    <div className={styles.rowLabelCol}>
+                        <span className={styles.rowTitle}>Application Version</span>
+                        <span className={styles.rowHint}>
+                            {appVersion.channel === 'latest'
+                                ? 'Bleeding-edge build from main'
+                                : appVersion.channel === 'stable'
+                                    ? 'Stable tagged release'
+                                    : 'Current Ascend build'}
+                        </span>
+                    </div>
+                    <div className={styles.rowControl}>
+                        <span className={styles.rowPreviewValue}>{appVersion.displayLabel}</span>
                     </div>
                 </div>
             </section>

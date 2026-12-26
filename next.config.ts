@@ -1,5 +1,6 @@
 import withPWAInit from "@ducanh2912/next-pwa";
 import type { NextConfig } from "next";
+import packageJson from "./package.json";
 
 const withPWA = withPWAInit({
   dest: "public",
@@ -66,6 +67,11 @@ const securityHeaders = [
 const nextConfig: NextConfig = {
   output: 'standalone',
   poweredByHeader: false,
+  env: {
+    NEXT_PUBLIC_APP_VERSION: process.env.NEXT_PUBLIC_APP_VERSION || packageJson.version,
+    NEXT_PUBLIC_GIT_SHA: process.env.NEXT_PUBLIC_GIT_SHA || "",
+    NEXT_PUBLIC_RELEASE_CHANNEL: process.env.NEXT_PUBLIC_RELEASE_CHANNEL || "",
+  },
   images: {
     unoptimized: true,
   },
