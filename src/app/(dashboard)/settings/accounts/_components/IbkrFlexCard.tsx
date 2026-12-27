@@ -165,72 +165,76 @@ export default function IbkrFlexCard({ accounts, onSynced }: Props) {
                 <div className={styles.emptyState}>{disabledReason}</div>
             ) : (
                 <>
-                    <form onSubmit={handleSave} className={styles.ownerGridForm}>
-                        <div className={styles.field}>
-                            <label htmlFor="ibkr-name" className={styles.label}>Label</label>
-                            <input
-                                id="ibkr-name"
-                                type="text"
-                                required
-                                value={name}
-                                onChange={(e) => setName(e.target.value)}
-                                placeholder="e.g. IBKR Margin CA"
-                                className={styles.input}
-                            />
+                    <form onSubmit={handleSave} className={styles.formColumnWrap}>
+                        <div className={styles.accountFormGrid}>
+                            <div className={styles.field}>
+                                <label htmlFor="ibkr-name" className={styles.label}>Label</label>
+                                <input
+                                    id="ibkr-name"
+                                    type="text"
+                                    required
+                                    value={name}
+                                    onChange={(e) => setName(e.target.value)}
+                                    placeholder="e.g. IBKR Margin CA"
+                                    className={styles.input}
+                                />
+                            </div>
+                            <div className={styles.field}>
+                                <label htmlFor="ibkr-query-id" className={styles.label}>Flex Query ID</label>
+                                <input
+                                    id="ibkr-query-id"
+                                    type="text"
+                                    required
+                                    value={queryId}
+                                    onChange={(e) => setQueryId(e.target.value)}
+                                    placeholder="e.g. 987654"
+                                    className={styles.input}
+                                />
+                            </div>
+                            <div className={styles.field}>
+                                <label htmlFor="ibkr-token" className={styles.label}>Flex Token</label>
+                                <input
+                                    id="ibkr-token"
+                                    type="password"
+                                    required
+                                    autoComplete="off"
+                                    value={token}
+                                    onChange={(e) => setToken(e.target.value)}
+                                    placeholder="Stored encrypted at rest"
+                                    className={styles.input}
+                                />
+                            </div>
+                            <div className={styles.field}>
+                                <label htmlFor="ibkr-account" className={styles.label}>Target Account</label>
+                                <select
+                                    id="ibkr-account"
+                                    value={accountId}
+                                    onChange={(e) => setAccountId(e.target.value)}
+                                    className={styles.select}
+                                >
+                                    <option value="">Select Account</option>
+                                    {accounts.map((acc) => (
+                                        <option key={acc.id} value={acc.id}>
+                                            {acc.displayName || acc.name} ({acc.type} · {acc.currency})
+                                        </option>
+                                    ))}
+                                </select>
+                            </div>
                         </div>
-                        <div className={styles.field}>
-                            <label htmlFor="ibkr-query-id" className={styles.label}>Flex Query ID</label>
-                            <input
-                                id="ibkr-query-id"
-                                type="text"
-                                required
-                                value={queryId}
-                                onChange={(e) => setQueryId(e.target.value)}
-                                placeholder="e.g. 987654"
-                                className={styles.input}
-                            />
+                        <div className={styles.accountFormFooter} style={{ justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap' }}>
+                            <label className={styles.checkboxWrap}>
+                                <input
+                                    type="checkbox"
+                                    checked={autoSyncEnabled}
+                                    onChange={(e) => setAutoSyncEnabled(e.target.checked)}
+                                />
+                                <span>Daily 05:00</span>
+                            </label>
+                            <button type="submit" className={styles.button}>
+                                <MdAdd size={18} aria-hidden="true" />
+                                Save
+                            </button>
                         </div>
-                        <div className={styles.field}>
-                            <label htmlFor="ibkr-token" className={styles.label}>Flex Token</label>
-                            <input
-                                id="ibkr-token"
-                                type="password"
-                                required
-                                autoComplete="off"
-                                value={token}
-                                onChange={(e) => setToken(e.target.value)}
-                                placeholder="Stored encrypted at rest"
-                                className={styles.input}
-                            />
-                        </div>
-                        <div className={styles.field}>
-                            <label htmlFor="ibkr-account" className={styles.label}>Target Account</label>
-                            <select
-                                id="ibkr-account"
-                                value={accountId}
-                                onChange={(e) => setAccountId(e.target.value)}
-                                className={styles.select}
-                            >
-                                <option value="">Select Account</option>
-                                {accounts.map((acc) => (
-                                    <option key={acc.id} value={acc.id}>
-                                        {acc.displayName || acc.name} ({acc.type} · {acc.currency})
-                                    </option>
-                                ))}
-                            </select>
-                        </div>
-                        <label className={styles.checkboxWrap}>
-                            <input
-                                type="checkbox"
-                                checked={autoSyncEnabled}
-                                onChange={(e) => setAutoSyncEnabled(e.target.checked)}
-                            />
-                            <span>Daily 05:00</span>
-                        </label>
-                        <button type="submit" className={styles.button}>
-                            <MdAdd size={18} aria-hidden="true" />
-                            Save
-                        </button>
                     </form>
 
                     {configs.length > 0 && (
