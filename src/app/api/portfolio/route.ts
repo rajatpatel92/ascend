@@ -10,7 +10,7 @@ import {
     buildPerShareDividendEventsFromActivities,
     type PortfolioActivityLike
 } from '@/lib/dividend-estimator';
-import { ACTIVE_QUANTITY_EPSILON, buildBehaviorMap } from '@/lib/activity-helpers';
+import { ACTIVE_QUANTITY_EPSILON, buildBehaviorMap, normalizeActivityType } from '@/lib/activity-helpers';
 import { calculateHoldingDayChange } from '@/lib/day-change';
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 import { auth } from '@/auth';
@@ -19,6 +19,13 @@ import { getCacheVersions } from '@/lib/cache-invalidation';
 import { getEffectivePriceTtlMs } from '@/lib/market-hours';
 import { getThrottlerSnapshot, isSyncActive } from '@/lib/sync-state';
 import { checkDemoRateLimit } from '@/lib/demo-mode';
+import { backfillMissingActivityFxRates, loadHistoricalUsdFxLookup } from '@/lib/fx-historical';
+import { replayTaxLotsAndCostBasis, type TaxLotAccountMeta } from '@/lib/tax-lots';
+import { buildTaxStatusMap } from '@/lib/contribution-limits';
+import { classifyAccountTaxStatus } from '@/lib/rebalance-extensions';
+import { SUPPORTED_CURRENCIES } from '@/lib/currencies';
+
+const SUPPORTED_CURRENCY_CODES = new Set(SUPPORTED_CURRENCIES.map((c) => c.code));
 
 export const dynamic = 'force-dynamic';
 
@@ -51,24 +58,43 @@ export async function GET(request: NextRequest) {
 
     try {
         const { searchParams } = new URL(request.url);
-        const targetCurrency = searchParams.get('currency') || 'USD';
+        const rawCurrency = searchParams.get('currency');
+        const targetCurrency = rawCurrency ? rawCurrency.trim().toUpperCase() : 'USD';
+        if (!SUPPORTED_CURRENCY_CODES.has(targetCurrency)) {
+            return NextResponse.json({ error: 'Unsupported currency code.' }, { status: 400 });
+        }
         const investmentTypes = (searchParams.get('investmentTypes') || '').split(',').map(s => s.trim()).filter(Boolean);
         const accountTypes = (searchParams.get('accountTypes') || '').split(',').map(s => s.trim()).filter(Boolean);
         const includeHoldings = searchParams.get('includeHoldings') === 'true';
 
-        // 1. Fetch all activities, activity types, and users in parallel
-        const [allActivities, activityTypes, users] = await Promise.all([
+        // 1. Fetch all activities, activity types, account types, and users in parallel
+        const prismaAnyInit = prisma as unknown as {
+            accountType?: { findMany?: () => Promise<Array<{ name: string; currency?: string; taxStatus?: string | null }>> };
+        };
+        const [allActivities, activityTypes, users, configuredAccountTypes] = await Promise.all([
             prisma.activity.findMany({
                 include: {
                     investment: true,
                     platform: true,
-                    account: true,
+                    account: {
+                        include: {
+                            ownerships: {
+                                include: {
+                                    owner: true,
+                                },
+                            },
+                        },
+                    },
                 },
                 orderBy: { date: 'asc' }
             }),
             prisma.activityType.findMany(),
-            prisma.user.findMany()
+            prisma.user.findMany(),
+            typeof prismaAnyInit.accountType?.findMany === 'function'
+                ? prismaAnyInit.accountType.findMany()
+                : Promise.resolve([]),
         ]);
+        const taxStatusMap = buildTaxStatusMap(Array.isArray(configuredAccountTypes) ? configuredAccountTypes : []);
 
         const ttlInfo = getEffectivePriceTtlMs();
         const versions = getCacheVersions();
@@ -104,18 +130,38 @@ export async function GET(request: NextRequest) {
         }
 
         // Apply Filters (exclude pure cash rows from security holdings loop)
-        let activities = allActivities.filter(
-            (a): a is typeof a & { investment: NonNullable<typeof a.investment> } =>
-                Boolean(a.investment && a.investmentId !== null)
-        );
+        const behaviorMap = buildBehaviorMap(activityTypes);
+        const getOrderRank = (rawType: string): number => {
+            const norm = normalizeActivityType(rawType);
+            const beh = behaviorMap.get(rawType) || behaviorMap.get(norm) || 'NEUTRAL';
+            if (norm === 'TRANSFER_OUT') return 5;
+            if (norm === 'TRANSFER_IN') return 6;
+            if (beh === 'ADD') return norm === 'DRIP' ? 1 : 0;
+            if (beh === 'SPLIT') return 2;
+            if (beh === 'PHANTOM_DIST') return 3;
+            if (beh === 'ROC') return 4;
+            if (beh === 'REMOVE') return 7;
+            return 8;
+        };
+
+        let activities = allActivities
+            .filter(
+                (a): a is typeof a & { investment: NonNullable<typeof a.investment> } =>
+                    Boolean(a.investment && a.investmentId !== null)
+            )
+            .map((a, idx) => ({ a, idx, day: a.date ? new Date(a.date).toISOString().slice(0, 10) : '', rank: getOrderRank(a.type) }))
+            .sort((x, y) => {
+                if (x.day !== y.day) return x.day.localeCompare(y.day);
+                if (x.rank !== y.rank) return x.rank - y.rank;
+                return x.idx - y.idx;
+            })
+            .map((x) => x.a);
         if (investmentTypes.length > 0) {
             activities = activities.filter(a => investmentTypes.includes(a.investment.type));
         }
         if (accountTypes.length > 0) {
             activities = activities.filter(a => a.account && accountTypes.includes(a.account.type));
         }
-
-        const behaviorMap = buildBehaviorMap(activityTypes);
 
         // Display Name mapping
         const userMap = new Map<string, string>();
@@ -172,7 +218,8 @@ export async function GET(request: NextRequest) {
                 accountName = displayName;
             }
             const accountType = activity.account?.type || 'Unassigned';
-            const behavior = behaviorMap.get(activity.type) || 'NEUTRAL';
+            const normalizedActType = normalizeActivityType(activity.type);
+            const behavior = behaviorMap.get(activity.type) || behaviorMap.get(normalizedActType) || 'NEUTRAL';
             const absQty = Math.abs(activity.quantity);
             const amount = absQty * activity.price;
             const fee = activity.fee || 0;
@@ -247,7 +294,7 @@ export async function GET(request: NextRequest) {
                 acc.costBasis = Math.max(0, acc.costBasis - costToRemove);
                 acc.cashFlows.push({ amount: (amount - fee), date: activity.date });
 
-            } else if (activity.type === 'DIVIDEND') {
+            } else if (normalizedActType === 'DIVIDEND') {
                 // Dividends are cash inflows for the account
                 const netDiv = Math.max(0, amount - fee);
                 acc.cashFlows.push({ amount: netDiv, date: activity.date });
@@ -388,7 +435,8 @@ export async function GET(request: NextRequest) {
                     const absQty = Math.abs(activity.quantity);
                     const amount = absQty * activity.price;
                     const fee = activity.fee || 0;
-                    const behavior = behaviorMap.get(activity.type) || 'NEUTRAL';
+                    const actNormType = normalizeActivityType(activity.type);
+                    const behavior = behaviorMap.get(activity.type) || behaviorMap.get(actNormType) || 'NEUTRAL';
                     const actDate = activity.date instanceof Date ? activity.date : new Date(activity.date);
 
                     if (behavior === 'ADD') {
@@ -398,7 +446,7 @@ export async function GET(request: NextRequest) {
                         }
                     } else if (behavior === 'REMOVE') {
                         symbolCashFlows.push({ amount: (amount - fee), date: actDate });
-                    } else if (activity.type === 'DIVIDEND') {
+                    } else if (actNormType === 'DIVIDEND') {
                         const netAmount = amount - fee;
                         symbolCashFlows.push({ amount: netAmount, date: actDate });
                     }
@@ -649,16 +697,176 @@ export async function GET(request: NextRequest) {
             results.push(...batchResults);
         }
 
+        // 3b. Resolve target currency FX rate and run batched historical trade-date FX + Tax-Lot replay
+        let finalRate = 1;
+        if (targetCurrency !== 'USD') {
+            const r = await MarketDataService.getExchangeRate('USD', targetCurrency);
+            if (r && r > 0) finalRate = r;
+        }
+
+        const currencySet = new Set<string>([targetCurrency]);
+        for (const r of results) {
+            if (r.success && r.currency) currencySet.add(String(r.currency).trim().toUpperCase());
+        }
+        for (const a of activities) {
+            if (a.currency) currencySet.add(String(a.currency).trim().toUpperCase());
+            if (a.investment?.currencyCode) currencySet.add(String(a.investment.currencyCode).trim().toUpperCase());
+        }
+        const allCurrencies = Array.from(currencySet).filter(Boolean);
+
+        const spotFromToUsdByCurrency: Record<string, number> = { USD: 1 };
+        const spotUsdToCurrency: Record<string, number> = { USD: 1 };
+        await Promise.all(
+            allCurrencies.map(async (cur) => {
+                if (cur === 'USD') return;
+                if (cur === targetCurrency && finalRate > 0) {
+                    spotUsdToCurrency[cur] = finalRate;
+                    spotFromToUsdByCurrency[cur] = 1 / finalRate;
+                    return;
+                }
+                const rateToUsd = fxToUsdPromiseCache.has(cur)
+                    ? await fxToUsdPromiseCache.get(cur)!
+                    : await getRateToUSD(cur);
+                const safeRateToUsd = rateToUsd && rateToUsd > 0 ? rateToUsd : 1;
+                spotFromToUsdByCurrency[cur] = safeRateToUsd;
+                spotUsdToCurrency[cur] = 1 / safeRateToUsd;
+            })
+        );
+
+        const fxLookup = await loadHistoricalUsdFxLookup(prisma as any, allCurrencies, spotUsdToCurrency);
+
+        const currentPricesBySymbol = new Map<string, { price: number; currency: string }>();
+        const currentRatesToTarget = new Map<string, number>();
+        const currentRatesToUsd = new Map<string, number>();
+
+        for (const cur of allCurrencies) {
+            const toUsd = cur === 'USD' ? 1 : (spotFromToUsdByCurrency[cur] || 1);
+            currentRatesToUsd.set(cur, toUsd);
+            currentRatesToTarget.set(cur, cur === targetCurrency ? 1.0 : toUsd * finalRate);
+        }
+
+        for (const r of results) {
+            if (!r.success || !r.symbol) continue;
+            const cur = String(r.currency || r.data?.investment?.currencyCode || 'USD').trim().toUpperCase();
+            currentPricesBySymbol.set(r.symbol, { price: r.price || 0, currency: cur });
+            if (!currentRatesToTarget.has(cur)) {
+                const toUsd = cur === 'USD' ? 1 : (r.rateToUSD || spotFromToUsdByCurrency[cur] || 1);
+                currentRatesToUsd.set(cur, toUsd);
+                currentRatesToTarget.set(cur, cur === targetCurrency ? 1.0 : toUsd * finalRate);
+            }
+        }
+
+        const accountMetaById = new Map<string, TaxLotAccountMeta>();
+        for (const a of allActivities) {
+            const acc = a.account as any;
+            if (!acc || !a.accountId || accountMetaById.has(a.accountId)) continue;
+            const rawOwnerships = Array.isArray(acc.ownerships) ? acc.ownerships : [];
+            const ownerships = rawOwnerships
+                .filter((o: any) => o && o.ownerId && Number.isFinite(Number(o.ownershipPercent)) && Number(o.ownershipPercent) > 0)
+                .map((o: any) => ({
+                    ownerId: o.ownerId,
+                    ownerName: o.owner?.name || acc.name || 'Owner',
+                    ownershipPercent: Number(o.ownershipPercent),
+                    costBasisMethod: o.owner?.costBasisMethod || null,
+                    taxJurisdiction: o.owner?.taxJurisdiction || null,
+                }));
+            accountMetaById.set(a.accountId, {
+                id: a.accountId,
+                name: acc.name || 'Unassigned',
+                displayName: acc.displayName || null,
+                type: acc.type || 'Unassigned',
+                currency: acc.currency || 'USD',
+                taxStatus: classifyAccountTaxStatus(acc.type || 'Unassigned', taxStatusMap, acc.currency || 'USD'),
+                costBasisMethodOverride: acc.costBasisMethodOverride || null,
+                ownerships: ownerships.length > 0 ? ownerships : undefined,
+            });
+        }
+
+        const taxReplayActivities = activities.map((a) => ({
+            id: a.id,
+            type: a.type,
+            date: a.date,
+            quantity: a.quantity,
+            price: a.price,
+            fee: a.fee,
+            currency: a.currency,
+            accountId: a.accountId,
+            platformId: a.platformId,
+            platform: a.platform,
+            account: a.account ? accountMetaById.get(a.accountId || '') || {
+                id: (a.account as any).id || a.accountId || '',
+                name: (a.account as any).name || 'Unassigned',
+                displayName: (a.account as any).displayName || null,
+                type: (a.account as any).type || 'Unassigned',
+                currency: (a.account as any).currency || 'USD',
+                taxStatus: classifyAccountTaxStatus((a.account as any).type || 'Unassigned', taxStatusMap, (a.account as any).currency || 'USD'),
+                costBasisMethodOverride: (a.account as any).costBasisMethodOverride || null,
+            } : null,
+            investment: a.investment,
+            fxRateToUsd: (a as any).fxRateToUsd ?? null,
+            fxRateSource: (a as any).fxRateSource ?? null,
+            lotSelection: (a as any).lotSelection ?? null,
+        }));
+
+        const taxReplayTarget = replayTaxLotsAndCostBasis({
+            activities: taxReplayActivities,
+            displayCurrency: targetCurrency,
+            fxLookup,
+            currentPricesBySymbol,
+            spotUsdToDisplay: finalRate,
+            spotFromToUsdByCurrency,
+            currentRatesByCurrency: currentRatesToTarget,
+            behaviorMap,
+            accountMetaById,
+            asOfDate: nowGlobal,
+        });
+
+        const taxReplayUsd =
+            targetCurrency === 'USD'
+                ? taxReplayTarget
+                : replayTaxLotsAndCostBasis({
+                      activities: taxReplayActivities,
+                      displayCurrency: 'USD',
+                      fxLookup,
+                      currentPricesBySymbol,
+                      spotUsdToDisplay: 1,
+                      spotFromToUsdByCurrency,
+                      currentRatesByCurrency: currentRatesToUsd,
+                      behaviorMap,
+                      accountMetaById,
+                      asOfDate: nowGlobal,
+                  });
+
+        // Precompute historical-FX USD realized gain per (symbol, accountId) for accountsBreakdown
+        const realizedUsdBySymbolAccount = new Map<string, number>();
+        const realizedNativeBySymbolAccount = new Map<string, number>();
+        for (const disp of taxReplayUsd.realizedDisposals) {
+            const key = `${disp.symbol}|${disp.accountId || '__unassigned__'}`;
+            realizedUsdBySymbolAccount.set(key, (realizedUsdBySymbolAccount.get(key) || 0) + disp.totalRealizedGainDisplay);
+            realizedNativeBySymbolAccount.set(key, (realizedNativeBySymbolAccount.get(key) || 0) + disp.realizedGainNative);
+        }
+
+        // Fire-and-forget best-effort backfill (singleflight + 10m cooldown; strict no-op in DEMO_MODE)
+        void backfillMissingActivityFxRates(prisma as any, allActivities, fxLookup, 50).catch(() => {});
+
         let latestDataTimestamp: Date | null = null;
+        let totalValueTarget = 0;
+        let totalCostBasisTarget = 0;
+        let totalRealizedGainTarget = 0;
+        let localUnrealizedGain = 0;
+        let fxUnrealizedGain = 0;
+        let localRealizedGain = 0;
+        let fxRealizedGain = 0;
+        const successfulSymbols = new Set<string>();
 
         // Aggregate Results
         for (const result of results) {
             if (!result.success || !result.data) continue;
+            successfulSymbols.add(result.symbol);
 
             const {
                 data,
                 valueUSD,
-                costBasisUSD,
                 dayChangeUSD,
                 symbolCashFlows,
                 dividendsYTD: localDividendsYTD,
@@ -668,9 +876,12 @@ export async function GET(request: NextRequest) {
                 upcomingDividend,
                 price,
                 rateToUSD,
-                marketData, // Assuming I can access this if I return it from processHolding
+                marketData,
                 firstBuyDate
             } = result;
+
+            const taxSymTarget = taxReplayTarget.bySymbol.get(result.symbol);
+            const taxSymUsd = taxReplayUsd.bySymbol.get(result.symbol);
 
             // Update timestamp tracking
             if (marketData && marketData.regularMarketTime) {
@@ -679,9 +890,6 @@ export async function GET(request: NextRequest) {
                 if (!latestDataTimestamp || ts > latestDataTimestamp) {
                     latestDataTimestamp = ts;
                 }
-            } else if (price > 0 && !latestDataTimestamp) {
-                // If we have a price but no timestamp (rare?), assume now? No, assume old?
-                // Better to skip if no explicit timestamp.
             }
 
             // Merge Cash Flows
@@ -696,12 +904,97 @@ export async function GET(request: NextRequest) {
             dividendsYTD += localDividendsYTD;
             totalLifetimeDividends += localLifetimeDividends;
             projectedDividends += localProjected;
-            totalRealizedGain += (constituent?.realizedGain || 0);
+
+            const usdCostBasisHist = taxSymUsd ? taxSymUsd.costBasisDisplay : result.costBasisUSD;
+            const usdRealizedHist = taxSymUsd ? taxSymUsd.realizedGainDisplay : (constituent?.realizedGain || 0);
+            const targetCostBasisHist = taxSymTarget ? taxSymTarget.costBasisDisplay : (result.costBasisUSD * finalRate);
+            const targetRealizedHist = taxSymTarget ? taxSymTarget.realizedGainDisplay : ((constituent?.realizedGain || 0) * finalRate);
+            const symCurrency = String(constituent?.currency || result.currency || 'USD').trim().toUpperCase();
+            const exactConversionRate = symCurrency === targetCurrency ? 1.0 : (rateToUSD || 1) * finalRate;
+
+            totalRealizedGain += usdRealizedHist;
+
+            if (constituent) {
+                const activeValueTarget = data.quantity > ACTIVE_QUANTITY_EPSILON ? constituent.value * exactConversionRate : 0;
+                constituent.costBasisUSD = data.quantity > ACTIVE_QUANTITY_EPSILON ? usdCostBasisHist : 0;
+                constituent.bookValue = data.quantity > ACTIVE_QUANTITY_EPSILON && taxSymTarget
+                    ? taxSymTarget.costBasisNative
+                    : constituent.bookValue;
+                constituent.avgPrice = data.quantity > ACTIVE_QUANTITY_EPSILON ? constituent.bookValue / data.quantity : 0;
+                constituent.inceptionChange = {
+                    absolute: activeValueTarget - targetCostBasisHist,
+                    percent: targetCostBasisHist > 0 ? ((activeValueTarget - targetCostBasisHist) / targetCostBasisHist) * 100 : 0,
+                };
+                constituent.bookValueDisplay = data.quantity > ACTIVE_QUANTITY_EPSILON ? targetCostBasisHist : 0;
+                constituent.bookValueTarget = data.quantity > ACTIVE_QUANTITY_EPSILON ? targetCostBasisHist : 0;
+                constituent.realizedGain = usdRealizedHist;
+                constituent.realizedGainDisplay = targetRealizedHist;
+                constituent.realizedGainTarget = targetRealizedHist;
+                constituent.realizedLocalGainDisplay = taxSymTarget?.realizedLocalGainDisplay ?? 0;
+                constituent.realizedFxGainDisplay = taxSymTarget?.realizedFxGainDisplay ?? 0;
+                constituent.localGainDisplay = data.quantity > ACTIVE_QUANTITY_EPSILON ? (taxSymTarget?.localGainDisplay ?? 0) : 0;
+                constituent.fxGainDisplay = data.quantity > ACTIVE_QUANTITY_EPSILON ? (taxSymTarget?.fxGainDisplay ?? 0) : 0;
+                constituent.totalGainDisplay = data.quantity > ACTIVE_QUANTITY_EPSILON ? (taxSymTarget?.totalGainDisplay ?? 0) : 0;
+                constituent.avgAcqFxToDisplay = taxSymTarget?.avgAcqFxToDisplay ?? exactConversionRate;
+                constituent.costBasisMethod = taxSymTarget?.primaryMethod ?? 'CRA_ACB';
+                constituent.openLotCount = taxSymTarget?.openLotCount ?? 0;
+                constituent.conversionRate = exactConversionRate;
+                constituent.valueTarget = activeValueTarget;
+
+                // Align per-account breakdown cost basis & realized gains directly with tax replay pools
+                if (constituent.accountsBreakdown && typeof constituent.accountsBreakdown === 'object') {
+                    const entries = Object.entries(constituent.accountsBreakdown as Record<string, any>);
+                    const accountCountById = new Map<string, number>();
+                    for (const [accKey] of entries) {
+                        const accMeta = (data.accounts as Map<string, any>).get(accKey);
+                        const accIdKey = accMeta?.accountId || '__unassigned__';
+                        accountCountById.set(accIdKey, (accountCountById.get(accIdKey) || 0) + 1);
+                    }
+                    const totalQtyByAccId = new Map<string, number>();
+                    for (const [accKey, entry] of entries) {
+                        const accMeta = (data.accounts as Map<string, any>).get(accKey);
+                        const accIdKey = accMeta?.accountId || '__unassigned__';
+                        totalQtyByAccId.set(accIdKey, (totalQtyByAccId.get(accIdKey) || 0) + (entry.quantity || 0));
+                    }
+
+                    for (const [accKey, entry] of entries) {
+                        const accMeta = (data.accounts as Map<string, any>).get(accKey);
+                        const accIdKey = accMeta?.accountId || '__unassigned__';
+                        const accLookupKey = `${result.symbol}|${accIdKey}`;
+                        const shareWithinId =
+                            (accountCountById.get(accIdKey) || 1) > 1 && (totalQtyByAccId.get(accIdKey) || 0) > 0
+                                ? (entry.quantity || 0) / totalQtyByAccId.get(accIdKey)!
+                                : 1;
+
+                        const exactPoolCost = taxReplayUsd.accountCostBySymbolAccount.get(accLookupKey);
+                        if (exactPoolCost) {
+                            entry.costBasis = exactPoolCost.costBasisDisplay * shareWithinId;
+                            entry.costBasisNative = exactPoolCost.costBasisNative * shareWithinId;
+                        } else if ((entry.quantity || 0) <= ACTIVE_QUANTITY_EPSILON) {
+                            entry.costBasis = 0;
+                            entry.costBasisNative = 0;
+                        }
+
+                        if (realizedUsdBySymbolAccount.has(accLookupKey)) {
+                            entry.realizedGain = realizedUsdBySymbolAccount.get(accLookupKey)! * shareWithinId;
+                            entry.realizedGainNative = (realizedNativeBySymbolAccount.get(accLookupKey) || 0) * shareWithinId;
+                        } else {
+                            entry.realizedGain = 0;
+                            entry.realizedGainNative = 0;
+                        }
+                    }
+                }
+            }
 
             if (data.quantity > ACTIVE_QUANTITY_EPSILON) {
                 totalValue += valueUSD;
-                totalCostBasis += costBasisUSD;
+                totalCostBasis += usdCostBasisHist;
                 totalDayChange += dayChangeUSD;
+                const activeValueTarget = constituent ? constituent.valueTarget : valueUSD * finalRate;
+                totalValueTarget += activeValueTarget;
+                totalCostBasisTarget += targetCostBasisHist;
+                localUnrealizedGain += taxSymTarget?.localGainDisplay ?? (activeValueTarget - targetCostBasisHist);
+                fxUnrealizedGain += taxSymTarget?.fxGainDisplay ?? 0;
 
                 // Allocation by Type
                 const type = data.investment.type || 'EQUITY';
@@ -722,8 +1015,6 @@ export async function GET(request: NextRequest) {
                         const accountValue = accData.quantity * price;
                         const accountValueUSD = accountValue * rateToUSD;
 
-                        // By Account Name - Platform (Aggregate by Name + Platform)
-                        // This ensures accounts with same name on different platforms are split
                         const accountName = accData.name || accountKey.split(':')[0] || 'Unassigned';
                         const compositeKey = `${accountName} - ${accData.platformName}`;
                         const existing = allocationByAccount[compositeKey] || { value: 0, platformName: accData.platformName };
@@ -732,30 +1023,39 @@ export async function GET(request: NextRequest) {
                             platformName: accData.platformName
                         };
 
-                        // By Account Type
                         const accType = accData.accountType || 'Unassigned';
                         allocationByAccountType[accType] = (allocationByAccountType[accType] || 0) + accountValueUSD;
                     }
                 }
 
-                // Allocation by Asset
                 allocationByAsset.push({
                     name: result.symbol,
                     value: valueUSD
                 });
 
-                // Add to Constituents
                 if (constituent) {
                     constituents.push(constituent);
                 }
-            } else if (constituent && (constituent.lifetimeDividends > 0 || Math.abs(constituent.realizedGain) > 0.01)) {
-                // Include Sold Assets if they have history
+            } else if (
+                constituent &&
+                (constituent.lifetimeDividends > 0 ||
+                    Math.abs(constituent.realizedGain) > 0.01 ||
+                    Math.abs(targetRealizedHist) > 0.01)
+            ) {
                 constituents.push(constituent);
             }
 
             if (upcomingDividend) {
                 upcomingDividends.push(upcomingDividend);
             }
+        }
+
+        // Sum realized gains across successful symbols only (includes CRA s.40(3) negative-ACB gains)
+        for (const [sym, symSummary] of taxReplayTarget.bySymbol.entries()) {
+            if (!successfulSymbols.has(sym)) continue;
+            totalRealizedGainTarget += symSummary.realizedGainDisplay;
+            localRealizedGain += symSummary.realizedLocalGainDisplay;
+            fxRealizedGain += symSummary.realizedFxGainDisplay;
         }
 
         // Calculate Portfolio XIRR
@@ -786,35 +1086,36 @@ export async function GET(request: NextRequest) {
             value
         })).sort((a, b) => b.value - a.value);
 
-        // Calculate Total Growth Percent & Portfolio CAGR
-        let totalGrowth = (totalValue - totalCostBasis) + totalLifetimeDividends + totalRealizedGain;
-        const totalGrowthPercent = totalCostBasis > 0 ? (totalGrowth / totalCostBasis) * 100 : 0;
+        // Convert flow/allocation series to Target Currency; use exact historical-FX target values for holdings
+        const totalLifetimeDividendsTarget = totalLifetimeDividends * finalRate;
+        const totalDayChangeTarget = totalDayChange * finalRate;
+        const dividendsYTDTarget = dividendsYTD * finalRate;
+        const projectedDividendsTarget = projectedDividends * finalRate;
+
+        const totalGrowthTarget =
+            (totalValueTarget - totalCostBasisTarget) +
+            totalLifetimeDividendsTarget +
+            totalRealizedGainTarget;
+        const totalGrowthPercent = totalCostBasisTarget > 0 ? (totalGrowthTarget / totalCostBasisTarget) * 100 : 0;
         const portfolioCAGR = isPortfolioYoungerThan1Y
             ? null
             : calculatePortfolioCAGR({
-                totalCostBasis,
-                totalGrowth,
+                totalCostBasis: totalCostBasisTarget,
+                totalGrowth: totalGrowthTarget,
                 firstBuyDate: globalFirstBuyDate,
                 now: nowGlobal,
             });
 
-        // Convert to Target Currency
-        let finalRate = 1;
-        if (targetCurrency !== 'USD') {
-            const r = await MarketDataService.getExchangeRate('USD', targetCurrency);
-            if (r) finalRate = r;
-        }
+        totalValue = totalValueTarget;
+        totalCostBasis = totalCostBasisTarget;
+        totalDayChange = totalDayChangeTarget;
+        const totalGrowth = totalGrowthTarget;
+        totalLifetimeDividends = totalLifetimeDividendsTarget;
+        totalRealizedGain = totalRealizedGainTarget;
+        dividendsYTD = dividendsYTDTarget;
+        projectedDividends = projectedDividendsTarget;
 
         if (finalRate !== 1) {
-            totalValue *= finalRate;
-            totalCostBasis *= finalRate;
-            totalDayChange *= finalRate;
-            totalGrowth *= finalRate;
-            totalLifetimeDividends *= finalRate;
-            totalRealizedGain *= finalRate;
-            dividendsYTD *= finalRate;
-            projectedDividends *= finalRate;
-
             // Update Allocation Arrays
             allocationByTypeArray.forEach(x => x.value *= finalRate);
             allocationByPlatformArray.forEach(x => x.value *= finalRate);
@@ -825,22 +1126,19 @@ export async function GET(request: NextRequest) {
             upcomingDividends.forEach(x => x.estimatedAmount *= finalRate);
         }
 
-        // Enrich Constituents with Target Values (c.value, bookValue, dayChange.absolute are native;
-        // realizedGain, lifetimeDividends, and dividendsYTD are already stored in USD).
+        // Enrich remaining target fields on Constituents without clobbering historical-FX cost basis / realized gain
         constituents.forEach(c => {
-            const conversionRate = (c.rateToUSD || 1) * finalRate;
+            const conversionRate = c.conversionRate ?? (c.currency === targetCurrency ? 1.0 : (c.rateToUSD || 1) * finalRate);
             c.conversionRate = conversionRate;
-
-            c.valueTarget = c.value * conversionRate;
-            c.bookValueTarget = c.bookValue * conversionRate;
-            c.realizedGainTarget = (c.realizedGain || 0) * finalRate;
+            c.valueTarget = c.valueTarget ?? c.value * conversionRate;
+            c.bookValueTarget = c.bookValueTarget ?? c.bookValueDisplay ?? c.bookValue * conversionRate;
+            c.realizedGainTarget = c.realizedGainTarget ?? c.realizedGainDisplay ?? (c.realizedGain || 0) * finalRate;
             c.lifetimeDividendsTarget = (c.lifetimeDividends || 0) * finalRate;
             c.dividendsYTDTarget = (c.dividendsYTD || 0) * finalRate;
 
             const absUSD = c.dayChange.absolute * (c.rateToUSD || 1);
             c.dayChange.absoluteTarget = absUSD * finalRate;
         });
-
 
         // Calculate Look-Through (Portfolio X-Ray: Sector & Geographic Exposure)
         const lookThroughConstituents = constituents
@@ -860,11 +1158,7 @@ export async function GET(request: NextRequest) {
 
         // Generate Top Movers (Pre-converted for Dashboard)
         const topMovers = constituents.map(c => {
-            // Calculate converted values
-            // We need to convert from c.currency -> targetCurrency.
-            // We have rateToUSD. And we have finalRate (USD -> Target).
-            // So rate = c.rateToUSD * finalRate;
-            const rate = (c.rateToUSD || 1) * finalRate;
+            const rate = c.conversionRate ?? ((c.rateToUSD || 1) * finalRate);
             const convertedAbsChange = c.dayChange.absolute * rate;
             const convertedPrice = c.price * rate;
 
@@ -872,17 +1166,17 @@ export async function GET(request: NextRequest) {
                 symbol: c.symbol,
                 name: c.name,
                 price: convertedPrice,
-                avgPrice: c.avgPrice * rate, // New field for Modal
-                currency: targetCurrency, // explicitly set to target
-                itemRate: rate, // Store rate used for conversion for debugging/reverse math if needed
-                rateToUSD: 1, // Mock as 1 since values are already converted
+                avgPrice: c.avgPrice * rate,
+                currency: targetCurrency,
+                itemRate: rate,
+                rateToUSD: 1,
                 dayChange: {
                     absolute: convertedAbsChange,
                     percent: c.dayChange.percent
                 },
-                impact: Math.abs(convertedAbsChange) // for sorting
+                impact: Math.abs(convertedAbsChange)
             };
-        }).sort((a, b) => b.impact - a.impact).slice(0, 10); // Take top 10 relevant
+        }).sort((a, b) => b.impact - a.impact).slice(0, 10);
 
         const prevTotalValue = totalValue - totalDayChange;
 
@@ -938,6 +1232,11 @@ export async function GET(request: NextRequest) {
             totalGrowthPercent,
             totalLifetimeDividends,
             totalRealizedGain,
+            localUnrealizedGain,
+            fxUnrealizedGain,
+            localRealizedGain,
+            fxRealizedGain,
+            negativeAcbGains: taxReplayTarget.negativeAcbGains,
             xirr: portfolioXIRR,
             cagr: portfolioCAGR,
             isPortfolioYoungerThan1Y,

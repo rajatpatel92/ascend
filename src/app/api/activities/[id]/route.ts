@@ -2,7 +2,13 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/api-auth';
 import { invalidatePortfolioMutationCaches } from '@/lib/cache-invalidation';
-import { buildBehaviorMap, isCashLedgerActivityType, normalizeActivityType } from '@/lib/activity-helpers';
+import {
+    buildBehaviorMap,
+    isCashLedgerActivityType,
+    normalizeActivityType,
+    validateActivityMetadataInput,
+} from '@/lib/activity-helpers';
+import { Prisma } from '@prisma/client';
 import {
     computeSymbolHoldings,
     isSellActivityType,
@@ -44,6 +50,13 @@ export async function PUT(
             currency?: unknown;
             platformId?: unknown;
             accountId?: unknown;
+            fxRateToUsd?: unknown;
+            fxRateToAccount?: unknown;
+            fxRateSource?: unknown;
+            lotSelection?: unknown;
+            notes?: unknown;
+            externalRef?: unknown;
+            meta?: unknown;
         }>(request, DEMO_MAX_BODY_BYTES);
         if (!bounded.ok) return bounded.response;
         const body = bounded.data && typeof bounded.data === 'object' ? bounded.data : {};
@@ -65,6 +78,12 @@ export async function PUT(
             return NextResponse.json({ error: 'Invalid accountId' }, { status: 400 });
         }
 
+        const metaCheck = validateActivityMetadataInput(body as Record<string, unknown>, normalizedType);
+        if (!metaCheck.ok) {
+            return NextResponse.json({ error: metaCheck.error }, { status: 400 });
+        }
+        const metaFields = metaCheck.data;
+
         if (
             isDemoMode() &&
             (!validateMaxStringLength(normalizedType) || !validateMaxStringLength(normalizedCurrency, 16))
@@ -78,7 +97,9 @@ export async function PUT(
         if (
             !parsedDate ||
             !normalizedType ||
+            normalizedType.length > 64 ||
             !normalizedCurrency ||
+            normalizedCurrency.length > 16 ||
             !trimmedPlatformId ||
             parsedQty === null ||
             parsedQty <= 0 ||
@@ -153,6 +174,16 @@ export async function PUT(
                     ok: false as const,
                     status: 400,
                     error: `Activity type '${normalizedType}' requires an associated security symbol.`,
+                };
+            }
+            if (
+                existing.investmentId &&
+                (normalizedType === 'ACCOUNT_FEE' || normalizedType === 'TAX_WITHHELD' || normalizedType === 'FX_CONVERSION')
+            ) {
+                return {
+                    ok: false as const,
+                    status: 400,
+                    error: `Cannot change a security activity to cash-only type '${normalizedType}'.`,
                 };
             }
 
@@ -268,6 +299,30 @@ export async function PUT(
                 }
             }
 
+            const metadataUpdateData: Record<string, unknown> = {
+                ...(metaFields.fxRateToUsd !== undefined ? { fxRateToUsd: metaFields.fxRateToUsd } : {}),
+                ...(metaFields.fxRateToAccount !== undefined ? { fxRateToAccount: metaFields.fxRateToAccount } : {}),
+                ...(metaFields.fxRateSource !== undefined ? { fxRateSource: metaFields.fxRateSource } : {}),
+                ...(metaFields.lotSelection !== undefined
+                    ? {
+                          lotSelection:
+                              metaFields.lotSelection === null
+                                  ? Prisma.DbNull
+                                  : (metaFields.lotSelection as unknown as Prisma.InputJsonValue),
+                      }
+                    : {}),
+                ...(metaFields.notes !== undefined ? { notes: metaFields.notes } : {}),
+                ...(metaFields.externalRef !== undefined ? { externalRef: metaFields.externalRef } : {}),
+                ...(metaFields.meta !== undefined
+                    ? {
+                          meta:
+                              metaFields.meta === null
+                                  ? Prisma.DbNull
+                                  : (metaFields.meta as unknown as Prisma.InputJsonValue),
+                      }
+                    : {}),
+            };
+
             const activity = await tx.activity.update({
                 where: { id },
                 data: {
@@ -279,6 +334,7 @@ export async function PUT(
                     currency: normalizedCurrency,
                     platformId: trimmedPlatformId,
                     accountId: normalizedAccountId,
+                    ...metadataUpdateData,
                 },
             });
 

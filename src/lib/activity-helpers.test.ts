@@ -8,6 +8,7 @@ import {
     isSplitActivityType,
     normalizeActivityType,
     resolveActivityBehavior,
+    validateActivityMetadataInput,
 } from './activity-helpers.ts';
 
 test('buildBehaviorMap maps DRIP to ADD by default', () => {
@@ -100,4 +101,54 @@ test('Wave 1 cash ledger helpers and isSecurityActivity narrow accurately', () =
     assert.strictEqual(resolveActivityBehavior({ type: 'INTEREST', investmentId: null }, map), 'CASH_IN');
     assert.strictEqual(resolveActivityBehavior({ type: 'RETURN_OF_CAPITAL', investmentId: 'inv-1' }, map), 'ROC');
     assert.strictEqual(resolveActivityBehavior({ type: 'PHANTOM_DIST', investmentId: 'inv-1' }, map), 'PHANTOM_DIST');
+});
+
+test('validateActivityMetadataInput validates FX overrides, lotSelection, notes, and FX_CONVERSION meta', () => {
+    const okRes = validateActivityMetadataInput(
+        {
+            fxRateToUsd: '0.735',
+            lotSelection: [{ lotId: 'lot-1', quantity: 5 }],
+            notes: '  ACB checked  ',
+            externalRef: 'IBKR-1234',
+            meta: { toCurrency: 'usd', toAmount: 1000 },
+        },
+        'FX_CONVERSION'
+    );
+    assert.strictEqual(okRes.ok, true);
+    if (okRes.ok) {
+        assert.strictEqual(okRes.data.fxRateToUsd, 0.735);
+        assert.strictEqual(okRes.data.fxRateSource, 'MANUAL');
+        assert.strictEqual(okRes.data.notes, 'ACB checked');
+        assert.strictEqual(okRes.data.externalRef, 'IBKR-1234');
+        assert.deepStrictEqual(okRes.data.meta, { toCurrency: 'USD', toAmount: 1000 });
+        assert.deepStrictEqual(okRes.data.lotSelection, [{ lotId: 'lot-1', quantity: 5 }]);
+    }
+
+    assert.strictEqual(validateActivityMetadataInput({ fxRateToUsd: -1 }, 'BUY').ok, false);
+    assert.strictEqual(validateActivityMetadataInput({ fxRateSource: 'HACKED' }, 'BUY').ok, false);
+    assert.strictEqual(
+        validateActivityMetadataInput({ lotSelection: [{ lotId: 'lot-1', quantity: 0 }] }, 'SELL').ok,
+        false
+    );
+    assert.strictEqual(
+        validateActivityMetadataInput({ meta: { toCurrency: 'USD', toAmount: -5 } }, 'FX_CONVERSION').ok,
+        false
+    );
+    assert.strictEqual(validateActivityMetadataInput({ meta: ['bad'] }, 'BUY').ok, false);
+
+    // Clearing fxRateToUsd clears fxRateSource to null
+    const clearRes = validateActivityMetadataInput({ fxRateToUsd: null }, 'BUY');
+    assert.strictEqual(clearRes.ok, true);
+    if (clearRes.ok) {
+        assert.strictEqual(clearRes.data.fxRateToUsd, null);
+        assert.strictEqual(clearRes.data.fxRateSource, null);
+    }
+
+    // Strict rejections
+    assert.strictEqual(
+        validateActivityMetadataInput({ meta: { toCurrency: 'USD', toAmount: true } }, 'FX_CONVERSION').ok,
+        false
+    );
+    assert.strictEqual(validateActivityMetadataInput({ fxRateToUsd: 1e300 }, 'BUY').ok, false);
+    assert.strictEqual(validateActivityMetadataInput({ meta: JSON.parse('{"__proto__":{"polluted":true}}') }, 'BUY').ok, false);
 });

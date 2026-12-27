@@ -31,7 +31,21 @@ export async function GET(request: Request) {
 
         const accounts = await prisma.account.findMany({
             where,
-            include: { platform: true },
+            include: {
+                platform: true,
+                ownerships: {
+                    include: {
+                        owner: {
+                            select: {
+                                id: true,
+                                name: true,
+                                costBasisMethod: true,
+                                taxJurisdiction: true,
+                            },
+                        },
+                    },
+                },
+            },
             orderBy: { name: 'asc' }
         });
         return NextResponse.json(accounts);
