@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { PortfolioAnalytics } from '@/lib/portfolio-analytics';
 import { requireAuth } from '@/lib/api-auth';
+import { resolveAccessibleOwnerScope } from '@/lib/household-scope';
 import { checkDemoRateLimit, readDemoBoundedJson } from '@/lib/demo-mode';
 
 export const dynamic = 'force-dynamic';
@@ -60,6 +61,21 @@ export async function POST(req: Request) {
                     type: { in: investmentTypes }
                 };
             }
+        }
+
+        const scope = await resolveAccessibleOwnerScope(authResult.auth, prisma);
+        if (!scope.unrestricted) {
+            const ownerAccountFilter = {
+                ownerships: {
+                    some: {
+                        ownerId: { in: Array.from(scope.allowedOwnerIds || []) },
+                        ownershipPercent: { gt: 0 },
+                    },
+                },
+            };
+            whereClause.account = whereClause.account && typeof whereClause.account === 'object'
+                ? { ...(whereClause.account as Record<string, unknown>), ...ownerAccountFilter }
+                : ownerAccountFilter;
         }
 
         // Determine Start Date using UTC midnight so ISO date partitioning stays exact

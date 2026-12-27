@@ -14,21 +14,56 @@ import {
     type ContributionLimitRecord
 } from '@/lib/contribution-limits';
 import { classifyAccountTaxStatus, type EligibleAccountInfo } from '@/lib/rebalance-extensions';
+import {
+    assertAccountAccess,
+    buildAccountOwnerWhere,
+    buildActivityOwnerWhere,
+    filterActivitiesByOwnerScope,
+    resolveAccessibleOwnerScope,
+    resolveProfileScopeKey,
+} from '@/lib/household-scope';
+import {
+    computeAccountCashBalances,
+    summarizeTrackedCashDisplay,
+} from '@/lib/cash-ledger';
+import { SUPPORTED_CURRENCIES } from '@/lib/currencies';
+
+const SUPPORTED_CURRENCY_CODES = new Set(SUPPORTED_CURRENCIES.map((c) => c.code));
 
 export const dynamic = 'force-dynamic';
 
 const QUANTITY_EPSILON = 0.00001;
 
+interface OwnershipShareRow {
+    ownerId: string;
+    ownershipPercent: number;
+    owner?: { id?: string; name?: string | null } | null;
+}
+
 interface ActivityWithRelations {
+    id?: string;
+    investmentId?: string | null;
     type: string;
     quantity: number;
     price: number;
     fee?: number;
     currency?: string;
     date: Date;
+    meta?: unknown;
     accountId: string | null;
-    investment: { symbol: string; type: string; currencyCode?: string; currency?: string };
-    account: { id?: string; name: string; type: string; currency?: string; isActive: boolean } | null;
+    investment: { symbol: string; type: string; currencyCode?: string; currency?: string } | null;
+    account: {
+        id?: string;
+        name: string;
+        displayName?: string | null;
+        type: string;
+        currency?: string;
+        isActive: boolean;
+        cashTrackingMode?: string | null;
+        cashAnchorDate?: Date | string | null;
+        cashAnchorBalances?: unknown;
+        ownerships?: OwnershipShareRow[];
+    } | null;
     platform?: { name: string } | null;
 }
 
@@ -55,14 +90,26 @@ export async function GET(request: NextRequest) {
 
     try {
         const { searchParams } = new URL(request.url);
-        const targetCurrency = searchParams.get('currency') || 'USD';
+        const rawCurrency = searchParams.get('currency');
+        const targetCurrency = rawCurrency ? rawCurrency.trim().toUpperCase() : 'USD';
+        if (!SUPPORTED_CURRENCY_CODES.has(targetCurrency)) {
+            return NextResponse.json({ error: 'Unsupported currency code.' }, { status: 400 });
+        }
         const investmentTypes = searchParams.get('investmentTypes')?.split(',').map(s => s.trim()).filter(Boolean) || [];
         const accountTypesFilter = searchParams.get('accountTypes')?.split(',').map(s => s.trim()).filter(Boolean) || [];
         const excludeSymbols = searchParams.get('excludeSymbols')?.split(',').map(s => s.trim().toUpperCase()).filter(Boolean) || [];
 
+        const scope = await resolveAccessibleOwnerScope(authResult.auth, prisma);
+        const resolvedTargetScope = resolveProfileScopeKey(searchParams.get('ownerId'), scope, 'READ');
+        if (!resolvedTargetScope.ok) {
+            return NextResponse.json({ error: resolvedTargetScope.error }, { status: resolvedTargetScope.status });
+        }
+        const accountOwnerWhere = buildAccountOwnerWhere(scope);
+        const activityOwnerWhere = buildActivityOwnerWhere(scope);
+
         // 1. Fetch Targets, Configured Account Types (with Tax Status & Limits), and Active Accounts
         const [rawTargets, configuredAccountTypesRaw, activeAccountsRaw] = await Promise.all([
-            prisma.targetAllocation.findMany({ where: { scopeKey: 'global' } }),
+            prisma.targetAllocation.findMany({ where: { scopeKey: resolvedTargetScope.scopeKey } }),
             prisma.accountType
                 ? prisma.accountType.findMany({
                     include: {
@@ -74,16 +121,31 @@ export async function GET(request: NextRequest) {
                 : Promise.resolve([] as RawAccountTypeRow[]),
             prisma.account?.findMany
                 ? prisma.account.findMany({
-                    where: { isActive: true },
-                    include: { platform: true },
+                    where: {
+                        isActive: true,
+                        ...(accountOwnerWhere ? accountOwnerWhere : {}),
+                    },
+                    include: {
+                        platform: true,
+                        ownerships: {
+                            include: {
+                                owner: { select: { id: true, name: true } }
+                            }
+                        }
+                    },
                     orderBy: { name: 'asc' }
                 })
                 : Promise.resolve([] as Array<{
                     id: string;
                     name: string;
+                    displayName?: string | null;
                     type: string;
                     currency?: string;
                     isActive?: boolean;
+                    cashTrackingMode?: string | null;
+                    cashAnchorDate?: Date | string | null;
+                    cashAnchorBalances?: unknown;
+                    ownerships?: OwnershipShareRow[];
                     platform?: { name: string } | null;
                 }>)
         ]);
@@ -124,20 +186,26 @@ export async function GET(request: NextRequest) {
         const targetMap = new Map(targets.map(t => [t.symbol, t]));
 
         // 2. Fetch Holdings Chronologically (explicit select projection for efficiency)
-        const allActivities = (await prisma.activity.findMany({
-            where: {
-                OR: [
-                    { accountId: null },
-                    { account: { isActive: true } }
-                ]
-            },
+        const activeFilterWhere = {
+            OR: [
+                { accountId: null },
+                { account: { isActive: true } }
+            ]
+        };
+        const rawAllActivities = (await prisma.activity.findMany({
+            where: activityOwnerWhere
+                ? { AND: [activeFilterWhere, activityOwnerWhere] } as never
+                : activeFilterWhere,
             select: {
+                id: true,
+                investmentId: true,
                 type: true,
                 quantity: true,
                 price: true,
                 fee: true,
                 currency: true,
                 date: true,
+                meta: true,
                 accountId: true,
                 investment: {
                     select: {
@@ -150,9 +218,20 @@ export async function GET(request: NextRequest) {
                     select: {
                         id: true,
                         name: true,
+                        displayName: true,
                         type: true,
                         currency: true,
-                        isActive: true
+                        isActive: true,
+                        cashTrackingMode: true,
+                        cashAnchorDate: true,
+                        cashAnchorBalances: true,
+                        ownerships: {
+                            select: {
+                                ownerId: true,
+                                ownershipPercent: true,
+                                owner: { select: { id: true, name: true } }
+                            }
+                        }
                     }
                 },
                 platform: {
@@ -163,6 +242,42 @@ export async function GET(request: NextRequest) {
             },
             orderBy: { date: 'asc' }
         })) as unknown as ActivityWithRelations[];
+
+        const accessibleActivities = filterActivitiesByOwnerScope(rawAllActivities, scope);
+        const targetOwnerId = resolvedTargetScope.ownerId;
+
+        const getOwnerShareFactor = (
+            acc: { ownerships?: OwnershipShareRow[] | null } | null | undefined,
+            ownerId: string | null
+        ): number => {
+            if (!ownerId) return 1;
+            if (!acc?.ownerships || acc.ownerships.length === 0) return 0;
+            const match = acc.ownerships.find(
+                (o) => o && o.ownerId === ownerId && Number.isFinite(Number(o.ownershipPercent)) && Number(o.ownershipPercent) > 0
+            );
+            return match ? Number(match.ownershipPercent) / 100 : 0;
+        };
+
+        const isSplitActivity = (type: string): boolean => {
+            const upper = String(type || '').trim().toUpperCase();
+            return upper === 'SPLIT' || upper === 'STOCK_SPLIT';
+        };
+
+        const allActivitiesUnscaled = targetOwnerId
+            ? accessibleActivities.filter((a) => getOwnerShareFactor(a.account, targetOwnerId) > 0)
+            : accessibleActivities;
+
+        const allActivities = targetOwnerId
+            ? allActivitiesUnscaled.map((a) => {
+                  const factor = getOwnerShareFactor(a.account, targetOwnerId);
+                  if (Math.abs(factor - 1) < 1e-6 || isSplitActivity(a.type)) return a;
+                  return {
+                      ...a,
+                      quantity: a.quantity * factor,
+                      fee: a.fee != null ? a.fee * factor : a.fee,
+                  };
+              })
+            : allActivitiesUnscaled;
 
         // Preserve unassigned (accountId: null) activities when all configured account types are selected
         // or when 'Unassigned' is explicitly requested.
@@ -181,22 +296,30 @@ export async function GET(request: NextRequest) {
         const scopedAccountActivities = accountTypesFilter.length > 0
             ? allActivities.filter(a => (a.account ? accountTypesFilter.includes(a.account.type) : includeUnassigned))
             : allActivities;
+        const scopedAccountActivitiesUnscaled = accountTypesFilter.length > 0
+            ? allActivitiesUnscaled.filter(a => (a.account ? accountTypesFilter.includes(a.account.type) : includeUnassigned))
+            : allActivitiesUnscaled;
 
-        let eligibleAccounts: AccountForContribution[] = Array.isArray(activeAccountsRaw)
-            ? activeAccountsRaw.map((acc) => ({
-                id: acc.id,
-                name: acc.name,
-                type: acc.type,
-                currency: (acc.currency || 'USD').toUpperCase(),
-                isActive: acc.isActive !== false,
-                platform: acc.platform ?? null
-            }))
-            : [];
+        const scopedActiveAccountsRaw = (Array.isArray(activeAccountsRaw) ? activeAccountsRaw : []).filter(
+            (acc) =>
+                (scope.unrestricted || assertAccountAccess(acc, scope, 'READ')) &&
+                (!targetOwnerId || getOwnerShareFactor(acc, targetOwnerId) > 0)
+        );
+
+        let eligibleAccounts: AccountForContribution[] = scopedActiveAccountsRaw.map((acc) => ({
+            id: acc.id,
+            name: acc.name,
+            type: acc.type,
+            currency: (acc.currency || 'USD').toUpperCase(),
+            isActive: acc.isActive !== false,
+            platform: acc.platform ?? null,
+            ownerships: acc.ownerships ?? null,
+        }));
 
         // If prisma.account.findMany was not populated (e.g., partial test mock), derive accounts from activities
-        if (eligibleAccounts.length === 0 && scopedAccountActivities.length > 0) {
+        if (eligibleAccounts.length === 0 && scopedAccountActivitiesUnscaled.length > 0) {
             const seen = new Map<string, AccountForContribution>();
-            for (const a of scopedAccountActivities) {
+            for (const a of scopedAccountActivitiesUnscaled) {
                 if (a.accountId && a.account && !seen.has(a.accountId)) {
                     seen.set(a.accountId, {
                         id: a.accountId,
@@ -204,7 +327,8 @@ export async function GET(request: NextRequest) {
                         type: a.account.type,
                         currency: (a.account.currency || 'USD').toUpperCase(),
                         isActive: a.account.isActive !== false,
-                        platform: a.platform ?? null
+                        platform: a.platform ?? null,
+                        ownerships: a.account.ownerships ?? null,
                     });
                 }
             }
@@ -216,7 +340,10 @@ export async function GET(request: NextRequest) {
         }
 
         // Apply full filter set for portfolio holdings/rebalance targets (exclude pure cash rows)
-        let activities = scopedAccountActivities.filter((a) => Boolean(a.investment && a.investment.symbol));
+        let activities = scopedAccountActivities.filter(
+            (a): a is ActivityWithRelations & { investment: NonNullable<ActivityWithRelations['investment']> } =>
+                Boolean(a.investment && a.investment.symbol)
+        );
         if (investmentTypes.length > 0) {
             activities = activities.filter(a => investmentTypes.includes(a.investment.type));
         }
@@ -337,10 +464,34 @@ export async function GET(request: NextRequest) {
             }
         }));
 
+        const cashAccountsForRebalancer = scopedActiveAccountsRaw
+            .filter((acc) => accountTypesFilter.length === 0 || accountTypesFilter.includes(acc.type))
+            .map((acc) => ({ ...acc, currency: (acc.currency || 'USD').toUpperCase() }));
+        const rawCashMap = computeAccountCashBalances(cashAccountsForRebalancer, scopedAccountActivitiesUnscaled);
+        const cashMap = new Map(
+            Array.from(rawCashMap.entries()).map(([accId, entry]) => {
+                if (!targetOwnerId || !entry.tracked) return [accId, entry] as const;
+                const accMeta = cashAccountsForRebalancer.find((a) => a.id === accId);
+                const factor = getOwnerShareFactor(accMeta, targetOwnerId);
+                if (Math.abs(factor - 1) < 1e-6) return [accId, entry] as const;
+                const scaledBalances: Record<string, number> = {};
+                for (const [cur, amt] of Object.entries(entry.balancesByCurrency)) {
+                    scaledBalances[cur] = amt * factor;
+                }
+                return [accId, { ...entry, balancesByCurrency: scaledBalances }] as const;
+            })
+        );
+
         const allRelevantCurrencies = new Set<string>();
         prices.forEach(p => allRelevantCurrencies.add(p.currency));
         accountTypeConfigs.forEach(at => allRelevantCurrencies.add(at.currency));
         eligibleAccounts.forEach(acc => allRelevantCurrencies.add(acc.currency));
+        for (const entry of cashMap.values()) {
+            if (!entry.tracked) continue;
+            for (const [cur, amt] of Object.entries(entry.balancesByCurrency)) {
+                if (Math.abs(amt) > 1e-6) allRelevantCurrencies.add(cur.toUpperCase());
+            }
+        }
         scopedAccountActivities.forEach(a => {
             if (a.currency) allRelevantCurrencies.add(a.currency.toUpperCase());
             if (a.investment?.currencyCode) allRelevantCurrencies.add(a.investment.currencyCode.toUpperCase());
@@ -493,8 +644,8 @@ export async function GET(request: NextRequest) {
         rebalanceData.sort((a, b) => a.driftPercent - b.driftPercent);
 
         // 5. Compute Per-Owner Yearly Contribution Room Usage & Eligible Accounts Payload
-        const contributionRoom = computeOwnerContributionUsage({
-            activities: scopedAccountActivities,
+        const rawContributionRoom = computeOwnerContributionUsage({
+            activities: scopedAccountActivitiesUnscaled,
             accounts: eligibleAccounts,
             accountTypeConfigs,
             convertToCurrency: convertCurrency,
@@ -502,6 +653,18 @@ export async function GET(request: NextRequest) {
             asOfDate: new Date(),
             taxStatusFallback: (type, curr) => classifyAccountTaxStatus(type, taxStatusMap, curr)
         });
+        const allowedBucketOwnerKeys = targetOwnerId
+            ? new Set([targetOwnerId.trim().toUpperCase()])
+            : !scope.unrestricted
+              ? new Set(Array.from(scope.allowedOwnerIds || []).map((id) => id.trim().toUpperCase()))
+              : null;
+        const contributionRoom = allowedBucketOwnerKeys
+            ? rawContributionRoom.filter((bucket) => {
+                  const sepIdx = bucket.bucketKey.indexOf('::');
+                  const keyPrefix = sepIdx >= 0 ? bucket.bucketKey.slice(0, sepIdx) : bucket.bucketKey;
+                  return allowedBucketOwnerKeys.has(keyPrefix);
+              })
+            : rawContributionRoom;
 
         const eligibleAccountsPayload: EligibleAccountInfo[] = eligibleAccounts.map((acc) => ({
             id: acc.id,
@@ -512,6 +675,11 @@ export async function GET(request: NextRequest) {
             taxStatus: classifyAccountTaxStatus(acc.type, taxStatusMap, acc.currency)
         }));
 
+        const cashSummary = summarizeTrackedCashDisplay(
+            cashMap,
+            (amount, fromCur) => convertCurrency(amount, fromCur, normalizedTargetCurrency)
+        );
+
         return NextResponse.json({
             totalValue,
             currency: normalizedTargetCurrency,
@@ -519,6 +687,7 @@ export async function GET(request: NextRequest) {
             accountTypes: accountTypeConfigs,
             eligibleAccounts: eligibleAccountsPayload,
             contributionRoom,
+            cashSummary,
             fxWarnings
         });
     } catch (error: unknown) {

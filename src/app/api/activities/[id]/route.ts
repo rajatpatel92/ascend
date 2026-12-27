@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/api-auth';
 import { invalidatePortfolioMutationCaches } from '@/lib/cache-invalidation';
+import { assertAccountAccess, resolveAccessibleOwnerScope } from '@/lib/household-scope';
 import {
     buildBehaviorMap,
     isCashLedgerActivityType,
@@ -111,16 +112,30 @@ export async function PUT(
             return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
         }
 
+        const scope = await resolveAccessibleOwnerScope(authResult.auth, prisma);
+
         // Validate account/platform existence and linkage
         if (normalizedAccountId) {
             const account = await prisma.account.findUnique({
                 where: { id: normalizedAccountId },
-                select: { id: true, platformId: true },
+                select: {
+                    id: true,
+                    platformId: true,
+                    ownerships: {
+                        select: { ownerId: true, ownershipPercent: true },
+                    },
+                },
             });
             if (!account) {
                 return NextResponse.json(
                     { error: 'Selected account does not exist.' },
                     { status: 400 }
+                );
+            }
+            if (!assertAccountAccess(account, scope, 'WRITE')) {
+                return NextResponse.json(
+                    { error: 'Forbidden: you do not have manage access to the destination account.' },
+                    { status: 403 }
                 );
             }
             if (account.platformId !== trimmedPlatformId) {
@@ -130,6 +145,12 @@ export async function PUT(
                 );
             }
         } else {
+            if (!scope.unrestricted) {
+                return NextResponse.json(
+                    { error: 'Forbidden: restricted users must specify a permitted account.' },
+                    { status: 403 }
+                );
+            }
             const platform = await prisma.platform.findUnique({
                 where: { id: trimmedPlatformId },
                 select: { id: true },
@@ -143,9 +164,33 @@ export async function PUT(
         }
 
         const txResult = await prisma.$transaction(async (tx) => {
+            const txScope = await resolveAccessibleOwnerScope(authResult.auth, tx);
+            if (normalizedAccountId && !txScope.unrestricted) {
+                const destAcc = await tx.account.findUnique({
+                    where: { id: normalizedAccountId },
+                    select: { id: true, ownerships: { select: { ownerId: true, ownershipPercent: true } } },
+                });
+                if (!destAcc || !assertAccountAccess(destAcc, txScope, 'WRITE')) {
+                    return {
+                        ok: false as const,
+                        status: 403,
+                        error: 'Forbidden: you do not have manage access to the destination account.',
+                    };
+                }
+            }
+
             const existing = await tx.activity.findUnique({
                 where: { id },
-                include: { investment: true },
+                include: {
+                    investment: true,
+                    account: {
+                        include: {
+                            ownerships: {
+                                select: { ownerId: true, ownershipPercent: true },
+                            },
+                        },
+                    },
+                },
             });
 
             if (!existing) {
@@ -153,6 +198,13 @@ export async function PUT(
                     ok: false as const,
                     status: 404,
                     error: 'Activity not found',
+                };
+            }
+            if (!assertAccountAccess(existing.account, txScope, 'WRITE')) {
+                return {
+                    ok: false as const,
+                    status: 403,
+                    error: 'Forbidden: you do not have manage access to this activity.',
                 };
             }
 
@@ -177,6 +229,7 @@ export async function PUT(
                 };
             }
             if (
+                typeChanged &&
                 existing.investmentId &&
                 (normalizedType === 'ACCOUNT_FEE' || normalizedType === 'TAX_WITHHELD' || normalizedType === 'FX_CONVERSION')
             ) {
@@ -378,14 +431,48 @@ export async function DELETE(
 
     try {
         const { id } = await params;
-        await prisma.activity.delete({
-            where: { id },
+        const txResult = await prisma.$transaction(async (tx) => {
+            const txScope = await resolveAccessibleOwnerScope(authResult.auth, tx);
+            if (!txScope.unrestricted) {
+                const existing = await tx.activity.findUnique({
+                    where: { id },
+                    include: {
+                        account: {
+                            include: {
+                                ownerships: {
+                                    select: { ownerId: true, ownershipPercent: true },
+                                },
+                            },
+                        },
+                    },
+                });
+                if (!existing) {
+                    return { ok: false as const, status: 404, error: 'Activity not found' };
+                }
+                if (!assertAccountAccess(existing.account, txScope, 'WRITE')) {
+                    return {
+                        ok: false as const,
+                        status: 403,
+                        error: 'Forbidden: you do not have manage access to this activity.',
+                    };
+                }
+            }
+            await tx.activity.delete({ where: { id } });
+            return { ok: true as const };
         });
+
+        if (!txResult.ok) {
+            return NextResponse.json({ error: txResult.error }, { status: txResult.status });
+        }
 
         invalidatePortfolioMutationCaches();
 
         return NextResponse.json({ success: true });
     } catch (error) {
+        const prismaCode = (error as { code?: string } | null)?.code;
+        if (prismaCode === 'P2025') {
+            return NextResponse.json({ error: 'Activity not found' }, { status: 404 });
+        }
         console.error('Error deleting activity:', error);
         return NextResponse.json({ error: 'Error deleting activity' }, { status: 500 });
     }

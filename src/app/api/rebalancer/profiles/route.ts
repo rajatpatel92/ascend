@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/api-auth';
+import { invalidatePortfolioMutationCaches } from '@/lib/cache-invalidation';
+import { pickOwnerIdParam, resolveAccessibleOwnerScope, resolveProfileScopeKey } from '@/lib/household-scope';
 import type { RebalanceProfile, RebalanceProfileStore } from '@/lib/rebalance-extensions';
 import {
     DEMO_ENTITY_LIMITS,
@@ -15,6 +17,10 @@ const SETTING_KEY = 'rebalancer_profiles_v1';
 const MAX_DEMO_TICKER_TARGETS = 50;
 const MAX_DEMO_CATEGORY_TARGETS = 20;
 const REBALANCER_WRITE_LOCK_ID = 72839105;
+
+function getSettingKey(scopeKey: string): string {
+    return scopeKey === 'global' ? SETTING_KEY : `${SETTING_KEY}:${scopeKey}`;
+}
 
 interface NormalizedTickerTarget {
     symbol: string;
@@ -31,7 +37,7 @@ interface NormalizedCategoryTarget {
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function readOrSeedStore(client: any = prisma, scopeKey: string = 'global'): Promise<RebalanceProfileStore> {
-    const settingKey = scopeKey === 'global' ? SETTING_KEY : `${SETTING_KEY}:${scopeKey}`;
+    const settingKey = getSettingKey(scopeKey);
     const existing = await client.systemSetting.findUnique({
         where: { key: settingKey }
     });
@@ -206,7 +212,14 @@ export async function GET(request: Request) {
     if (rateLimited) return rateLimited;
 
     try {
-        const store = await readOrSeedStore();
+        const { searchParams } = new URL(request.url);
+        const scope = await resolveAccessibleOwnerScope(authResult.auth, prisma);
+        const resolvedScope = resolveProfileScopeKey(searchParams.get('ownerId'), scope, 'READ');
+        if (!resolvedScope.ok) {
+            return NextResponse.json({ error: resolvedScope.error }, { status: resolvedScope.status });
+        }
+
+        const store = await readOrSeedStore(prisma, resolvedScope.scopeKey);
         return NextResponse.json(store);
     } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : 'Internal Server Error';
@@ -223,13 +236,31 @@ export async function POST(request: Request) {
 
     try {
         const demo = isDemoMode();
+        const { searchParams } = new URL(request.url);
         const bounded = await readDemoBoundedJson<{
             activeProfileId?: unknown;
             profile?: unknown;
             activateOnly?: unknown;
+            ownerId?: unknown;
         }>(request, 128 * 1024);
         if (!bounded.ok) return bounded.response;
         const body = bounded.data && typeof bounded.data === 'object' ? bounded.data : {};
+
+        const scope = await resolveAccessibleOwnerScope(authResult.auth, prisma);
+        const requestedOwnerId = pickOwnerIdParam(body.ownerId, searchParams.get('ownerId'));
+        const resolvedScope = resolveProfileScopeKey(requestedOwnerId, scope, 'WRITE');
+        if (!resolvedScope.ok) {
+            return NextResponse.json({ error: resolvedScope.error }, { status: resolvedScope.status });
+        }
+        const scopeKey = resolvedScope.scopeKey;
+        const settingKey = getSettingKey(scopeKey);
+
+        if (resolvedScope.ownerId && typeof (prisma as { owner?: { findUnique?: unknown } }).owner?.findUnique === 'function') {
+            const ownerExists = await prisma.owner.findUnique({ where: { id: resolvedScope.ownerId }, select: { id: true } });
+            if (!ownerExists) {
+                return NextResponse.json({ error: 'Specified owner does not exist.' }, { status: 404 });
+            }
+        }
 
         let incomingProfile: RebalanceProfile | null = null;
         if (body.profile && typeof body.profile === 'object' && !Array.isArray(body.profile)) {
@@ -240,7 +271,10 @@ export async function POST(request: Request) {
             if (raw.name !== undefined && raw.name !== null && typeof raw.name !== 'string') {
                 return NextResponse.json({ error: 'Profile name must be a string' }, { status: 400 });
             }
-            if (demo && (!validateMaxStringLength(raw.id, 80) || !validateMaxStringLength(raw.name, DEMO_ENTITY_LIMITS.maxProfileNameLength))) {
+            if (
+                (typeof raw.id === 'string' && raw.id.length > 80) ||
+                (typeof raw.name === 'string' && raw.name.length > DEMO_ENTITY_LIMITS.maxProfileNameLength)
+            ) {
                 return NextResponse.json(
                     { error: `Profile id and name must be at most ${DEMO_ENTITY_LIMITS.maxProfileNameLength} characters.` },
                     { status: 400 }
@@ -276,7 +310,7 @@ export async function POST(request: Request) {
                 }
             }
 
-            const store = await readOrSeedStore(tx);
+            const store = await readOrSeedStore(tx, scopeKey);
             const nextProfiles = [...store.profiles];
             let nextActiveId = requestedActiveId || store.activeProfileId;
 
@@ -305,9 +339,9 @@ export async function POST(request: Request) {
             };
 
             await tx.systemSetting.upsert({
-                where: { key: SETTING_KEY },
+                where: { key: settingKey },
                 create: {
-                    key: SETTING_KEY,
+                    key: settingKey,
                     value: JSON.stringify(nextStore),
                     description: 'Saved portfolio rebalancer profiles and category targets'
                 },
@@ -316,12 +350,13 @@ export async function POST(request: Request) {
                 }
             });
 
-            await syncTargetAllocationTx(tx, activeProfile);
+            await syncTargetAllocationTx(tx, activeProfile, scopeKey);
 
             return { ok: true as const, store: nextStore };
         });
 
         if (!txResult.ok) return txResult.response;
+        invalidatePortfolioMutationCaches();
         return NextResponse.json({ success: true, ...txResult.store });
     } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : 'Internal Server Error';
@@ -343,6 +378,14 @@ export async function DELETE(request: Request) {
             return NextResponse.json({ error: 'Profile id is required' }, { status: 400 });
         }
 
+        const scope = await resolveAccessibleOwnerScope(authResult.auth, prisma);
+        const resolvedScope = resolveProfileScopeKey(searchParams.get('ownerId'), scope, 'WRITE');
+        if (!resolvedScope.ok) {
+            return NextResponse.json({ error: resolvedScope.error }, { status: resolvedScope.status });
+        }
+        const scopeKey = resolvedScope.scopeKey;
+        const settingKey = getSettingKey(scopeKey);
+
         const txResult = await prisma.$transaction(async (tx) => {
             if (isDemoMode()) {
                 try {
@@ -352,7 +395,7 @@ export async function DELETE(request: Request) {
                 }
             }
 
-            const store = await readOrSeedStore(tx);
+            const store = await readOrSeedStore(tx, scopeKey);
             if (store.profiles.length <= 1) {
                 return { ok: false as const, response: NextResponse.json({ error: 'Cannot delete the last remaining profile' }, { status: 400 }) };
             }
@@ -369,9 +412,9 @@ export async function DELETE(request: Request) {
             };
 
             await tx.systemSetting.upsert({
-                where: { key: SETTING_KEY },
+                where: { key: settingKey },
                 create: {
-                    key: SETTING_KEY,
+                    key: settingKey,
                     value: JSON.stringify(nextStore),
                     description: 'Saved portfolio rebalancer profiles and category targets'
                 },
@@ -381,12 +424,13 @@ export async function DELETE(request: Request) {
             });
 
             const activeProfile = remaining.find((p) => p.id === nextActiveId) || remaining[0];
-            await syncTargetAllocationTx(tx, activeProfile);
+            await syncTargetAllocationTx(tx, activeProfile, scopeKey);
 
             return { ok: true as const, store: nextStore };
         });
 
         if (!txResult.ok) return txResult.response;
+        invalidatePortfolioMutationCaches();
         return NextResponse.json({ success: true, ...txResult.store });
     } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : 'Internal Server Error';

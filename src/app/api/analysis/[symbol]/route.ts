@@ -17,6 +17,7 @@ import { loadHistoricalUsdFxLookup } from '@/lib/fx-historical';
 import { replayTaxLotsAndCostBasis, type TaxLotAccountMeta } from '@/lib/tax-lots';
 import { buildTaxStatusMap } from '@/lib/contribution-limits';
 import { classifyAccountTaxStatus } from '@/lib/rebalance-extensions';
+import { filterActivitiesByOwnerScope, resolveAccessibleOwnerScope } from '@/lib/household-scope';
 import { SUPPORTED_CURRENCIES } from '@/lib/currencies';
 
 const SUPPORTED_CURRENCY_CODES = new Set(SUPPORTED_CURRENCIES.map((c) => c.code));
@@ -93,6 +94,14 @@ export async function GET(request: Request, props: { params: Promise<{ symbol: s
             return NextResponse.json({ error: 'Investment not found' }, { status: 404 });
         }
 
+        const scope = await resolveAccessibleOwnerScope(authResult.auth, prisma);
+        if (!scope.unrestricted) {
+            investment.activities = filterActivitiesByOwnerScope(investment.activities, scope);
+            if (investment.activities.length === 0) {
+                return NextResponse.json({ error: 'Investment not found' }, { status: 404 });
+            }
+        }
+
         // 2. Fetch Market Data, Historical Prices, Activity Types, and Account Types concurrently
         const prismaAnyInit = prisma as unknown as {
             accountType?: { findMany?: () => Promise<Array<{ name: string; currency?: string; taxStatus?: string | null }>> };
@@ -107,8 +116,8 @@ export async function GET(request: Request, props: { params: Promise<{ symbol: s
         ]);
         const taxStatusMap = buildTaxStatusMap(Array.isArray(configuredAccountTypes) ? configuredAccountTypes : []);
 
-        // Auto-update name if we have a better one from market data (editors/admins only)
-        if (canPersistMetadata && marketData?.name && marketData.name !== investment.name) {
+        // Auto-update name if we have a better one from market data (unrestricted editors/admins only)
+        if (canPersistMetadata && scope.unrestricted && marketData?.name && marketData.name !== investment.name) {
             await prisma.investment.update({
                 where: { id: investment.id },
                 data: { name: marketData.name }
@@ -546,6 +555,11 @@ export async function GET(request: Request, props: { params: Promise<{ symbol: s
             return { ...act, account: accountCopy };
         });
 
+        const filterTaxRowsByOwner = <T extends { ownerId?: string | null }>(rows: T[]): T[] =>
+            scope.unrestricted
+                ? rows
+                : rows.filter((r) => Boolean(r.ownerId && scope.allowedOwnerIds?.has(r.ownerId)));
+
         return NextResponse.json({
             symbol,
             name: investment.name,
@@ -590,10 +604,10 @@ export async function GET(request: Request, props: { params: Promise<{ symbol: s
             allocation: {
                 accounts: Object.values(accountState).filter(a => a.quantity > ACTIVE_QUANTITY_EPSILON)
             },
-            openLots: symbolTax?.openLots ?? [],
-            realizedDisposals: symbolTax?.realizedDisposals ?? [],
-            negativeAcbGains: symbolTax?.negativeAcbGains ?? [],
-            acbAuditEvents: symbolTax?.acbAuditEvents ?? [],
+            openLots: filterTaxRowsByOwner(symbolTax?.openLots ?? []),
+            realizedDisposals: filterTaxRowsByOwner(symbolTax?.realizedDisposals ?? []),
+            negativeAcbGains: filterTaxRowsByOwner(symbolTax?.negativeAcbGains ?? []),
+            acbAuditEvents: filterTaxRowsByOwner(symbolTax?.acbAuditEvents ?? []),
             fxAttribution,
             activities: sanitizedActivities,
             historical: historicalPrices,

@@ -101,7 +101,7 @@ const { GET } = await import('./route.ts');
 
 test('GET /api/portfolio', async (t) => {
     t.beforeEach(() => {
-        mockGlobals.__mockAuth = async () => ({ user: { name: 'Test User' } });
+        mockGlobals.__mockAuth = async () => ({ user: { name: 'Test User', role: 'ADMIN' } });
         mockGlobals.__mockPrisma = {
             activity: {
                 findMany: async () => []

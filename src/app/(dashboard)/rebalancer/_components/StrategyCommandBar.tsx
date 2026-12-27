@@ -15,6 +15,7 @@ interface StrategyCommandBarProps {
     onChangeMode: (mode: RebalanceMode) => void;
     newCash: number;
     onChangeNewCash: (amount: number) => void;
+    idleCashDisplay?: number;
     currency: string;
     dimension: RebalanceDimension;
     onChangeDimension: (dimension: RebalanceDimension) => void;
@@ -35,6 +36,7 @@ export default function StrategyCommandBar({
     onChangeMode,
     newCash,
     onChangeNewCash,
+    idleCashDisplay = 0,
     currency,
     dimension,
     onChangeDimension,
@@ -146,6 +148,17 @@ export default function StrategyCommandBar({
                         onBlur={() => setCashDraft(String(newCash))}
                     />
                     <div className={styles.cmdChipRow} role="group" aria-label="Quick cash presets">
+                        {idleCashDisplay > 0.01 && (
+                            <button
+                                type="button"
+                                className={styles.cmdChip}
+                                aria-pressed={Math.abs(newCash - Math.round(idleCashDisplay * 100) / 100) < 0.01}
+                                onClick={() => onChangeNewCash(Math.round(idleCashDisplay * 100) / 100)}
+                                title="Fill with positive cash from CASH_TRACKED accounts"
+                            >
+                                Deploy Idle Account Cash ({formatCurrency(idleCashDisplay, { maximumFractionDigits: 2 })})
+                            </button>
+                        )}
                         {CASH_PRESETS.map((amt) => (
                             <button
                                 key={amt}

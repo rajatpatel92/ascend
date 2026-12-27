@@ -2,7 +2,12 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import Papa from 'papaparse';
 import { MarketDataService } from '@/lib/market-data';
-import { auth } from '@/auth';
+import { requireAuth } from '@/lib/api-auth';
+import {
+    buildAccountOwnerWhere,
+    buildActivityOwnerWhere,
+    resolveAccessibleOwnerScope,
+} from '@/lib/household-scope';
 import { isSplitActivityType } from '@/lib/activity-helpers';
 import { validateImportRows, type ExistingSymbolActivityHint } from '@/lib/activity-import';
 import {
@@ -13,9 +18,9 @@ import {
 } from '@/lib/demo-mode';
 
 export async function POST(req: NextRequest) {
-    const session = await auth();
-    if (!session) {
-        return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    const authResult = await requireAuth(req, ['ADMIN', 'EDITOR'], true);
+    if (!authResult.authorized) {
+        return authResult.response;
     }
 
     const rateLimited = checkDemoRateLimit(req, 'activities-import-validate', 10, 60_000);
@@ -75,9 +80,13 @@ export async function POST(req: NextRequest) {
             );
         }
 
-        // Fetch reference data for validation in parallel
+        const scope = await resolveAccessibleOwnerScope(authResult.auth, prisma);
+        const accountWhere = buildAccountOwnerWhere(scope);
+        const activityWhere = buildActivityOwnerWhere(scope);
+
+        // Fetch reference data for validation in parallel (scoped to accessible accounts)
         const [accounts, platforms] = await Promise.all([
-            prisma.account.findMany(),
+            prisma.account.findMany(accountWhere ? { where: accountWhere } : undefined),
             prisma.platform.findMany()
         ]);
 
@@ -103,7 +112,8 @@ export async function POST(req: NextRequest) {
             const existing = await prisma.activity.findMany({
                 where: {
                     investment: { symbol: { in: unplatformedSplitSymbols } },
-                    accountId: { not: null }
+                    accountId: { not: null },
+                    ...(activityWhere ? activityWhere : {}),
                 },
                 select: {
                     accountId: true,

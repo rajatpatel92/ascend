@@ -2,6 +2,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/api-auth';
 import { invalidatePortfolioMutationCaches } from '@/lib/cache-invalidation';
+import {
+    assertAccountAccess,
+    buildActivityOwnerWhere,
+    resolveAccessibleOwnerScope,
+} from '@/lib/household-scope';
 import { scanDripCandidates } from '@/lib/drip-migration';
 import {
     DEMO_ENTITY_LIMITS,
@@ -18,10 +23,13 @@ export async function GET(req: NextRequest) {
     }
 
     try {
+        const scope = await resolveAccessibleOwnerScope(authResult.auth, prisma);
+        const ownerWhere = buildActivityOwnerWhere(scope);
         const activities = await prisma.activity.findMany({
             where: {
                 type: { in: ['DIVIDEND', 'BUY', 'DRIP'] },
-                investmentId: { not: null }
+                investmentId: { not: null },
+                ...(ownerWhere ? ownerWhere : {}),
             },
             orderBy: { date: 'desc' },
             include: {
@@ -82,7 +90,26 @@ export async function POST(req: NextRequest) {
             );
         }
 
-        const updatedCount = await prisma.$transaction(async (tx) => {
+        const txResult = await prisma.$transaction(async (tx) => {
+            const scope = await resolveAccessibleOwnerScope(authResult.auth, tx);
+            if (!scope.unrestricted) {
+                const targets = await tx.activity.findMany({
+                    where: { id: { in: ids } },
+                    select: {
+                        id: true,
+                        account: {
+                            select: {
+                                id: true,
+                                ownerships: { select: { ownerId: true, ownershipPercent: true } },
+                            },
+                        },
+                    },
+                });
+                if (targets.some((t) => !assertAccountAccess(t.account, scope, 'WRITE'))) {
+                    return { ok: false as const, status: 403, error: 'Forbidden: you do not have manage access to one or more selected activities.' };
+                }
+            }
+
             await tx.activityType.upsert({
                 where: { name: 'DRIP' },
                 update: {},
@@ -98,16 +125,20 @@ export async function POST(req: NextRequest) {
                 data: { type: 'DRIP' }
             });
 
-            return res.count;
+            return { ok: true as const, updatedCount: res.count };
         });
 
-        if (updatedCount > 0) {
+        if (!txResult.ok) {
+            return NextResponse.json({ error: txResult.error }, { status: txResult.status });
+        }
+
+        if (txResult.updatedCount > 0) {
             invalidatePortfolioMutationCaches();
         }
 
         return NextResponse.json({
             success: true,
-            updatedCount
+            updatedCount: txResult.updatedCount
         });
     } catch (error) {
         console.error('DRIP migration update failed:', error);

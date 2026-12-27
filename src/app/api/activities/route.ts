@@ -4,6 +4,11 @@ import { MarketDataService } from '@/lib/market-data';
 import { requireAuth } from '@/lib/api-auth';
 import { invalidatePortfolioMutationCaches } from '@/lib/cache-invalidation';
 import {
+    assertAccountAccess,
+    filterActivitiesByOwnerScope,
+    resolveAccessibleOwnerScope,
+} from '@/lib/household-scope';
+import {
     buildBehaviorMap,
     isCashLedgerActivityType,
     normalizeActivityType,
@@ -134,16 +139,30 @@ export async function POST(request: Request) {
             return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
         }
 
+        const scope = await resolveAccessibleOwnerScope(authResult.auth, prisma);
+
         // Validate account/platform existence and linkage
         if (normalizedAccountId) {
             const account = await prisma.account.findUnique({
                 where: { id: normalizedAccountId },
-                select: { id: true, platformId: true },
+                select: {
+                    id: true,
+                    platformId: true,
+                    ownerships: {
+                        select: { ownerId: true, ownershipPercent: true },
+                    },
+                },
             });
             if (!account) {
                 return NextResponse.json(
                     { error: 'Selected account does not exist.' },
                     { status: 400 }
+                );
+            }
+            if (!assertAccountAccess(account, scope, 'WRITE')) {
+                return NextResponse.json(
+                    { error: 'Forbidden: you do not have manage access to this account.' },
+                    { status: 403 }
                 );
             }
             if (account.platformId !== trimmedPlatformId) {
@@ -153,6 +172,12 @@ export async function POST(request: Request) {
                 );
             }
         } else {
+            if (!scope.unrestricted) {
+                return NextResponse.json(
+                    { error: 'Forbidden: restricted users must specify a permitted account.' },
+                    { status: 403 }
+                );
+            }
             const platform = await prisma.platform.findUnique({
                 where: { id: trimmedPlatformId },
                 select: { id: true },
@@ -218,6 +243,16 @@ export async function POST(request: Request) {
         };
 
         const txResult = await prisma.$transaction(async (tx) => {
+            if (normalizedAccountId && !scope.unrestricted) {
+                const txScope = await resolveAccessibleOwnerScope(authResult.auth, tx);
+                const txAcc = await tx.account.findUnique({
+                    where: { id: normalizedAccountId },
+                    select: { id: true, ownerships: { select: { ownerId: true, ownershipPercent: true } } },
+                });
+                if (!txAcc || !assertAccountAccess(txAcc, txScope, 'WRITE')) {
+                    return { ok: false as const, status: 403, error: 'Forbidden: you do not have manage access to this account.' };
+                }
+            }
             if (isDemoMode()) {
                 try {
                     await tx.$executeRaw`SELECT pg_advisory_xact_lock(72839107)`;
@@ -418,13 +453,33 @@ export async function GET(request: Request) {
         const limit = limitParam ? parseInt(limitParam, 10) : undefined;
         const offset = offsetParam ? parseInt(offsetParam, 10) : undefined;
 
+        const scope = await resolveAccessibleOwnerScope(authResult.auth, prisma);
+        const whereClause = scope.unrestricted
+            ? undefined
+            : {
+                  account: {
+                      ownerships: {
+                          some: {
+                              ownerId: { in: Array.from(scope.allowedOwnerIds || []) },
+                          },
+                      },
+                  },
+              };
+
         const activities = await prisma.activity.findMany({
+            ...(whereClause ? { where: whereClause } : {}),
             take: limit && !isNaN(limit) && limit > 0 ? Math.min(limit, 500) : undefined,
             skip: offset && !isNaN(offset) && offset >= 0 ? offset : undefined,
             include: {
                 investment: true,
                 platform: true,
-                account: true,
+                account: {
+                    include: {
+                        ownerships: {
+                            select: { ownerId: true, ownershipPercent: true },
+                        },
+                    },
+                },
             },
             orderBy: [
                 { date: 'desc' },
@@ -432,7 +487,15 @@ export async function GET(request: Request) {
                 { id: 'desc' }
             ],
         });
-        return NextResponse.json(activities);
+
+        const scopedActivities = filterActivitiesByOwnerScope(activities, scope).map((act) => {
+            if (!act.account || !('ownerships' in act.account)) return act;
+            const accountCopy = { ...(act.account as Record<string, unknown>) };
+            delete accountCopy.ownerships;
+            return { ...act, account: accountCopy };
+        });
+
+        return NextResponse.json(scopedActivities);
     } catch (error) {
         console.error('Error fetching activities:', error);
         return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });

@@ -7,6 +7,7 @@ import { MarketDataService } from '@/lib/market-data';
 import { requireAuth } from '@/lib/api-auth';
 import { invalidatePortfolioMutationCaches } from '@/lib/cache-invalidation';
 import { normalizeActivityType } from '@/lib/activity-helpers';
+import { assertAccountAccess, resolveAccessibleOwnerScope } from '@/lib/household-scope';
 import { canonicalizeSymbolInput } from '@/lib/symbol-holdings';
 import {
     DEMO_ENTITY_LIMITS,
@@ -51,6 +52,39 @@ export async function POST(req: NextRequest) {
                 { error: `Import exceeds maximum of ${maxRows} activities per request.` },
                 { status: 400 }
             );
+        }
+
+        const scope = await resolveAccessibleOwnerScope(authResult.auth, prisma);
+        if (!scope.unrestricted) {
+            const requestedAccountIds = Array.from(
+                new Set(
+                    activities
+                        .map((a: any) => (typeof a?.accountId === 'string' && a.accountId.trim() ? a.accountId.trim() : null))
+                )
+            );
+            if (requestedAccountIds.some((id) => !id)) {
+                return NextResponse.json(
+                    { error: 'Forbidden: restricted users must specify a permitted account for every imported row.' },
+                    { status: 403 }
+                );
+            }
+            const validIds = requestedAccountIds.filter((id): id is string => Boolean(id));
+            const targetAccounts = await prisma.account.findMany({
+                where: { id: { in: validIds } },
+                select: {
+                    id: true,
+                    ownerships: { select: { ownerId: true, ownershipPercent: true } },
+                },
+            });
+            if (
+                targetAccounts.length !== validIds.length ||
+                targetAccounts.some((acc) => !assertAccountAccess(acc, scope, 'WRITE'))
+            ) {
+                return NextResponse.json(
+                    { error: 'Forbidden: you do not have manage access to one or more target accounts.' },
+                    { status: 403 }
+                );
+            }
         }
 
         // 1. Identify unique symbols and ensure Investments exist

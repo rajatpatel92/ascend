@@ -6,21 +6,48 @@ import { getCacheVersions } from '@/lib/cache-invalidation';
 import { MarketDataService } from '@/lib/market-data';
 import { PortfolioAnalytics } from '@/lib/portfolio-analytics';
 import {
+    assertAccountAccess,
+    buildAccountOwnerWhere,
+    buildActivityOwnerWhere,
+    filterActivitiesByOwnerScope,
+    resolveAccessibleOwnerScope,
+} from '@/lib/household-scope';
+import { computeAccountCashBalances, type CashLedgerAccountInput } from '@/lib/cash-ledger';
+import { SUPPORTED_CURRENCIES } from '@/lib/currencies';
+import {
     buildPeriodSnapshotFromDailyPerformance,
+    buildUserDisplayMap,
     downsampleSparklinePoints,
     groupActivitiesByOwner,
     parseSnapshotRange,
+    resolveOwnerName,
     type OwnerSnapshotEntry,
     type OwnerSnapshotResponse,
     type SnapshotPoint,
 } from '@/lib/owner-snapshot';
 import { checkDemoRateLimit } from '@/lib/demo-mode';
 
+const SUPPORTED_CURRENCY_CODES = new Set(SUPPORTED_CURRENCIES.map((c) => c.code));
+
 export const dynamic = 'force-dynamic';
 
 interface SnapshotCacheEntry {
     timestamp: number;
     data: OwnerSnapshotResponse;
+}
+
+interface ScopedAccountRow extends CashLedgerAccountInput {
+    id: string;
+    name: string;
+    displayName?: string | null;
+    type: string;
+    currency: string;
+    isActive?: boolean;
+    ownerships?: Array<{
+        ownerId: string;
+        ownershipPercent: number;
+        owner?: { id?: string; name?: string | null } | null;
+    }>;
 }
 
 const CACHE_TTL_MS = 2 * 60 * 1000;
@@ -48,13 +75,37 @@ export async function GET(request: Request) {
     try {
         const { searchParams } = new URL(request.url);
         const range = parseSnapshotRange(searchParams.get('range'));
-        const targetCurrency = (searchParams.get('currency') || 'CAD').trim().toUpperCase() || 'CAD';
+        const rawCurrency = searchParams.get('currency');
+        const targetCurrency = rawCurrency ? rawCurrency.trim().toUpperCase() : 'CAD';
+        if (!SUPPORTED_CURRENCY_CODES.has(targetCurrency)) {
+            return NextResponse.json({ error: 'Unsupported currency code.' }, { status: 400 });
+        }
+        const scope = await resolveAccessibleOwnerScope(authResult.auth, prisma);
+        const activityOwnerWhere = buildActivityOwnerWhere(scope);
+        const accountOwnerWhere = buildAccountOwnerWhere(scope);
 
-        const [allActivities, users] = await Promise.all([
+        const prismaAny = prisma as unknown as {
+            account?: {
+                findMany?: (args: unknown) => Promise<ScopedAccountRow[]>;
+            };
+        };
+
+        const [rawAllActivities, users, rawAllAccounts] = await Promise.all([
             prisma.activity.findMany({
+                ...(activityOwnerWhere ? { where: activityOwnerWhere as never } : {}),
                 include: {
                     investment: true,
-                    account: true,
+                    account: {
+                        include: {
+                            ownerships: {
+                                include: {
+                                    owner: {
+                                        select: { id: true, name: true },
+                                    },
+                                },
+                            },
+                        },
+                    },
                 },
                 orderBy: { date: 'asc' },
             }),
@@ -64,9 +115,30 @@ export async function GET(request: Request) {
                     name: true,
                 },
             }),
+            typeof prismaAny.account?.findMany === 'function'
+                ? prismaAny.account.findMany({
+                      ...(accountOwnerWhere ? { where: accountOwnerWhere } : {}),
+                      include: {
+                          ownerships: {
+                              include: {
+                                  owner: { select: { id: true, name: true } },
+                              },
+                          },
+                      },
+                  })
+                : Promise.resolve([] as ScopedAccountRow[]),
         ]);
 
-        if (allActivities.length === 0) {
+        const allActivities = filterActivitiesByOwnerScope(rawAllActivities, scope);
+        const scopedAccounts: ScopedAccountRow[] = (Array.isArray(rawAllAccounts) ? rawAllAccounts : []).filter(
+            (acc) => scope.unrestricted || assertAccountAccess(acc, scope, 'READ')
+        );
+        const cashMap = computeAccountCashBalances(scopedAccounts, allActivities);
+        const hasTrackedCashAccount = Array.from(cashMap.values()).some(
+            (entry) => entry.tracked && Object.values(entry.balancesByCurrency).some((v) => Math.abs(v) > 0.01)
+        );
+
+        if (allActivities.length === 0 && !hasTrackedCashAccount) {
             const emptyResponse: OwnerSnapshotResponse = {
                 range,
                 currency: targetCurrency,
@@ -85,8 +157,20 @@ export async function GET(request: Request) {
             return t > max ? t : max;
         }, 0);
 
+        const cashKeyPart = Array.from(cashMap.values())
+            .filter((e) => e.tracked)
+            .map((e) => {
+                const sortedBalances = Object.entries(e.balancesByCurrency)
+                    .sort(([a], [b]) => a.localeCompare(b))
+                    .map(([cur, amt]) => `${cur}:${(Number(amt) || 0).toFixed(4)}`)
+                    .join(',');
+                return `${e.accountId}:${e.anchorDate || ''}:${sortedBalances}`;
+            })
+            .sort()
+            .join('|');
+
         const { marketDataVersion, portfolioMutationVersion } = getCacheVersions();
-        const cacheKey = `${range}_${targetCurrency}_${allActivities.length}_${latestActTs}_v${marketDataVersion}_${portfolioMutationVersion}`;
+        const cacheKey = `${scope.scopeKey}_${range}_${targetCurrency}_${allActivities.length}_${latestActTs}_v${marketDataVersion}_${portfolioMutationVersion}_${cashKeyPart}`;
         const cache = getSnapshotCache();
         const cached = cache.get(cacheKey);
         if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
@@ -106,7 +190,103 @@ export async function GET(request: Request) {
                 },
             }));
 
-        const ownerGroups = groupActivitiesByOwner(mappedActivities, users);
+        const allOwnerGroups = groupActivitiesByOwner(mappedActivities, users);
+        const ownerGroups = scope.unrestricted
+            ? allOwnerGroups
+            : allOwnerGroups.filter((g) => Boolean(scope.allowedOwnerIds?.has(g.ownerKey)));
+        const userMap = buildUserDisplayMap(users);
+
+        // Compute FX rates for any currencies present in tracked cash balances
+        const cashCurrencies = new Set<string>();
+        for (const entry of cashMap.values()) {
+            if (!entry.tracked) continue;
+            for (const [cur, amt] of Object.entries(entry.balancesByCurrency)) {
+                if (Math.abs(amt) > 0.01 && cur !== 'USD') cashCurrencies.add(cur.toUpperCase());
+            }
+        }
+
+        const fxWarningSet = new Set<string>();
+        const cashRateToUsd = new Map<string, number>([['USD', 1]]);
+        let cashUsdToTarget = 1;
+        let cashUsdToTargetFetched = targetCurrency === 'USD';
+        if (cashCurrencies.size > 0 || hasTrackedCashAccount) {
+            await Promise.all([
+                ...Array.from(cashCurrencies).map(async (cur) => {
+                    try {
+                        const rate = await MarketDataService.getExchangeRate(cur, 'USD');
+                        if (rate && rate > 0) {
+                            cashRateToUsd.set(cur, rate);
+                        } else {
+                            fxWarningSet.add(`${cur} -> USD`);
+                            cashRateToUsd.set(cur, 1);
+                        }
+                    } catch {
+                        fxWarningSet.add(`${cur} -> USD`);
+                        cashRateToUsd.set(cur, 1);
+                    }
+                }),
+                (async () => {
+                    if (targetCurrency !== 'USD') {
+                        cashUsdToTargetFetched = true;
+                        try {
+                            const rate = await MarketDataService.getExchangeRate('USD', targetCurrency);
+                            if (rate && rate > 0) {
+                                cashUsdToTarget = rate;
+                            } else {
+                                fxWarningSet.add(`USD -> ${targetCurrency}`);
+                            }
+                        } catch {
+                            fxWarningSet.add(`USD -> ${targetCurrency}`);
+                            cashUsdToTarget = 1;
+                        }
+                    }
+                })(),
+            ]);
+        }
+
+        const convertCashToTarget = (amount: number, fromCur: string): number => {
+            const cur = (fromCur || 'USD').toUpperCase();
+            if (cur === targetCurrency) return amount;
+            return amount * (cashRateToUsd.get(cur) ?? 1) * cashUsdToTarget;
+        };
+
+        // Attribute tracked account cash pro-rata by beneficial ownership (restricted users only see allowed owners)
+        const trackedCashByOwner = new Map<string, { name: string; cash: number }>();
+        let totalTrackedCash = 0;
+        for (const acc of scopedAccounts) {
+            const cashResult = cashMap.get(acc.id);
+            if (!cashResult || !cashResult.tracked) continue;
+            let accCashTarget = 0;
+            for (const [cur, amt] of Object.entries(cashResult.balancesByCurrency)) {
+                if (Math.abs(amt) > 1e-6) {
+                    accCashTarget += convertCashToTarget(amt, cur);
+                }
+            }
+            if (Math.abs(accCashTarget) <= 0.01) continue;
+
+            const ownerships = (acc.ownerships || []).filter(
+                (o) => o && o.ownerId && Number.isFinite(Number(o.ownershipPercent)) && Number(o.ownershipPercent) > 0
+            );
+            if (ownerships.length > 0) {
+                for (const o of ownerships) {
+                    if (!scope.unrestricted && !scope.allowedOwnerIds?.has(o.ownerId)) continue;
+                    const shareCash = accCashTarget * (Number(o.ownershipPercent) / 100);
+                    totalTrackedCash += shareCash;
+                    const name = o.owner?.name?.trim() || resolveOwnerName(acc.name, userMap);
+                    const prev = trackedCashByOwner.get(o.ownerId) || { name, cash: 0 };
+                    prev.cash += shareCash;
+                    trackedCashByOwner.set(o.ownerId, prev);
+                }
+            } else if (scope.unrestricted) {
+                totalTrackedCash += accCashTarget;
+                const name = resolveOwnerName(acc.name, userMap);
+                const ownerKey = name.toLowerCase();
+                const prev = trackedCashByOwner.get(ownerKey) || { name, cash: 0 };
+                prev.cash += accCashTarget;
+                trackedCashByOwner.set(ownerKey, prev);
+            }
+        }
+
         const now = new Date();
         let owners: OwnerSnapshotEntry[] = [];
         let total = {
@@ -116,7 +296,25 @@ export async function GET(request: Request) {
             points: [] as SnapshotPoint[],
         };
 
-        if (range === '1D') {
+        if (mappedActivities.length === 0) {
+            // Pure cash-only household snapshot
+            total = {
+                netWorth: totalTrackedCash,
+                change: 0,
+                changePercent: 0,
+                points: [],
+            };
+            owners = Array.from(trackedCashByOwner.entries())
+                .filter(([, entry]) => Math.abs(entry.cash) > 0.01)
+                .map(([id, entry]) => ({
+                    id,
+                    name: entry.name,
+                    netWorth: entry.cash,
+                    change: 0,
+                    changePercent: 0,
+                    points: [],
+                }));
+        } else if (range === '1D') {
             const ownerHoldingsList = ownerGroups.map((group) => ({
                 group,
                 holdings: PortfolioAnalytics.computeHoldingsState(group.activities),
@@ -170,30 +368,43 @@ export async function GET(request: Request) {
                 })
             );
 
-            const rateToUsdMap = new Map<string, number>([['USD', 1]]);
-            let usdToTarget = 1;
+            const rateToUsdMap = new Map<string, number>(cashRateToUsd);
+            let usdToTarget = cashUsdToTarget;
 
+            const missingSourceCurrencies = Array.from(sourceCurrencies).filter((cur) => !rateToUsdMap.has(cur));
             await Promise.all([
-                ...Array.from(sourceCurrencies).map(async (cur) => {
+                ...missingSourceCurrencies.map(async (cur) => {
                     try {
                         const rate = await MarketDataService.getExchangeRate(cur, 'USD');
-                        rateToUsdMap.set(cur, rate && rate > 0 ? rate : 1);
+                        if (rate && rate > 0) {
+                            rateToUsdMap.set(cur, rate);
+                        } else {
+                            fxWarningSet.add(`${cur} -> USD`);
+                            rateToUsdMap.set(cur, 1);
+                        }
                     } catch {
+                        fxWarningSet.add(`${cur} -> USD`);
                         rateToUsdMap.set(cur, 1);
                     }
                 }),
                 (async () => {
-                    if (targetCurrency !== 'USD') {
+                    if (targetCurrency !== 'USD' && !cashUsdToTargetFetched) {
                         try {
                             const rate = await MarketDataService.getExchangeRate('USD', targetCurrency);
-                            if (rate && rate > 0) usdToTarget = rate;
+                            if (rate && rate > 0) {
+                                usdToTarget = rate;
+                            } else {
+                                fxWarningSet.add(`USD -> ${targetCurrency}`);
+                            }
                         } catch {
+                            fxWarningSet.add(`USD -> ${targetCurrency}`);
                             usdToTarget = 1;
                         }
                     }
                 })(),
             ]);
 
+            const seenCashOwnerKeys = new Set<string>();
             const activeOwners = ownerHoldingsList
                 .map(({ group, holdings }) => {
                     let netWorth = 0;
@@ -209,6 +420,10 @@ export async function GET(request: Request) {
                         change += qty * quote.change * conversionRate;
                     }
 
+                    const ownerCash = trackedCashByOwner.get(group.ownerKey)?.cash || 0;
+                    seenCashOwnerKeys.add(group.ownerKey);
+                    netWorth += ownerCash;
+
                     const prev = netWorth - change;
                     const changePercent = netWorth > 0 && prev > 0 ? (change / prev) * 100 : 0;
 
@@ -219,9 +434,13 @@ export async function GET(request: Request) {
                         changePercent,
                     };
                 })
-                .filter((o) => o.netWorth > 0.01 || Math.abs(o.change) > 0.01);
+                .filter((o) => Math.abs(o.netWorth) > 0.01 || Math.abs(o.change) > 0.01);
 
-            const totalNetWorth = activeOwners.reduce((sum, o) => sum + o.netWorth, 0);
+            const totalNetWorth =
+                activeOwners.reduce((sum, o) => sum + o.netWorth, 0) +
+                Array.from(trackedCashByOwner.entries())
+                    .filter(([k]) => !seenCashOwnerKeys.has(k))
+                    .reduce((sum, [, v]) => sum + v.cash, 0);
             const totalChange = activeOwners.reduce((sum, o) => sum + o.change, 0);
             const prevTotal = totalNetWorth - totalChange;
             const totalChangePercent =
@@ -248,9 +467,10 @@ export async function GET(request: Request) {
             const normalizeIntraday = (
                 raw: Array<{ date: string; marketValue: number }>,
                 fallbackNw: number,
-                fallbackDelta: number
+                fallbackDelta: number,
+                cashOffset: number
             ): SnapshotPoint[] => {
-                const mapped = raw.map((p) => ({ date: p.date, value: p.marketValue }));
+                const mapped = raw.map((p) => ({ date: p.date, value: p.marketValue + cashOffset }));
                 if (mapped.length >= 2) {
                     return downsampleSparklinePoints(mapped, 24);
                 }
@@ -263,14 +483,32 @@ export async function GET(request: Request) {
                 netWorth: o.netWorth,
                 change: o.change,
                 changePercent: o.changePercent,
-                points: normalizeIntraday(ownerIntradayLists[idx] || [], o.netWorth, o.change),
+                points: normalizeIntraday(
+                    ownerIntradayLists[idx] || [],
+                    o.netWorth,
+                    o.change,
+                    trackedCashByOwner.get(o.group.ownerKey)?.cash || 0
+                ),
             }));
+
+            for (const [ownerKey, entry] of trackedCashByOwner.entries()) {
+                if (!seenCashOwnerKeys.has(ownerKey) && Math.abs(entry.cash) > 0.01) {
+                    owners.push({
+                        id: ownerKey,
+                        name: entry.name,
+                        netWorth: entry.cash,
+                        change: 0,
+                        changePercent: 0,
+                        points: [],
+                    });
+                }
+            }
 
             total = {
                 netWorth: totalNetWorth,
                 change: totalChange,
                 changePercent: totalChangePercent,
-                points: normalizeIntraday(totalIntraday, totalNetWorth, totalChange),
+                points: normalizeIntraday(totalIntraday, totalNetWorth, totalChange, totalTrackedCash),
             };
         } else {
             const [totalResult, ...ownerResults] = await Promise.all([
@@ -298,13 +536,15 @@ export async function GET(request: Request) {
                 now,
             });
 
+            // Keep multi-day historical sparklines strictly equity-based to avoid a last-point cash cliff
             total = {
-                netWorth: totalSnapshot.netWorth,
+                netWorth: totalSnapshot.netWorth + totalTrackedCash,
                 change: totalSnapshot.change,
                 changePercent: totalSnapshot.changePercent,
                 points: totalSnapshot.points,
             };
 
+            const seenCashOwnerKeys = new Set<string>();
             owners = ownerGroups
                 .map((group, idx) => {
                     const snap = buildPeriodSnapshotFromDailyPerformance({
@@ -312,19 +552,21 @@ export async function GET(request: Request) {
                         range,
                         now,
                     });
+                    const ownerCash = trackedCashByOwner.get(group.ownerKey)?.cash || 0;
+                    seenCashOwnerKeys.add(group.ownerKey);
                     return {
                         id: group.ownerKey,
                         name: group.name,
-                        netWorth: snap.netWorth,
+                        netWorth: snap.netWorth + ownerCash,
                         change: snap.change,
                         changePercent: snap.changePercent,
                         points: snap.points,
-                        peakMarketValue: snap.peakMarketValue,
+                        peakMarketValue: snap.peakMarketValue + Math.max(0, ownerCash),
                     };
                 })
                 .filter(
                     (o) =>
-                        o.netWorth > 0.01 ||
+                        Math.abs(o.netWorth) > 0.01 ||
                         Math.abs(o.change) > 0.01 ||
                         o.peakMarketValue > 0.01
                 )
@@ -332,6 +574,19 @@ export async function GET(request: Request) {
                     void _ignored;
                     return entry;
                 });
+
+            for (const [ownerKey, entry] of trackedCashByOwner.entries()) {
+                if (!seenCashOwnerKeys.has(ownerKey) && Math.abs(entry.cash) > 0.01) {
+                    owners.push({
+                        id: ownerKey,
+                        name: entry.name,
+                        netWorth: entry.cash,
+                        change: 0,
+                        changePercent: 0,
+                        points: [],
+                    });
+                }
+            }
         }
 
         owners.sort((a, b) => {
@@ -340,12 +595,18 @@ export async function GET(request: Request) {
             return a.name.localeCompare(b.name);
         });
 
+        const fxWarnings = Array.from(fxWarningSet);
+        if (fxWarnings.length > 0) {
+            console.warn('Owner snapshot FX fallback warnings:', fxWarnings.join(', '));
+        }
+
         const payload: OwnerSnapshotResponse = {
             range,
             currency: targetCurrency,
             updatedAt: now.toISOString(),
             total,
             owners,
+            ...(fxWarnings.length > 0 ? { fxWarnings } : {}),
         };
 
         if (cache.size >= MAX_CACHE_ENTRIES) {

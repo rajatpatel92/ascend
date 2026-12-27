@@ -23,6 +23,18 @@ import { backfillMissingActivityFxRates, loadHistoricalUsdFxLookup } from '@/lib
 import { replayTaxLotsAndCostBasis, type TaxLotAccountMeta } from '@/lib/tax-lots';
 import { buildTaxStatusMap } from '@/lib/contribution-limits';
 import { classifyAccountTaxStatus } from '@/lib/rebalance-extensions';
+import {
+    assertAccountAccess,
+    buildAccountOwnerWhere,
+    buildActivityOwnerWhere,
+    filterActivitiesByOwnerScope,
+    resolveAccessibleOwnerScope,
+} from '@/lib/household-scope';
+import {
+    computeAccountCashBalances,
+    summarizeTrackedCashDisplay,
+    type CashLedgerAccountInput,
+} from '@/lib/cash-ledger';
 import { SUPPORTED_CURRENCIES } from '@/lib/currencies';
 
 const SUPPORTED_CURRENCY_CODES = new Set(SUPPORTED_CURRENCIES.map((c) => c.code));
@@ -67,12 +79,27 @@ export async function GET(request: NextRequest) {
         const accountTypes = (searchParams.get('accountTypes') || '').split(',').map(s => s.trim()).filter(Boolean);
         const includeHoldings = searchParams.get('includeHoldings') === 'true';
 
-        // 1. Fetch all activities, activity types, account types, and users in parallel
+        // 1. Resolve owner scope and fetch activities, activity types, account types, accounts, and users in parallel
+        const scope = await resolveAccessibleOwnerScope(authResult.auth, prisma);
+        const activityOwnerWhere = buildActivityOwnerWhere(scope);
+        const accountOwnerWhere = buildAccountOwnerWhere(scope);
         const prismaAnyInit = prisma as unknown as {
             accountType?: { findMany?: () => Promise<Array<{ name: string; currency?: string; taxStatus?: string | null }>> };
+            account?: {
+                findMany?: (args: unknown) => Promise<
+                    Array<
+                        CashLedgerAccountInput & {
+                            isActive?: boolean;
+                            platform?: { name?: string } | null;
+                            ownerships?: Array<{ ownerId: string; ownershipPercent?: number | null }>;
+                        }
+                    >
+                >;
+            };
         };
-        const [allActivities, activityTypes, users, configuredAccountTypes] = await Promise.all([
+        const [rawAllActivities, activityTypes, users, configuredAccountTypes, rawAllAccounts] = await Promise.all([
             prisma.activity.findMany({
+                ...(activityOwnerWhere ? { where: activityOwnerWhere as any } : {}),
                 include: {
                     investment: true,
                     platform: true,
@@ -93,7 +120,38 @@ export async function GET(request: NextRequest) {
             typeof prismaAnyInit.accountType?.findMany === 'function'
                 ? prismaAnyInit.accountType.findMany()
                 : Promise.resolve([]),
+            typeof prismaAnyInit.account?.findMany === 'function'
+                ? prismaAnyInit.account.findMany({
+                      ...(accountOwnerWhere ? { where: accountOwnerWhere } : {}),
+                      include: {
+                          platform: true,
+                          ownerships: { select: { ownerId: true, ownershipPercent: true } },
+                      },
+                  })
+                : Promise.resolve([]),
         ]);
+        const allActivities = filterActivitiesByOwnerScope(rawAllActivities, scope);
+        const scopedCashAccounts = (Array.isArray(rawAllAccounts) ? rawAllAccounts : []).filter(
+            (acc) =>
+                (scope.unrestricted || assertAccountAccess(acc, scope, 'READ')) &&
+                (accountTypes.length === 0 || (acc.type ? accountTypes.includes(acc.type) : false))
+        );
+        const includeCashForFilter =
+            investmentTypes.length === 0 || investmentTypes.some((t) => t.toUpperCase() === 'CASH');
+        const cashMap = includeCashForFilter
+            ? computeAccountCashBalances(scopedCashAccounts, allActivities)
+            : new Map();
+        const cashKeyPart = Array.from(cashMap.values())
+            .filter((e) => e.tracked)
+            .map((e) => {
+                const sortedBalances = Object.entries(e.balancesByCurrency)
+                    .sort(([a], [b]) => a.localeCompare(b))
+                    .map(([cur, amt]) => `${cur}:${(Number(amt) || 0).toFixed(4)}`)
+                    .join(',');
+                return `${e.accountId}:${e.anchorDate || ''}:${sortedBalances}`;
+            })
+            .sort()
+            .join('|');
         const taxStatusMap = buildTaxStatusMap(Array.isArray(configuredAccountTypes) ? configuredAccountTypes : []);
 
         const ttlInfo = getEffectivePriceTtlMs();
@@ -108,7 +166,7 @@ export async function GET(request: NextRequest) {
             return t > max ? t : max;
         }, 0);
 
-        const summaryCacheKey = `${targetCurrency}|${investmentTypes.slice().sort().join(',')}|${accountTypes.slice().sort().join(',')}|${includeHoldings}|v${versions.marketDataVersion}_${versions.portfolioMutationVersion}|${allActivities.length}|${latestActTs}`;
+        const summaryCacheKey = `${scope.scopeKey}|${targetCurrency}|${investmentTypes.slice().sort().join(',')}|${accountTypes.slice().sort().join(',')}|${includeHoldings}|v${versions.marketDataVersion}_${versions.portfolioMutationVersion}|${allActivities.length}|${latestActTs}|${cashKeyPart}`;
         if (hasBatchMarketLookup) {
             const cache = getPortfolioSummaryCache();
             const cachedEntry = cache.get(summaryCacheKey);
@@ -349,14 +407,22 @@ export async function GET(request: NextRequest) {
         const nowGlobal = new Date();
         const date1YGlobal = new Date(nowGlobal); date1YGlobal.setFullYear(nowGlobal.getFullYear() - 1);
 
+        const fxWarningSet = new Set<string>();
         const fxToUsdPromiseCache = new Map<string, Promise<number>>();
         const getRateToUSD = (cur: string): Promise<number> => {
             if (!cur || cur === 'USD') return Promise.resolve(1);
             const existing = fxToUsdPromiseCache.get(cur);
             if (existing) return existing;
             const promise = MarketDataService.getExchangeRate(cur, 'USD')
-                .then((r) => (r && r > 0 ? r : 1))
-                .catch(() => 1);
+                .then((r) => {
+                    if (r && r > 0) return r;
+                    fxWarningSet.add(`${cur} -> USD`);
+                    return 1;
+                })
+                .catch(() => {
+                    fxWarningSet.add(`${cur} -> USD`);
+                    return 1;
+                });
             fxToUsdPromiseCache.set(cur, promise);
             return promise;
         };
@@ -700,8 +766,16 @@ export async function GET(request: NextRequest) {
         // 3b. Resolve target currency FX rate and run batched historical trade-date FX + Tax-Lot replay
         let finalRate = 1;
         if (targetCurrency !== 'USD') {
-            const r = await MarketDataService.getExchangeRate('USD', targetCurrency);
-            if (r && r > 0) finalRate = r;
+            try {
+                const r = await MarketDataService.getExchangeRate('USD', targetCurrency);
+                if (r && r > 0) {
+                    finalRate = r;
+                } else {
+                    fxWarningSet.add(`USD -> ${targetCurrency}`);
+                }
+            } catch {
+                fxWarningSet.add(`USD -> ${targetCurrency}`);
+            }
         }
 
         const currencySet = new Set<string>([targetCurrency]);
@@ -711,6 +785,14 @@ export async function GET(request: NextRequest) {
         for (const a of activities) {
             if (a.currency) currencySet.add(String(a.currency).trim().toUpperCase());
             if (a.investment?.currencyCode) currencySet.add(String(a.investment.currencyCode).trim().toUpperCase());
+        }
+        for (const entry of cashMap.values()) {
+            if (!entry.tracked) continue;
+            for (const [cur, amt] of Object.entries(entry.balancesByCurrency)) {
+                if (Math.abs(Number(amt) || 0) > 1e-6) {
+                    currencySet.add(cur.trim().toUpperCase());
+                }
+            }
         }
         const allCurrencies = Array.from(currencySet).filter(Boolean);
 
@@ -1126,6 +1208,83 @@ export async function GET(request: NextRequest) {
             upcomingDividends.forEach(x => x.estimatedAmount *= finalRate);
         }
 
+        const cashSummaryBase = summarizeTrackedCashDisplay(
+            cashMap,
+            (amt, fromCur) => {
+                const cur = (fromCur || 'USD').trim().toUpperCase();
+                if (cur === targetCurrency) return amt;
+                const toUsd = cur === 'USD' ? 1 : (spotFromToUsdByCurrency[cur] || 1);
+                return amt * toUsd * finalRate;
+            }
+        );
+        const marginDebtDisplay = cashSummaryBase.byAccount.reduce(
+            (sum, acc) => (acc.totalDisplay < -0.01 ? sum + Math.abs(acc.totalDisplay) : sum),
+            0
+        );
+        const cashSummary = {
+            ...cashSummaryBase,
+            marginDebtDisplay,
+        };
+
+        // Include tracked net cash in total portfolio value (keeping totalGrowth strictly investment-based)
+        totalValue += cashSummary.totalCashDisplay;
+
+        if (cashSummary.positiveIdleCashDisplay > 0.01) {
+            const cashTypeEntry = allocationByTypeArray.find((x) => x.name === 'Cash');
+            if (cashTypeEntry) {
+                cashTypeEntry.value += cashSummary.positiveIdleCashDisplay;
+            } else {
+                allocationByTypeArray.push({ name: 'Cash', value: cashSummary.positiveIdleCashDisplay });
+            }
+            allocationByTypeArray.sort((a, b) => b.value - a.value);
+        }
+
+        if (cashSummary.byAccount.some((acc) => Math.abs(acc.totalDisplay) > 0.01)) {
+            const scopedAccountById = new Map(scopedCashAccounts.map((acc) => [acc.id, acc]));
+            for (const cashAcc of cashSummary.byAccount) {
+                if (Math.abs(cashAcc.totalDisplay) <= 0.01) continue;
+                const accMeta = scopedAccountById.get(cashAcc.accountId);
+                const platformName = accMeta?.platform?.name || 'Unknown';
+                const accType = accMeta?.type || 'Unassigned';
+                const rawName = accMeta?.name || cashAcc.accountLabel;
+                const resolvedAccName = userMap.get(String(rawName).toLowerCase()) || rawName;
+                const compositeKey = `${resolvedAccName} - ${platformName}`;
+
+                const accEntry = allocationByAccountArray.find((x) => x.name === compositeKey);
+                if (accEntry) {
+                    accEntry.value = Math.max(0, accEntry.value + cashAcc.totalDisplay);
+                } else if (cashAcc.totalDisplay > 0.01) {
+                    allocationByAccountArray.push({
+                        name: compositeKey,
+                        value: cashAcc.totalDisplay,
+                        platformName,
+                    });
+                }
+
+                const platEntry = allocationByPlatformArray.find((x) => x.name === platformName);
+                if (platEntry) {
+                    platEntry.value = Math.max(0, platEntry.value + cashAcc.totalDisplay);
+                } else if (cashAcc.totalDisplay > 0.01) {
+                    allocationByPlatformArray.push({ name: platformName, value: cashAcc.totalDisplay });
+                }
+
+                const typeEntry = allocationByAccountTypeArray.find((x) => x.name === accType);
+                if (typeEntry) {
+                    typeEntry.value = Math.max(0, typeEntry.value + cashAcc.totalDisplay);
+                } else if (cashAcc.totalDisplay > 0.01) {
+                    allocationByAccountTypeArray.push({ name: accType, value: cashAcc.totalDisplay });
+                }
+            }
+
+            // Drop zeroed-out slices after subtracting margin debits so pie charts stay strictly positive
+            for (const arr of [allocationByAccountArray, allocationByPlatformArray, allocationByAccountTypeArray]) {
+                for (let i = arr.length - 1; i >= 0; i--) {
+                    if (arr[i].value <= 0.01) arr.splice(i, 1);
+                }
+                arr.sort((a, b) => b.value - a.value);
+            }
+        }
+
         // Enrich remaining target fields on Constituents without clobbering historical-FX cost basis / realized gain
         constituents.forEach(c => {
             const conversionRate = c.conversionRate ?? (c.currency === targetCurrency ? 1.0 : (c.rateToUSD || 1) * finalRate);
@@ -1237,6 +1396,8 @@ export async function GET(request: NextRequest) {
             localRealizedGain,
             fxRealizedGain,
             negativeAcbGains: taxReplayTarget.negativeAcbGains,
+            cashSummary,
+            fxWarnings: Array.from(fxWarningSet),
             xirr: portfolioXIRR,
             cagr: portfolioCAGR,
             isPortfolioYoungerThan1Y,

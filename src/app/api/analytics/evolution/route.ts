@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/api-auth';
 import { PortfolioAnalytics } from '@/lib/portfolio-analytics';
+import { buildActivityOwnerWhere, resolveAccessibleOwnerScope } from '@/lib/household-scope';
 import { checkDemoRateLimit, readDemoBoundedJson } from '@/lib/demo-mode';
 
 export const dynamic = 'force-dynamic';
@@ -103,6 +104,12 @@ export async function POST(req: Request) {
 
         if (validatedFilters.accountIds.length > 0) {
             where.accountId = { in: validatedFilters.accountIds };
+        }
+
+        const scope = await resolveAccessibleOwnerScope(authResult.auth, prisma);
+        const ownerWhere = buildActivityOwnerWhere(scope);
+        if (ownerWhere) {
+            Object.assign(where, ownerWhere);
         }
 
         const activities = await prisma.activity.findMany({

@@ -36,6 +36,11 @@ export interface AccountForContribution {
     currency: string;
     isActive?: boolean;
     platform?: { name: string } | null;
+    ownerships?: Array<{
+        ownerId: string;
+        ownershipPercent: number;
+        owner?: { id?: string; name?: string | null } | null;
+    }> | null;
 }
 
 export interface OverlappingNextWindowSummary {
@@ -478,68 +483,84 @@ export function computeOwnerContributionUsage(params: {
         usedByYear: Map<number, number>;
     }
 
-    const resolveBucketKeyAndCurrency = (acc: AccountForContribution) => {
+    const resolveOwnerShares = (acc: AccountForContribution): Array<{ shareKey: string; ownerName: string; factor: number }> => {
+        const ownerships = (acc.ownerships || []).filter(
+            (o) => o && o.ownerId && Number.isFinite(Number(o.ownershipPercent)) && Number(o.ownershipPercent) > 0
+        );
+        if (ownerships.length > 0) {
+            return ownerships.map((o) => ({
+                shareKey: o.ownerId,
+                ownerName: o.owner?.name?.trim() || acc.name,
+                factor: Number(o.ownershipPercent) / 100,
+            }));
+        }
+        return [{ shareKey: acc.name, ownerName: acc.name, factor: 1 }];
+    };
+
+    const resolveAccountConfigAndCurr = (acc: AccountForContribution) => {
         const rawCurr = (acc.currency || 'USD').toUpperCase();
         const cfg = lookupAccountTypeConfig(configMap, acc.type, rawCurr);
         const canonicalCurr = cfg ? (cfg.currency || rawCurr).toUpperCase() : rawCurr;
-        return {
-            cfg,
-            canonicalCurr,
-            bucketKey: buildOwnerAccountTypeBucketKey(acc.name, acc.type, canonicalCurr)
-        };
+        return { cfg, canonicalCurr };
     };
 
     const buckets = new Map<string, BucketMeta>();
     for (const acc of activeAccounts) {
-        const { cfg, canonicalCurr, bucketKey } = resolveBucketKeyAndCurrency(acc);
+        const { cfg, canonicalCurr } = resolveAccountConfigAndCurr(acc);
         const taxStatus = cfg
             ? normalizeTaxStatus(cfg.taxStatus, 'TAXABLE')
             : (taxStatusFallback ? taxStatusFallback(acc.type, acc.currency) : 'TAXABLE');
 
-        if (buckets.has(bucketKey)) continue;
+        for (const share of resolveOwnerShares(acc)) {
+            const bucketKey = buildOwnerAccountTypeBucketKey(share.shareKey, acc.type, canonicalCurr);
+            if (buckets.has(bucketKey)) continue;
 
-        const configuredLimits = (cfg?.contributionLimits || []).map((l) => ({
-            taxYear: l.taxYear,
-            limitAmount: Math.max(0, Number(l.limitAmount) || 0),
-            windowStart: toUtcDateKey(l.windowStart),
-            windowEnd: toUtcDateKey(l.windowEnd),
-            isStaleLimit: false
-        })).filter((l) => l.windowStart && l.windowEnd && l.windowStart <= l.windowEnd)
-            .sort((a, b) => a.taxYear - b.taxYear || a.windowEnd.localeCompare(b.windowEnd));
+            const configuredLimits = (cfg?.contributionLimits || []).map((l) => ({
+                taxYear: l.taxYear,
+                limitAmount: Math.max(0, Number(l.limitAmount) || 0),
+                windowStart: toUtcDateKey(l.windowStart),
+                windowEnd: toUtcDateKey(l.windowEnd),
+                isStaleLimit: false
+            })).filter((l) => l.windowStart && l.windowEnd && l.windowStart <= l.windowEnd)
+                .sort((a, b) => a.taxYear - b.taxYear || a.windowEnd.localeCompare(b.windowEnd));
 
-        const activeWindows = resolveActiveWindows(cfg?.contributionLimits, asOfKey);
+            const activeWindows = resolveActiveWindows(cfg?.contributionLimits, asOfKey);
 
-        // Merge any projected stale window into the list we track usage against
-        const allWindows = [...configuredLimits];
-        for (const aw of activeWindows) {
-            if (aw.isStaleLimit && !allWindows.some((w) => w.taxYear === aw.taxYear)) {
-                allWindows.push(aw);
+            // Merge any projected stale window into the list we track usage against
+            const allWindows = [...configuredLimits];
+            for (const aw of activeWindows) {
+                if (aw.isStaleLimit && !allWindows.some((w) => w.taxYear === aw.taxYear)) {
+                    allWindows.push(aw);
+                }
             }
-        }
-        allWindows.sort((a, b) => a.taxYear - b.taxYear || a.windowEnd.localeCompare(b.windowEnd));
+            allWindows.sort((a, b) => a.taxYear - b.taxYear || a.windowEnd.localeCompare(b.windowEnd));
 
-        buckets.set(bucketKey, {
-            bucketKey,
-            ownerName: acc.name,
-            accountType: acc.type,
-            accountCurrency: canonicalCurr,
-            taxStatus,
-            windows: allWindows,
-            activeWindows,
-            usedByYear: new Map<number, number>()
-        });
+            buckets.set(bucketKey, {
+                bucketKey,
+                ownerName: share.ownerName,
+                accountType: acc.type,
+                accountCurrency: canonicalCurr,
+                taxStatus,
+                windows: allWindows,
+                activeWindows,
+                usedByYear: new Map<number, number>()
+            });
+        }
     }
 
-    // Track per-account internal pools strictly in the bucket's canonical currency
-    const dividendPoolByAccount = new Map<string, number>();
-    const sellPoolByAccount = new Map<string, number>();
+    // Track per-(accountId, ownerShare) internal pools strictly in the bucket's canonical currency
+    const dividendPoolByShare = new Map<string, number>();
+    const sellPoolByShare = new Map<string, number>();
 
-    // Only sort activities belonging to active accounts that have a configured limit window
+    // Only sort activities belonging to active accounts that have at least one owner share with an active limit window
     const trackedAccountIds = new Set<string>();
     for (const acc of activeAccounts) {
-        const { bucketKey } = resolveBucketKeyAndCurrency(acc);
-        const bucket = buckets.get(bucketKey);
-        if (bucket && bucket.activeWindows.length > 0) {
+        const { canonicalCurr } = resolveAccountConfigAndCurr(acc);
+        const hasTrackedShare = resolveOwnerShares(acc).some((share) => {
+            const bucket = buckets.get(buildOwnerAccountTypeBucketKey(share.shareKey, acc.type, canonicalCurr));
+            return Boolean(bucket && bucket.activeWindows.length > 0);
+        });
+        if (hasTrackedShare) {
             trackedAccountIds.add(acc.id);
         }
     }
@@ -591,9 +612,7 @@ export function computeOwnerContributionUsage(params: {
     for (const { activity: a, dateKey } of relevantActivities) {
         const account = accountById.get(a.accountId!);
         if (!account) continue;
-        const { canonicalCurr, bucketKey } = resolveBucketKeyAndCurrency(account);
-        const bucket = buckets.get(bucketKey);
-        if (!bucket) continue;
+        const { canonicalCurr } = resolveAccountConfigAndCurr(account);
 
         const txType = (a.type || '').toUpperCase();
         const txCurrency = (
@@ -607,70 +626,83 @@ export function computeOwnerContributionUsage(params: {
         const price = Math.max(0, Number(a.price) || 0);
         const fee = Math.max(0, Number(a.fee) || 0);
 
-        if (txType === 'DIVIDEND' || txType === 'INTEREST') {
-            const net = Math.max(0, absQty * price - fee);
-            const nativeAmt = safeConvert(net, txCurrency, canonicalCurr);
-            dividendPoolByAccount.set(account.id, (dividendPoolByAccount.get(account.id) || 0) + nativeAmt);
-        } else if (txType === 'SELL' || txType === 'REMOVE') {
-            const net = Math.max(0, absQty * price - fee);
-            const nativeAmt = safeConvert(net, txCurrency, canonicalCurr);
-            sellPoolByAccount.set(account.id, (sellPoolByAccount.get(account.id) || 0) + nativeAmt);
-        } else if (txType === 'DRIP') {
-            const gross = absQty * price + fee;
-            const nativeAmt = safeConvert(gross, txCurrency, canonicalCurr);
-            const divPool = dividendPoolByAccount.get(account.id) || 0;
-            dividendPoolByAccount.set(account.id, Math.max(0, divPool - nativeAmt));
-        } else if (txType === 'DEPOSIT') {
-            // Standalone cash/asset deposit counts as external contribution
-            const gross = absQty * price + fee;
-            const nativeAmt = safeConvert(gross, txCurrency, canonicalCurr);
-            attributeExternalContribution(bucket, dateKey, nativeAmt);
-        } else if (txType === 'BUY' || txType === 'ADD') {
-            const gross = absQty * price + fee;
-            let remaining = safeConvert(gross, txCurrency, canonicalCurr);
+        for (const share of resolveOwnerShares(account)) {
+            const bucketKey = buildOwnerAccountTypeBucketKey(share.shareKey, account.type, canonicalCurr);
+            const bucket = buckets.get(bucketKey);
+            if (!bucket) continue;
+            const poolKey = `${account.id}::${share.shareKey}`;
+            const factor = share.factor;
 
-            const divPool = dividendPoolByAccount.get(account.id) || 0;
-            const usedDiv = Math.min(remaining, divPool);
-            if (usedDiv > 0) {
-                dividendPoolByAccount.set(account.id, divPool - usedDiv);
-                remaining -= usedDiv;
-            }
+            if (txType === 'DIVIDEND' || txType === 'INTEREST') {
+                const net = Math.max(0, absQty * price - fee) * factor;
+                const nativeAmt = safeConvert(net, txCurrency, canonicalCurr);
+                dividendPoolByShare.set(poolKey, (dividendPoolByShare.get(poolKey) || 0) + nativeAmt);
+            } else if (txType === 'TAX_WITHHELD' || txType === 'ACCOUNT_FEE') {
+                const debit = (absQty * price + fee) * factor;
+                const nativeAmt = safeConvert(debit, txCurrency, canonicalCurr);
+                const divPool = dividendPoolByShare.get(poolKey) || 0;
+                dividendPoolByShare.set(poolKey, Math.max(0, divPool - nativeAmt));
+            } else if (txType === 'SELL' || txType === 'REMOVE') {
+                const net = Math.max(0, absQty * price - fee) * factor;
+                const nativeAmt = safeConvert(net, txCurrency, canonicalCurr);
+                sellPoolByShare.set(poolKey, (sellPoolByShare.get(poolKey) || 0) + nativeAmt);
+            } else if (txType === 'DRIP') {
+                const gross = (absQty * price + fee) * factor;
+                const nativeAmt = safeConvert(gross, txCurrency, canonicalCurr);
+                const divPool = dividendPoolByShare.get(poolKey) || 0;
+                dividendPoolByShare.set(poolKey, Math.max(0, divPool - nativeAmt));
+            } else if (txType === 'DEPOSIT') {
+                // Standalone cash/asset deposit counts as external contribution
+                const gross = (absQty * price + fee) * factor;
+                const nativeAmt = safeConvert(gross, txCurrency, canonicalCurr);
+                attributeExternalContribution(bucket, dateKey, nativeAmt);
+            } else if (txType === 'BUY' || txType === 'ADD') {
+                const gross = (absQty * price + fee) * factor;
+                let remaining = safeConvert(gross, txCurrency, canonicalCurr);
 
-            if (remaining > VALUE_EPSILON) {
-                const sellPool = sellPoolByAccount.get(account.id) || 0;
-                const usedSell = Math.min(remaining, sellPool);
-                if (usedSell > 0) {
-                    sellPoolByAccount.set(account.id, sellPool - usedSell);
-                    remaining -= usedSell;
+                const divPool = dividendPoolByShare.get(poolKey) || 0;
+                const usedDiv = Math.min(remaining, divPool);
+                if (usedDiv > 0) {
+                    dividendPoolByShare.set(poolKey, divPool - usedDiv);
+                    remaining -= usedDiv;
+                }
+
+                if (remaining > VALUE_EPSILON) {
+                    const sellPool = sellPoolByShare.get(poolKey) || 0;
+                    const usedSell = Math.min(remaining, sellPool);
+                    if (usedSell > 0) {
+                        sellPoolByShare.set(poolKey, sellPool - usedSell);
+                        remaining -= usedSell;
+                    }
+                }
+
+                if (remaining > VALUE_EPSILON) {
+                    attributeExternalContribution(bucket, dateKey, remaining);
+                }
+            } else if (txType === 'WITHDRAWAL' || txType === 'TRANSFER_OUT') {
+                // Drain internal dividend/sell cash pools when funds leave the account
+                // so withdrawn prior-year proceeds cannot shield future external buys.
+                // Does NOT restore current-year contribution room.
+                const outflow = Math.max(0, absQty * price - fee) * factor;
+                let remainingOut = safeConvert(outflow, txCurrency, canonicalCurr);
+
+                const divPool = dividendPoolByShare.get(poolKey) || 0;
+                const drainDiv = Math.min(remainingOut, divPool);
+                if (drainDiv > 0) {
+                    dividendPoolByShare.set(poolKey, divPool - drainDiv);
+                    remainingOut -= drainDiv;
+                }
+
+                if (remainingOut > VALUE_EPSILON) {
+                    const sellPool = sellPoolByShare.get(poolKey) || 0;
+                    const drainSell = Math.min(remainingOut, sellPool);
+                    if (drainSell > 0) {
+                        sellPoolByShare.set(poolKey, sellPool - drainSell);
+                    }
                 }
             }
-
-            if (remaining > VALUE_EPSILON) {
-                attributeExternalContribution(bucket, dateKey, remaining);
-            }
-        } else if (txType === 'WITHDRAWAL' || txType === 'TRANSFER_OUT') {
-            // Drain internal dividend/sell cash pools when funds leave the account
-            // so withdrawn prior-year proceeds cannot shield future external buys.
-            // Does NOT restore current-year contribution room.
-            const outflow = Math.max(0, absQty * price - fee);
-            let remainingOut = safeConvert(outflow, txCurrency, canonicalCurr);
-
-            const divPool = dividendPoolByAccount.get(account.id) || 0;
-            const drainDiv = Math.min(remainingOut, divPool);
-            if (drainDiv > 0) {
-                dividendPoolByAccount.set(account.id, divPool - drainDiv);
-                remainingOut -= drainDiv;
-            }
-
-            if (remainingOut > VALUE_EPSILON) {
-                const sellPool = sellPoolByAccount.get(account.id) || 0;
-                const drainSell = Math.min(remainingOut, sellPool);
-                if (drainSell > 0) {
-                    sellPoolByAccount.set(account.id, sellPool - drainSell);
-                }
-            }
+            // TRANSFER_IN, STOCK_SPLIT, SPLIT do not add or restore contribution room.
         }
-        // TRANSFER_IN, STOCK_SPLIT, SPLIT do not add or restore contribution room.
     }
 
     const summaries: OwnerAccountTypeRoomSummary[] = [];

@@ -6,7 +6,15 @@ import { useSession } from 'next-auth/react';
 import { SUPPORTED_CURRENCIES } from '@/lib/currencies';
 import { emitLiveSyncEvent } from '@/lib/live-sync';
 import { CollapsibleBanner } from '@/components/MotionPrimitives';
-import { MdAccountBalance, MdAdd, MdClose, MdStorefront } from 'react-icons/md';
+import { useModalBehavior } from '@/hooks/useModalBehavior';
+import {
+    MdAccountBalance,
+    MdAccountBalanceWallet,
+    MdAdd,
+    MdClose,
+    MdPeople,
+    MdStorefront
+} from 'react-icons/md';
 import { buildTaxStatusMap, type TaxStatus } from '@/lib/contribution-limits';
 import { classifyAccountTaxStatus, getTaxStatusLabel } from '@/lib/rebalance-extensions';
 
@@ -14,6 +22,29 @@ interface UserRecord {
     id: string;
     username: string;
     name?: string | null;
+}
+
+interface OwnerRecord {
+    id: string;
+    name: string;
+    slug: string;
+    taxJurisdiction: string;
+    costBasisMethod: string;
+    color?: string | null;
+    isDefault?: boolean;
+    _count?: { accounts: number };
+}
+
+interface AccountOwnershipRecord {
+    ownerId: string;
+    ownershipPercent: number;
+    owner?: {
+        id: string;
+        name: string;
+        color?: string | null;
+        taxJurisdiction?: string;
+        costBasisMethod?: string;
+    };
 }
 
 interface PlatformRecord {
@@ -33,11 +64,22 @@ interface AccountTypeRecord {
 interface AccountRecord {
     id: string;
     name: string;
+    displayName?: string | null;
     type: string;
     currency: string;
     platformId?: string;
     platform: { id?: string; name: string };
     isActive?: boolean;
+    cashTrackingMode?: 'HOLDINGS_ONLY' | 'CASH_TRACKED' | string;
+    cashAnchorDate?: string | null;
+    cashAnchorBalances?: Record<string, number> | null;
+    costBasisMethodOverride?: string | null;
+    ownerships?: AccountOwnershipRecord[];
+}
+
+interface OwnerSplitDraft {
+    ownerId: string;
+    ownershipPercent: string;
 }
 
 interface SessionUser {
@@ -46,18 +88,97 @@ interface SessionUser {
 
 type AccountStatusFilter = 'ALL' | 'ACTIVE' | 'INACTIVE';
 
+const JURISDICTION_OPTIONS = [
+    { value: 'CA', label: 'CA (Canada)' },
+    { value: 'US', label: 'US (United States)' },
+    { value: 'IN', label: 'IN (India)' },
+] as const;
+
+const COST_BASIS_OPTIONS = [
+    { value: 'CRA_ACB', label: 'CRA ACB (Pooled)' },
+    { value: 'FIFO', label: 'FIFO' },
+    { value: 'HIFO', label: 'HIFO' },
+    { value: 'LIFO', label: 'LIFO' },
+    { value: 'SPEC_ID', label: 'Specific ID' },
+    { value: 'INDIA_FIFO', label: 'India FIFO' },
+] as const;
+
+function defaultMethodForJurisdiction(jurisdiction: string): string {
+    if (jurisdiction === 'US') return 'FIFO';
+    if (jurisdiction === 'IN') return 'INDIA_FIFO';
+    return 'CRA_ACB';
+}
+
+function getJurisdictionBadge(jurisdiction: string): string {
+    if (jurisdiction === 'US') return 'US';
+    if (jurisdiction === 'IN') return 'IN';
+    return 'CA';
+}
+
+function sumSplitDrafts(drafts: OwnerSplitDraft[]): number {
+    return drafts.reduce((sum, d) => {
+        const val = Number(d.ownershipPercent);
+        return sum + (Number.isFinite(val) ? val : 0);
+    }, 0);
+}
+
+function buildSplitsPayload(
+    drafts: OwnerSplitDraft[]
+): { ok: true; payload: Array<{ ownerId: string; ownershipPercent: number }> | undefined } | { ok: false; error: string } {
+    const active = drafts.filter((d) => d.ownerId.trim() !== '');
+    if (active.length === 0) return { ok: true, payload: undefined };
+    const seen = new Set<string>();
+    const out: Array<{ ownerId: string; ownershipPercent: number }> = [];
+    let sum = 0;
+    for (const d of active) {
+        const pct = Number(d.ownershipPercent);
+        if (seen.has(d.ownerId)) {
+            return { ok: false, error: 'Each beneficial owner can only appear once per account.' };
+        }
+        if (!Number.isFinite(pct) || pct <= 0 || pct > 100) {
+            return { ok: false, error: 'Each owner split percentage must be between 0.01% and 100%.' };
+        }
+        seen.add(d.ownerId);
+        sum += pct;
+        out.push({ ownerId: d.ownerId, ownershipPercent: pct });
+    }
+    if (Math.abs(sum - 100) > 0.01) {
+        return { ok: false, error: `Owner split percentages must sum to 100% (currently ${sum.toFixed(2)}%).` };
+    }
+    return { ok: true, payload: out };
+}
+
 export default function AccountsSettingsPage() {
     const [accounts, setAccounts] = useState<AccountRecord[]>([]);
     const [platforms, setPlatforms] = useState<PlatformRecord[]>([]);
     const [accountTypes, setAccountTypes] = useState<AccountTypeRecord[]>([]);
     const [users, setUsers] = useState<UserRecord[]>([]);
+    const [owners, setOwners] = useState<OwnerRecord[]>([]);
 
+    // Household Owner CRUD state
+    const [newOwnerName, setNewOwnerName] = useState('');
+    const [newOwnerJurisdiction, setNewOwnerJurisdiction] = useState('CA');
+    const [newOwnerMethod, setNewOwnerMethod] = useState('CRA_ACB');
+    const [newOwnerColor, setNewOwnerColor] = useState('#3b82f6');
+    const [editingOwnerId, setEditingOwnerId] = useState<string | null>(null);
+    const [editOwnerData, setEditOwnerData] = useState({
+        name: '',
+        taxJurisdiction: 'CA',
+        costBasisMethod: 'CRA_ACB',
+        color: '#3b82f6',
+    });
+
+    // Add account state
     const [newAccountName, setNewAccountName] = useState('');
+    const [newAccountDisplayName, setNewAccountDisplayName] = useState('');
     const [isCustomNewAccountName, setIsCustomNewAccountName] = useState(false);
     const [customNewAccountInput, setCustomNewAccountInput] = useState('');
     const [newAccountType, setNewAccountType] = useState('');
     const [newAccountCurrency, setNewAccountCurrency] = useState('USD');
     const [selectedPlatformId, setSelectedPlatformId] = useState('');
+    const [newAccountCashMode, setNewAccountCashMode] = useState<'HOLDINGS_ONLY' | 'CASH_TRACKED'>('HOLDINGS_ONLY');
+    const [newAccountMethodOverride, setNewAccountMethodOverride] = useState('');
+    const [newAccountSplits, setNewAccountSplits] = useState<OwnerSplitDraft[]>([]);
 
     const [newPlatformName, setNewPlatformName] = useState('');
     const [newPlatformCurrency, setNewPlatformCurrency] = useState('USD');
@@ -71,18 +192,34 @@ export default function AccountsSettingsPage() {
     const [editingAccountId, setEditingAccountId] = useState<string | null>(null);
     const [editAccountData, setEditAccountData] = useState<{
         name: string;
+        displayName: string;
         type: string;
         currency: string;
         platformId: string;
         isActive: boolean;
+        cashTrackingMode: 'HOLDINGS_ONLY' | 'CASH_TRACKED';
+        costBasisMethodOverride: string;
+        splits: OwnerSplitDraft[];
     }>({
         name: '',
+        displayName: '',
         type: '',
         currency: 'USD',
         platformId: '',
-        isActive: true
+        isActive: true,
+        cashTrackingMode: 'HOLDINGS_ONLY',
+        costBasisMethodOverride: '',
+        splits: [],
     });
     const [isCustomEditAccountName, setIsCustomEditAccountName] = useState(false);
+    const [editAccountInitialSplitCount, setEditAccountInitialSplitCount] = useState(0);
+
+    // Cash Balance Snapshot Modal state
+    const [snapshotAccount, setSnapshotAccount] = useState<AccountRecord | null>(null);
+    const [snapshotDate, setSnapshotDate] = useState('');
+    const [snapshotEntries, setSnapshotEntries] = useState<Array<{ currency: string; amount: string }>>([]);
+    const [snapshotError, setSnapshotError] = useState<string | null>(null);
+    const [isSavingSnapshot, setIsSavingSnapshot] = useState(false);
 
     const [customOptions, setCustomOptions] = useState<string[]>([]);
     const [statusFilter, setStatusFilter] = useState<AccountStatusFilter>('ALL');
@@ -92,13 +229,27 @@ export default function AccountsSettingsPage() {
     const { data: session } = useSession();
     const role = (session?.user as SessionUser | undefined)?.role || 'VIEWER';
 
+    const closeSnapshotModal = useCallback(() => {
+        if (!isSavingSnapshot) {
+            setSnapshotAccount(null);
+            setSnapshotError(null);
+        }
+    }, [isSavingSnapshot]);
+
+    const { handleOverlayPointerDown, handleOverlayPointerUp } = useModalBehavior({
+        isOpen: Boolean(snapshotAccount),
+        onClose: closeSnapshotModal,
+        disabled: isSavingSnapshot,
+    });
+
     const loadAllData = useCallback(async (signal?: AbortSignal) => {
         try {
-            const [accRes, platRes, typeRes, userRes] = await Promise.all([
+            const [accRes, platRes, typeRes, userRes, ownerRes] = await Promise.all([
                 fetch('/api/accounts?includeInactive=true', { signal, cache: 'no-store' }),
                 fetch('/api/platforms', { signal, cache: 'no-store' }),
                 fetch('/api/settings/account-types', { signal, cache: 'no-store' }),
-                fetch('/api/users', { signal, cache: 'no-store' }).catch(() => null)
+                fetch('/api/users', { signal, cache: 'no-store' }).catch(() => null),
+                fetch('/api/owners', { signal, cache: 'no-store' }).catch(() => null),
             ]);
 
             if (signal?.aborted) return;
@@ -119,6 +270,10 @@ export default function AccountsSettingsPage() {
                 const data = await userRes.json();
                 if (Array.isArray(data)) setUsers(data);
             }
+            if (ownerRes && ownerRes.ok) {
+                const data = await ownerRes.json();
+                if (Array.isArray(data)) setOwners(data);
+            }
         } catch (err) {
             if (err instanceof DOMException && err.name === 'AbortError') return;
             console.error('Failed to load accounts settings data', err);
@@ -133,6 +288,94 @@ export default function AccountsSettingsPage() {
         run();
         return () => controller.abort();
     }, [loadAllData]);
+
+    const handleAddOwner = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!newOwnerName.trim()) {
+            setErrorBanner('Owner name is required.');
+            return;
+        }
+        setErrorBanner(null);
+        setSuccessBanner(null);
+        try {
+            const res = await fetch('/api/owners', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    name: newOwnerName.trim(),
+                    taxJurisdiction: newOwnerJurisdiction,
+                    costBasisMethod: newOwnerMethod,
+                    color: newOwnerColor,
+                }),
+            });
+            if (res.ok) {
+                setSuccessBanner(`Owner "${newOwnerName.trim()}" added.`);
+                setNewOwnerName('');
+                await loadAllData();
+                emitLiveSyncEvent('PORTFOLIO_UPDATED', { reason: 'owner-created' });
+            } else {
+                const err = await res.json().catch(() => ({}));
+                setErrorBanner(err.error || 'Failed to add owner.');
+            }
+        } catch (error) {
+            console.error('Failed to add owner', error);
+            setErrorBanner('Network error while adding owner.');
+        }
+    };
+
+    const handleUpdateOwner = async () => {
+        if (!editingOwnerId) return;
+        if (!editOwnerData.name.trim()) {
+            setErrorBanner('Owner name is required.');
+            return;
+        }
+        setErrorBanner(null);
+        setSuccessBanner(null);
+        try {
+            const res = await fetch(`/api/owners/${editingOwnerId}`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    name: editOwnerData.name.trim(),
+                    taxJurisdiction: editOwnerData.taxJurisdiction,
+                    costBasisMethod: editOwnerData.costBasisMethod,
+                    color: editOwnerData.color,
+                }),
+            });
+            if (res.ok) {
+                setEditingOwnerId(null);
+                setSuccessBanner('Owner updated.');
+                await loadAllData();
+                emitLiveSyncEvent('PORTFOLIO_UPDATED', { reason: 'owner-updated' });
+            } else {
+                const err = await res.json().catch(() => ({}));
+                setErrorBanner(err.error || 'Failed to update owner.');
+            }
+        } catch (error) {
+            console.error('Failed to update owner', error);
+            setErrorBanner('Network error while updating owner.');
+        }
+    };
+
+    const handleDeleteOwner = async (id: string) => {
+        if (!confirm('Delete this household owner? Owners linked to accounts cannot be deleted.')) return;
+        setErrorBanner(null);
+        setSuccessBanner(null);
+        try {
+            const res = await fetch(`/api/owners/${id}`, { method: 'DELETE' });
+            if (res.ok) {
+                setSuccessBanner('Owner deleted.');
+                await loadAllData();
+                emitLiveSyncEvent('PORTFOLIO_UPDATED', { reason: 'owner-deleted' });
+            } else {
+                const err = await res.json().catch(() => ({}));
+                setErrorBanner(err.error || 'Failed to delete owner.');
+            }
+        } catch (error) {
+            console.error('Failed to delete owner', error);
+            setErrorBanner('Network error while deleting owner.');
+        }
+    };
 
     const handleAddPlatform = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -211,8 +454,13 @@ export default function AccountsSettingsPage() {
     const handleAddAccount = async (e: React.FormEvent) => {
         e.preventDefault();
         const resolvedName = (isCustomNewAccountName ? customNewAccountInput : newAccountName).trim();
-        if (!resolvedName || !selectedPlatformId) {
-            setErrorBanner('Please select an account owner (or custom name) and platform.');
+        if (!resolvedName || !selectedPlatformId || !newAccountType) {
+            setErrorBanner('Please select an account name, account type, and platform.');
+            return;
+        }
+        const splitResult = buildSplitsPayload(newAccountSplits);
+        if (!splitResult.ok) {
+            setErrorBanner(splitResult.error);
             return;
         }
         setErrorBanner(null);
@@ -224,9 +472,13 @@ export default function AccountsSettingsPage() {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     name: resolvedName,
+                    displayName: newAccountDisplayName.trim() || null,
                     type: newAccountType,
                     platformId: selectedPlatformId,
-                    currency: newAccountCurrency
+                    currency: newAccountCurrency,
+                    cashTrackingMode: newAccountCashMode,
+                    costBasisMethodOverride: newAccountMethodOverride || null,
+                    ...(splitResult.payload ? { owners: splitResult.payload } : {}),
                 })
             });
             if (res.ok) {
@@ -234,9 +486,13 @@ export default function AccountsSettingsPage() {
                     setCustomOptions((prev) => [...prev, resolvedName]);
                 }
                 setNewAccountName('');
+                setNewAccountDisplayName('');
                 setCustomNewAccountInput('');
                 setIsCustomNewAccountName(false);
                 setSelectedPlatformId('');
+                setNewAccountCashMode('HOLDINGS_ONLY');
+                setNewAccountMethodOverride('');
+                setNewAccountSplits([]);
                 setSuccessBanner(`Account "${resolvedName}" created.`);
                 await loadAllData();
                 emitLiveSyncEvent('PORTFOLIO_UPDATED', { reason: 'account-created' });
@@ -255,35 +511,72 @@ export default function AccountsSettingsPage() {
         if (!isUser && !customOptions.includes(account.name)) {
             setCustomOptions((prev) => [...prev, account.name]);
         }
+        const initialSplits = (account.ownerships || []).map((o) => ({
+            ownerId: o.ownerId,
+            ownershipPercent: String(o.ownershipPercent),
+        }));
         setEditingAccountId(account.id);
         setIsCustomEditAccountName(false);
+        setEditAccountInitialSplitCount(initialSplits.length);
         setEditAccountData({
             name: account.name,
+            displayName: account.displayName || '',
             type: account.type,
             currency: account.currency,
             platformId: account.platformId || account.platform?.id || '',
-            isActive: account.isActive !== false
+            isActive: account.isActive !== false,
+            cashTrackingMode: account.cashTrackingMode === 'CASH_TRACKED' ? 'CASH_TRACKED' : 'HOLDINGS_ONLY',
+            costBasisMethodOverride: account.costBasisMethodOverride || '',
+            splits: initialSplits,
         });
     };
 
     const handleUpdateAccount = async () => {
-        if (!editingAccountId || !editAccountData.name.trim()) return;
+        if (!editingAccountId) return;
+        if (!editAccountData.name.trim()) {
+            setErrorBanner('Account owner key / name is required.');
+            return;
+        }
+        if (!editAccountData.type || !editAccountData.platformId) {
+            setErrorBanner('Please select an account type and platform.');
+            return;
+        }
+        const splitResult = buildSplitsPayload(editAccountData.splits);
+        if (!splitResult.ok) {
+            setErrorBanner(splitResult.error);
+            return;
+        }
+        const clearingAllOwners = editAccountInitialSplitCount > 0 && !splitResult.payload;
+        if (clearingAllOwners && role !== 'ADMIN') {
+            setErrorBanner('Restricted editors cannot remove all beneficial owners from an account.');
+            return;
+        }
         setErrorBanner(null);
+        setSuccessBanner(null);
         try {
             const res = await fetch(`/api/accounts/${editingAccountId}`, {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     name: editAccountData.name.trim(),
+                    displayName: editAccountData.displayName.trim() || null,
                     type: editAccountData.type,
                     platformId: editAccountData.platformId,
                     currency: editAccountData.currency,
-                    isActive: editAccountData.isActive
+                    isActive: editAccountData.isActive,
+                    cashTrackingMode: editAccountData.cashTrackingMode,
+                    costBasisMethodOverride: editAccountData.costBasisMethodOverride || null,
+                    ...(splitResult.payload
+                        ? { owners: splitResult.payload }
+                        : clearingAllOwners
+                          ? { owners: [] }
+                          : {}),
                 })
             });
             if (res.ok) {
                 setEditingAccountId(null);
                 setIsCustomEditAccountName(false);
+                setEditAccountInitialSplitCount(0);
                 setSuccessBanner('Account updated.');
                 await loadAllData();
                 emitLiveSyncEvent('PORTFOLIO_UPDATED', { reason: 'account-updated' });
@@ -294,6 +587,101 @@ export default function AccountsSettingsPage() {
         } catch (error) {
             console.error('Failed to update account', error);
             setErrorBanner('Network error while updating account.');
+        }
+    };
+
+    const openSnapshotModal = (account: AccountRecord) => {
+        const parsedExisting = account.cashAnchorDate ? new Date(account.cashAnchorDate) : null;
+        const existingDate =
+            parsedExisting && !Number.isNaN(parsedExisting.getTime())
+                ? parsedExisting.toISOString().slice(0, 10)
+                : new Date().toISOString().slice(0, 10);
+        const existingBalances = account.cashAnchorBalances && typeof account.cashAnchorBalances === 'object'
+            ? Object.entries(account.cashAnchorBalances).map(([currency, amount]) => ({
+                  currency,
+                  amount: String(amount),
+              }))
+            : [];
+        setSnapshotError(null);
+        setSnapshotAccount(account);
+        setSnapshotDate(existingDate);
+        setSnapshotEntries(
+            existingBalances.length > 0
+                ? existingBalances
+                : [{ currency: account.currency || 'USD', amount: '0' }]
+        );
+    };
+
+    const handleSaveSnapshot = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!snapshotAccount) return;
+        const platformId = snapshotAccount.platformId || snapshotAccount.platform?.id || '';
+        if (!platformId) {
+            setSnapshotError('Account is missing a valid platform reference.');
+            return;
+        }
+        const balances: Record<string, number> = {};
+        for (const row of snapshotEntries) {
+            const cur = row.currency.trim().toUpperCase();
+            if (!/^[A-Z]{3}$/.test(cur)) {
+                setSnapshotError(`Invalid currency code: ${row.currency || '(empty)'}.`);
+                return;
+            }
+            if (Object.prototype.hasOwnProperty.call(balances, cur)) {
+                setSnapshotError(`Duplicate currency entry for ${cur}. Each currency can only appear once.`);
+                return;
+            }
+            if (row.amount.trim() === '') {
+                setSnapshotError(`Please enter a numeric balance for ${cur}.`);
+                return;
+            }
+            const amt = Number(row.amount);
+            if (!Number.isFinite(amt)) {
+                setSnapshotError(`Invalid cash snapshot amount for ${cur}.`);
+                return;
+            }
+            balances[cur] = amt;
+        }
+        if (Object.keys(balances).length === 0) {
+            setSnapshotError('Provide at least one currency cash balance.');
+            return;
+        }
+
+        setIsSavingSnapshot(true);
+        setSnapshotError(null);
+        setErrorBanner(null);
+        setSuccessBanner(null);
+        try {
+            const res = await fetch(`/api/accounts/${snapshotAccount.id}`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    name: snapshotAccount.name,
+                    displayName: snapshotAccount.displayName || null,
+                    type: snapshotAccount.type,
+                    platformId,
+                    currency: snapshotAccount.currency,
+                    isActive: snapshotAccount.isActive !== false,
+                    cashTrackingMode: 'CASH_TRACKED',
+                    cashAnchorDate: snapshotDate || null,
+                    cashAnchorBalances: balances,
+                }),
+            });
+            if (res.ok) {
+                setSuccessBanner(`Cash snapshot saved and tracking enabled for "${snapshotAccount.displayName || snapshotAccount.name}".`);
+                setSnapshotAccount(null);
+                setSnapshotError(null);
+                await loadAllData();
+                emitLiveSyncEvent('PORTFOLIO_UPDATED', { reason: 'cash-anchor-updated' });
+            } else {
+                const err = await res.json().catch(() => ({}));
+                setSnapshotError(err.error || 'Failed to save cash snapshot.');
+            }
+        } catch (error) {
+            console.error('Failed to save cash snapshot', error);
+            setSnapshotError('Network error while saving cash snapshot.');
+        } finally {
+            setIsSavingSnapshot(false);
         }
     };
 
@@ -344,7 +732,7 @@ export default function AccountsSettingsPage() {
         return (
             <section className={styles.card}>
                 <div className={styles.emptyState}>
-                    Only Admin or Editor accounts can manage platforms and investment accounts.
+                    Only Admin or Editor accounts can manage platforms, household owners, and investment accounts.
                 </div>
             </section>
         );
@@ -357,6 +745,96 @@ export default function AccountsSettingsPage() {
         if (status === 'TAX_FREE') return styles.statusPositive;
         if (status === 'TAX_DEFERRED') return styles.statusInfo;
         return styles.statusWarning;
+    };
+
+    const renderSplitEditor = (
+        drafts: OwnerSplitDraft[],
+        onChange: (next: OwnerSplitDraft[]) => void,
+        idPrefix: string
+    ) => {
+        if (owners.length === 0) return null;
+        const totalPct = sumSplitDrafts(drafts);
+        const isValid = drafts.length === 0 || Math.abs(totalPct - 100) <= 0.01;
+        return (
+            <div className={styles.jointSplitBox}>
+                <div className={styles.jointSplitRow} style={{ justifyContent: 'space-between' }}>
+                    <span className={styles.label}>Beneficial Owners &amp; Joint Split (%)</span>
+                    <button
+                        type="button"
+                        className={styles.cancelButton}
+                        style={{ minHeight: '30px', padding: '0.2rem 0.55rem', fontSize: '0.78rem' }}
+                        onClick={() => {
+                            const unused = owners.find((o) => !drafts.some((d) => d.ownerId === o.id));
+                            if (!unused) return;
+                            onChange([
+                                ...drafts,
+                                {
+                                    ownerId: unused.id,
+                                    ownershipPercent: drafts.length === 0 ? '100' : String(Number(Math.max(0, 100 - totalPct).toFixed(2))),
+                                },
+                            ]);
+                        }}
+                    >
+                        + Add Owner Split
+                    </button>
+                </div>
+                {drafts.length === 0 ? (
+                    <span className={styles.inlineHint}>
+                        Leave empty for legacy single-owner fallback, or assign owners totaling 100% (e.g., 50/50 Joint).
+                    </span>
+                ) : (
+                    <>
+                        {drafts.map((row, idx) => (
+                            <div key={`${idPrefix}-${idx}`} className={styles.jointSplitRow}>
+                                <select
+                                    aria-label={`Owner ${idx + 1}`}
+                                    className={styles.select}
+                                    style={{ flex: '2 1 140px' }}
+                                    value={row.ownerId}
+                                    onChange={(e) => {
+                                        const next = [...drafts];
+                                        next[idx] = { ...row, ownerId: e.target.value };
+                                        onChange(next);
+                                    }}
+                                >
+                                    {owners.map((o) => (
+                                        <option key={o.id} value={o.id}>
+                                            {o.name} ({o.taxJurisdiction})
+                                        </option>
+                                    ))}
+                                </select>
+                                <input
+                                    type="number"
+                                    min={0.01}
+                                    max={100}
+                                    step={0.01}
+                                    aria-label={`Ownership percent for owner ${idx + 1}`}
+                                    className={styles.input}
+                                    style={{ width: '92px' }}
+                                    value={row.ownershipPercent}
+                                    onChange={(e) => {
+                                        const next = [...drafts];
+                                        next[idx] = { ...row, ownershipPercent: e.target.value };
+                                        onChange(next);
+                                    }}
+                                />
+                                <span className={styles.inlineHint}>%</span>
+                                <button
+                                    type="button"
+                                    className={styles.deleteButton}
+                                    onClick={() => onChange(drafts.filter((_, i) => i !== idx))}
+                                >
+                                    Remove
+                                </button>
+                            </div>
+                        ))}
+                        <span className={isValid ? styles.inlineHint : styles.inlineHintError}>
+                            Total allocation: {totalPct.toFixed(2)}% {isValid ? '✓' : '(must equal 100%)'}
+                        </span>
+                    </>
+                )}
+            </div>
+        );
     };
 
     return (
@@ -391,6 +869,9 @@ export default function AccountsSettingsPage() {
 
             <section className={`${styles.card} ${styles.controlBar} ${styles.controlBarCompact}`} aria-label="Accounts summary and filter">
                 <div className={styles.pillGroup}>
+                    <span className={`${styles.statusPill} ${styles.statusNeutral}`}>
+                        {owners.length} Owner{owners.length === 1 ? '' : 's'}
+                    </span>
                     <span className={`${styles.statusPill} ${styles.statusInfo}`}>
                         {platforms.length} Platform{platforms.length === 1 ? '' : 's'}
                     </span>
@@ -421,6 +902,184 @@ export default function AccountsSettingsPage() {
                         </button>
                     ))}
                 </div>
+            </section>
+
+            {/* Household Owners Card */}
+            <section className={styles.card} aria-label="Household owners and tax jurisdictions">
+                <div className={styles.cardHeader}>
+                    <div className={styles.cardTitleGroup}>
+                        <h2 className={styles.cardTitle}>
+                            <MdPeople size={20} aria-hidden="true" />
+                            Household Owners
+                        </h2>
+                        <p className={styles.cardSubheading}>
+                            Define beneficial owners, tax jurisdictions, default cost-basis methods, and badge colors for Joint splits and RBAC scoping.
+                        </p>
+                    </div>
+                    <span className={`${styles.statusPill} ${styles.statusNeutral}`}>
+                        {owners.length} Owner{owners.length === 1 ? '' : 's'}
+                    </span>
+                </div>
+
+                <form onSubmit={handleAddOwner} className={styles.ownerGridForm}>
+                    <div className={styles.field}>
+                        <label htmlFor="newOwnerName" className={styles.label}>Owner Name</label>
+                        <input
+                            id="newOwnerName"
+                            type="text"
+                            value={newOwnerName}
+                            onChange={(e) => setNewOwnerName(e.target.value)}
+                            placeholder="e.g. Alex"
+                            className={styles.input}
+                        />
+                    </div>
+                    <div className={styles.field}>
+                        <label htmlFor="newOwnerJur" className={styles.label}>Jurisdiction</label>
+                        <select
+                            id="newOwnerJur"
+                            value={newOwnerJurisdiction}
+                            onChange={(e) => {
+                                const jur = e.target.value;
+                                setNewOwnerJurisdiction(jur);
+                                setNewOwnerMethod(defaultMethodForJurisdiction(jur));
+                            }}
+                            className={styles.select}
+                        >
+                            {JURISDICTION_OPTIONS.map((j) => (
+                                <option key={j.value} value={j.value}>{j.label}</option>
+                            ))}
+                        </select>
+                    </div>
+                    <div className={styles.field}>
+                        <label htmlFor="newOwnerMethod" className={styles.label}>Cost Basis Method</label>
+                        <select
+                            id="newOwnerMethod"
+                            value={newOwnerMethod}
+                            onChange={(e) => setNewOwnerMethod(e.target.value)}
+                            className={styles.select}
+                        >
+                            {COST_BASIS_OPTIONS.map((m) => (
+                                <option key={m.value} value={m.value}>{m.label}</option>
+                            ))}
+                        </select>
+                    </div>
+                    <div className={styles.field}>
+                        <label htmlFor="newOwnerColor" className={styles.label}>Color</label>
+                        <input
+                            id="newOwnerColor"
+                            type="color"
+                            value={newOwnerColor}
+                            onChange={(e) => setNewOwnerColor(e.target.value)}
+                            className={styles.colorInput}
+                        />
+                    </div>
+                    <button type="submit" className={styles.button}>
+                        <MdAdd size={18} aria-hidden="true" />
+                        Add Owner
+                    </button>
+                </form>
+
+                {owners.length === 0 ? (
+                    <div className={styles.emptyState}>No household owners configured yet.</div>
+                ) : (
+                    <ul className={styles.list}>
+                        {owners.map((owner) => (
+                            <li key={owner.id} className={styles.item}>
+                                {editingOwnerId === owner.id ? (
+                                    <div className={styles.editForm}>
+                                        <input
+                                            value={editOwnerData.name}
+                                            onChange={(e) => setEditOwnerData({ ...editOwnerData, name: e.target.value })}
+                                            aria-label="Edit owner name"
+                                            className={styles.input}
+                                            style={{ flex: '2 1 140px' }}
+                                        />
+                                        <select
+                                            value={editOwnerData.taxJurisdiction}
+                                            onChange={(e) => setEditOwnerData({ ...editOwnerData, taxJurisdiction: e.target.value })}
+                                            aria-label="Edit owner jurisdiction"
+                                            className={styles.select}
+                                            style={{ flex: '1 1 110px' }}
+                                        >
+                                            {JURISDICTION_OPTIONS.map((j) => (
+                                                <option key={j.value} value={j.value}>{j.label}</option>
+                                            ))}
+                                        </select>
+                                        <select
+                                            value={editOwnerData.costBasisMethod}
+                                            onChange={(e) => setEditOwnerData({ ...editOwnerData, costBasisMethod: e.target.value })}
+                                            aria-label="Edit owner cost basis method"
+                                            className={styles.select}
+                                            style={{ flex: '1 1 140px' }}
+                                        >
+                                            {COST_BASIS_OPTIONS.map((m) => (
+                                                <option key={m.value} value={m.value}>{m.label}</option>
+                                            ))}
+                                        </select>
+                                        <input
+                                            type="color"
+                                            value={editOwnerData.color}
+                                            onChange={(e) => setEditOwnerData({ ...editOwnerData, color: e.target.value })}
+                                            aria-label="Edit owner badge color"
+                                            className={styles.colorInput}
+                                            style={{ width: '48px' }}
+                                        />
+                                        <div className={styles.editActions}>
+                                            <button type="button" onClick={handleUpdateOwner} className={styles.saveButton}>Save</button>
+                                            <button type="button" onClick={() => setEditingOwnerId(null)} className={styles.cancelButton}>Cancel</button>
+                                        </div>
+                                    </div>
+                                ) : (
+                                    <>
+                                        <div className={styles.accountInfo}>
+                                            <span className={styles.accountName} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                                                <span
+                                                    className={styles.ownerColorDot}
+                                                    style={{ backgroundColor: owner.color || '#3b82f6' }}
+                                                    aria-hidden="true"
+                                                />
+                                                <span>{owner.name}</span>
+                                                <span className={`${styles.statusPill} ${styles.statusInfo}`}>
+                                                    {getJurisdictionBadge(owner.taxJurisdiction)}
+                                                </span>
+                                                <span className={`${styles.statusPill} ${styles.statusNeutral}`}>
+                                                    {owner.costBasisMethod}
+                                                </span>
+                                            </span>
+                                            <span className={styles.accountMeta}>
+                                                {owner._count?.accounts ?? 0} linked account{(owner._count?.accounts ?? 0) === 1 ? '' : 's'}
+                                            </span>
+                                        </div>
+                                        <div className={styles.itemActions}>
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    setEditingOwnerId(owner.id);
+                                                    setEditOwnerData({
+                                                        name: owner.name,
+                                                        taxJurisdiction: owner.taxJurisdiction,
+                                                        costBasisMethod: owner.costBasisMethod,
+                                                        color: owner.color || '#3b82f6',
+                                                    });
+                                                }}
+                                                className={styles.editButton}
+                                            >
+                                                Edit
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => handleDeleteOwner(owner.id)}
+                                                className={styles.deleteButton}
+                                            >
+                                                Delete
+                                            </button>
+                                        </div>
+                                    </>
+                                )}
+                            </li>
+                        ))}
+                    </ul>
+                )}
             </section>
 
             <div className={styles.accountsGrid}>
@@ -552,7 +1211,7 @@ export default function AccountsSettingsPage() {
                                 Accounts
                             </h2>
                             <p className={styles.cardSubheading}>
-                                Link account owners, tax classifications, and platforms.
+                                Link account owners, Joint splits, opt-in cash ledgers, tax classifications, and platforms.
                             </p>
                         </div>
 
@@ -563,7 +1222,7 @@ export default function AccountsSettingsPage() {
 
                     <form onSubmit={handleAddAccount} className={styles.formColumnWrap}>
                         <div className={styles.field}>
-                            <label htmlFor="newAccountOwner" className={styles.label}>Account Owner</label>
+                            <label htmlFor="newAccountOwner" className={styles.label}>Account Key / Legacy Owner</label>
                             {isCustomNewAccountName ? (
                                 <div className={styles.form} style={{ gap: '0.35rem' }}>
                                     <input
@@ -612,6 +1271,18 @@ export default function AccountsSettingsPage() {
                                     <option value="CUSTOM_TRIGGER">Custom Name...</option>
                                 </select>
                             )}
+                        </div>
+
+                        <div className={styles.field}>
+                            <label htmlFor="newAccountDisplayName" className={styles.label}>Display Name (Optional)</label>
+                            <input
+                                id="newAccountDisplayName"
+                                type="text"
+                                value={newAccountDisplayName}
+                                onChange={(e) => setNewAccountDisplayName(e.target.value)}
+                                placeholder="e.g. Joint Margin CAD"
+                                className={styles.input}
+                            />
                         </div>
 
                         <div className={styles.field}>
@@ -666,6 +1337,36 @@ export default function AccountsSettingsPage() {
                             </select>
                         </div>
 
+                        <div className={styles.field}>
+                            <label htmlFor="newAccountCashMode" className={styles.label}>Cash Ledger Mode</label>
+                            <select
+                                id="newAccountCashMode"
+                                value={newAccountCashMode}
+                                onChange={(e) => setNewAccountCashMode(e.target.value === 'CASH_TRACKED' ? 'CASH_TRACKED' : 'HOLDINGS_ONLY')}
+                                className={styles.select}
+                            >
+                                <option value="HOLDINGS_ONLY">Holdings Only (Default)</option>
+                                <option value="CASH_TRACKED">Track Cash Balance</option>
+                            </select>
+                        </div>
+
+                        <div className={styles.field}>
+                            <label htmlFor="newAccountMethodOverride" className={styles.label}>Cost Basis Override</label>
+                            <select
+                                id="newAccountMethodOverride"
+                                value={newAccountMethodOverride}
+                                onChange={(e) => setNewAccountMethodOverride(e.target.value)}
+                                className={styles.select}
+                            >
+                                <option value="">Inherit Owner Default</option>
+                                {COST_BASIS_OPTIONS.map((m) => (
+                                    <option key={m.value} value={m.value}>{m.label}</option>
+                                ))}
+                            </select>
+                        </div>
+
+                        {renderSplitEditor(newAccountSplits, setNewAccountSplits, 'new-split')}
+
                         <button type="submit" className={styles.button}>
                             <MdAdd size={18} aria-hidden="true" />
                             Add Account
@@ -684,99 +1385,163 @@ export default function AccountsSettingsPage() {
                                     </div>
                                     <ul className={styles.list}>
                                         {groupItems.map((account) => {
-                                            const ownerDisplay = users.find((u) => u.username === account.name)?.name || account.name;
+                                            const fallbackOwnerDisplay = users.find((u) => u.username === account.name)?.name || account.name;
+                                            const titleDisplay = account.displayName || fallbackOwnerDisplay;
+                                            const ownerSplits = account.ownerships || [];
+                                            const isCashTracked = account.cashTrackingMode === 'CASH_TRACKED';
                                             return (
                                                 <li
                                                     key={account.id}
                                                     className={`${styles.item} ${account.isActive === false ? styles.itemInactive : ''}`}
                                                 >
                                                     {editingAccountId === account.id ? (
-                                                        <div className={styles.editForm}>
-                                                            {isCustomEditAccountName ? (
+                                                        <div className={styles.editForm} style={{ flexDirection: 'column', alignItems: 'stretch', gap: '0.65rem' }}>
+                                                            <div className={styles.editForm}>
+                                                                {isCustomEditAccountName ? (
+                                                                    <input
+                                                                        value={editAccountData.name}
+                                                                        onChange={(e) => setEditAccountData({ ...editAccountData, name: e.target.value })}
+                                                                        aria-label="Custom account name"
+                                                                        className={styles.input}
+                                                                        style={{ flex: '2 1 150px' }}
+                                                                    />
+                                                                ) : (
+                                                                    <select
+                                                                        value={editAccountData.name}
+                                                                        onChange={(e) => {
+                                                                            if (e.target.value === 'CUSTOM_TRIGGER') {
+                                                                                setIsCustomEditAccountName(true);
+                                                                            } else {
+                                                                                setEditAccountData({ ...editAccountData, name: e.target.value });
+                                                                            }
+                                                                        }}
+                                                                        aria-label="Account owner"
+                                                                        className={styles.select}
+                                                                        style={{ flex: '2 1 150px' }}
+                                                                    >
+                                                                        <option value="">Select Owner</option>
+                                                                        {users.map((user) => (
+                                                                            <option key={user.id} value={user.username}>
+                                                                                {user.name || user.username}
+                                                                            </option>
+                                                                        ))}
+                                                                        {customOptions.length > 0 && <option disabled>──────────</option>}
+                                                                        {customOptions.map((name) => (
+                                                                            <option key={name} value={name}>{name}</option>
+                                                                        ))}
+                                                                        <option value="CUSTOM_TRIGGER">Custom Name...</option>
+                                                                    </select>
+                                                                )}
+
                                                                 <input
-                                                                    value={editAccountData.name}
-                                                                    onChange={(e) => setEditAccountData({ ...editAccountData, name: e.target.value })}
-                                                                    aria-label="Custom account name"
+                                                                    value={editAccountData.displayName}
+                                                                    onChange={(e) => setEditAccountData({ ...editAccountData, displayName: e.target.value })}
+                                                                    aria-label="Account display name"
+                                                                    placeholder="Display Name (optional)"
                                                                     className={styles.input}
-                                                                    style={{ flex: '2 1 150px' }}
+                                                                    style={{ flex: '2 1 140px' }}
                                                                 />
-                                                            ) : (
+
                                                                 <select
-                                                                    value={editAccountData.name}
+                                                                    value={editAccountData.currency}
                                                                     onChange={(e) => {
-                                                                        if (e.target.value === 'CUSTOM_TRIGGER') {
-                                                                            setIsCustomEditAccountName(true);
-                                                                        } else {
-                                                                            setEditAccountData({ ...editAccountData, name: e.target.value });
-                                                                        }
+                                                                        const nextCurrency = e.target.value;
+                                                                        const matchingType = accountTypes.some(
+                                                                            (t) => t.currency === nextCurrency && t.name === editAccountData.type
+                                                                        );
+                                                                        const matchingPlatform = platforms.find(
+                                                                            (p) => p.id === editAccountData.platformId && p.currency === nextCurrency
+                                                                        );
+                                                                        setEditAccountData({
+                                                                            ...editAccountData,
+                                                                            currency: nextCurrency,
+                                                                            type: matchingType ? editAccountData.type : '',
+                                                                            platformId: matchingPlatform ? editAccountData.platformId : ''
+                                                                        });
                                                                     }}
-                                                                    aria-label="Account owner"
+                                                                    aria-label="Account currency"
                                                                     className={styles.select}
-                                                                    style={{ flex: '2 1 150px' }}
+                                                                    style={{ flex: '1 1 85px' }}
                                                                 >
-                                                                    <option value="">Select Owner</option>
-                                                                    {users.map((user) => (
-                                                                        <option key={user.id} value={user.username}>
-                                                                            {user.name || user.username}
-                                                                        </option>
+                                                                    {SUPPORTED_CURRENCIES.map((c) => (
+                                                                        <option key={c.code} value={c.code}>{c.code}</option>
                                                                     ))}
-                                                                    {customOptions.length > 0 && <option disabled>──────────</option>}
-                                                                    {customOptions.map((name) => (
-                                                                        <option key={name} value={name}>{name}</option>
-                                                                    ))}
-                                                                    <option value="CUSTOM_TRIGGER">Custom Name...</option>
                                                                 </select>
-                                                            )}
 
-                                                            <select
-                                                                value={editAccountData.currency}
-                                                                onChange={(e) => {
-                                                                    const nextCurrency = e.target.value;
-                                                                    const matchingType = accountTypes.some(
-                                                                        (t) => t.currency === nextCurrency && t.name === editAccountData.type
-                                                                    );
-                                                                    const matchingPlatform = platforms.find(
-                                                                        (p) => p.id === editAccountData.platformId && p.currency === nextCurrency
-                                                                    );
-                                                                    setEditAccountData({
-                                                                        ...editAccountData,
-                                                                        currency: nextCurrency,
-                                                                        type: matchingType ? editAccountData.type : '',
-                                                                        platformId: matchingPlatform ? editAccountData.platformId : ''
-                                                                    });
-                                                                }}
-                                                                aria-label="Account currency"
-                                                                className={styles.select}
-                                                                style={{ flex: '1 1 85px' }}
-                                                            >
-                                                                {SUPPORTED_CURRENCIES.map((c) => (
-                                                                    <option key={c.code} value={c.code}>{c.code}</option>
-                                                                ))}
-                                                            </select>
+                                                                <select
+                                                                    value={editAccountData.type}
+                                                                    onChange={(e) => setEditAccountData({ ...editAccountData, type: e.target.value })}
+                                                                    aria-label="Account type"
+                                                                    className={styles.select}
+                                                                    style={{ flex: '1 1 115px' }}
+                                                                >
+                                                                    <option value="">Account Type</option>
+                                                                    {accountTypes
+                                                                        .filter((t) => t.currency === editAccountData.currency)
+                                                                        .map((type) => (
+                                                                            <option key={type.id} value={type.name}>{type.name}</option>
+                                                                        ))}
+                                                                </select>
 
-                                                            <select
-                                                                value={editAccountData.type}
-                                                                onChange={(e) => setEditAccountData({ ...editAccountData, type: e.target.value })}
-                                                                aria-label="Account type"
-                                                                className={styles.select}
-                                                                style={{ flex: '1 1 115px' }}
-                                                            >
-                                                                <option value="">Account Type</option>
-                                                                {accountTypes
-                                                                    .filter((t) => t.currency === editAccountData.currency)
-                                                                    .map((type) => (
-                                                                        <option key={type.id} value={type.name}>{type.name}</option>
+                                                                <select
+                                                                    value={editAccountData.platformId}
+                                                                    onChange={(e) => setEditAccountData({ ...editAccountData, platformId: e.target.value })}
+                                                                    aria-label="Account platform"
+                                                                    className={styles.select}
+                                                                    style={{ flex: '1 1 125px' }}
+                                                                >
+                                                                    <option value="">Platform</option>
+                                                                    {platforms
+                                                                        .filter((p) => p.currency === editAccountData.currency)
+                                                                        .map((p) => (
+                                                                            <option key={p.id} value={p.id}>{p.name}</option>
+                                                                        ))}
+                                                                </select>
+
+                                                                <select
+                                                                    value={editAccountData.cashTrackingMode}
+                                                                    onChange={(e) =>
+                                                                        setEditAccountData({
+                                                                            ...editAccountData,
+                                                                            cashTrackingMode: e.target.value === 'CASH_TRACKED' ? 'CASH_TRACKED' : 'HOLDINGS_ONLY',
+                                                                        })
+                                                                    }
+                                                                    aria-label="Cash ledger mode"
+                                                                    className={styles.select}
+                                                                    style={{ flex: '1 1 145px' }}
+                                                                >
+                                                                    <option value="HOLDINGS_ONLY">Holdings Only</option>
+                                                                    <option value="CASH_TRACKED">Track Cash Balance</option>
+                                                                </select>
+
+                                                                <select
+                                                                    value={editAccountData.costBasisMethodOverride}
+                                                                    onChange={(e) => setEditAccountData({ ...editAccountData, costBasisMethodOverride: e.target.value })}
+                                                                    aria-label="Cost basis method override"
+                                                                    className={styles.select}
+                                                                    style={{ flex: '1 1 145px' }}
+                                                                >
+                                                                    <option value="">Inherit Owner Default</option>
+                                                                    {COST_BASIS_OPTIONS.map((m) => (
+                                                                        <option key={m.value} value={m.value}>{m.label}</option>
                                                                     ))}
-                                                            </select>
+                                                                </select>
 
-                                                            <label className={styles.checkboxWrap}>
-                                                                <input
-                                                                    type="checkbox"
-                                                                    checked={editAccountData.isActive}
-                                                                    onChange={(e) => setEditAccountData({ ...editAccountData, isActive: e.target.checked })}
-                                                                />
-                                                                <span>Active</span>
-                                                            </label>
+                                                                <label className={styles.checkboxWrap}>
+                                                                    <input
+                                                                        type="checkbox"
+                                                                        checked={editAccountData.isActive}
+                                                                        onChange={(e) => setEditAccountData({ ...editAccountData, isActive: e.target.checked })}
+                                                                    />
+                                                                    <span>Active</span>
+                                                                </label>
+                                                            </div>
+
+                                                            {renderSplitEditor(
+                                                                editAccountData.splits,
+                                                                (next) => setEditAccountData({ ...editAccountData, splits: next }),
+                                                                `edit-split-${account.id}`
+                                                            )}
 
                                                             <div className={styles.editActions}>
                                                                 <button type="button" onClick={handleUpdateAccount} className={styles.saveButton}>Save</button>
@@ -795,8 +1560,8 @@ export default function AccountsSettingsPage() {
                                                     ) : (
                                                         <>
                                                             <div className={styles.accountInfo}>
-                                                                <span className={styles.accountName}>
-                                                                    <span>{ownerDisplay}</span>
+                                                                <span className={styles.accountName} style={{ flexWrap: 'wrap' }}>
+                                                                    <span>{titleDisplay}</span>
                                                                     {account.type && (
                                                                         <>
                                                                             <span className={`${styles.statusPill} ${styles.statusInfo}`}>
@@ -812,19 +1577,48 @@ export default function AccountsSettingsPage() {
                                                                             })()}
                                                                         </>
                                                                     )}
+                                                                    {isCashTracked && (
+                                                                        <span className={`${styles.statusPill} ${styles.statusPositive}`}>
+                                                                            Cash Tracked
+                                                                        </span>
+                                                                    )}
+                                                                    {account.costBasisMethodOverride && (
+                                                                        <span className={`${styles.statusPill} ${styles.statusNeutral}`}>
+                                                                            {account.costBasisMethodOverride}
+                                                                        </span>
+                                                                    )}
                                                                     {account.isActive === false && (
                                                                         <span className={`${styles.statusPill} ${styles.statusNegative}`}>
                                                                             Inactive
                                                                         </span>
                                                                     )}
                                                                 </span>
-                                                                <span className={styles.accountMeta}>
+                                                                <span className={styles.accountMeta} style={{ flexWrap: 'wrap' }}>
                                                                     <span>{account.platform?.name || 'No Platform'}</span>
                                                                     <span>&bull;</span>
                                                                     <span>{account.currency}</span>
+                                                                    {ownerSplits.length > 0 && (
+                                                                        <>
+                                                                            <span>&bull;</span>
+                                                                            <span>
+                                                                                {ownerSplits
+                                                                                    .map((o) => `${o.owner?.name || o.ownerId} ${o.ownershipPercent}%`)
+                                                                                    .join(' / ')}
+                                                                            </span>
+                                                                        </>
+                                                                    )}
                                                                 </span>
                                                             </div>
                                                             <div className={styles.itemActions}>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => openSnapshotModal(account)}
+                                                                    className={styles.editButton}
+                                                                    title="Set current cash balance snapshot and enable Cash Ledger tracking"
+                                                                >
+                                                                    <MdAccountBalanceWallet size={15} aria-hidden="true" style={{ marginRight: '0.25rem' }} />
+                                                                    Cash Snapshot
+                                                                </button>
                                                                 <button
                                                                     type="button"
                                                                     onClick={() => {
@@ -855,6 +1649,154 @@ export default function AccountsSettingsPage() {
                     )}
                 </section>
             </div>
+
+            {/* 1-Click Cash Balance Snapshot Modal */}
+            {snapshotAccount && (
+                <div
+                    className={styles.modalOverlay}
+                    onPointerDown={handleOverlayPointerDown}
+                    onPointerUp={handleOverlayPointerUp}
+                >
+                    <div
+                        role="dialog"
+                        aria-modal="true"
+                        aria-labelledby="cash-snapshot-modal-title"
+                        className={styles.modalDialog}
+                    >
+                        <div className={styles.modalHeader}>
+                            <div>
+                                <h3 id="cash-snapshot-modal-title" className={styles.modalTitle}>
+                                    Set Current Cash Balance Snapshot
+                                </h3>
+                                <p className={styles.cardSubheading}>
+                                    {snapshotAccount.displayName || snapshotAccount.name} &bull; {snapshotAccount.type}
+                                </p>
+                            </div>
+                            <button
+                                type="button"
+                                className={styles.iconDismissBtn}
+                                onClick={closeSnapshotModal}
+                                aria-label="Close modal"
+                            >
+                                <MdClose size={20} aria-hidden="true" />
+                            </button>
+                        </div>
+
+                        <p className={styles.inlineHint}>
+                            Saving this snapshot switches the account to <strong>Track Cash Balance</strong> mode. Activities dated strictly <em>before</em> the snapshot date are ignored when computing live cash; trades, dividends, deposits, withdrawals, and FX conversions on or after this date adjust the balance.
+                        </p>
+
+                        {snapshotError && (
+                            <div role="alert" className={styles.errorBanner}>
+                                <span>{snapshotError}</span>
+                                <button
+                                    type="button"
+                                    className={styles.iconDismissBtn}
+                                    onClick={() => setSnapshotError(null)}
+                                    aria-label="Dismiss snapshot error"
+                                >
+                                    <MdClose size={16} aria-hidden="true" />
+                                </button>
+                            </div>
+                        )}
+
+                        <form onSubmit={handleSaveSnapshot} className={styles.stack} style={{ gap: '0.85rem' }}>
+                            <div className={styles.field}>
+                                <label htmlFor="snapshot-anchor-date" className={styles.label}>
+                                    Opening Balance Date (UTC)
+                                </label>
+                                <input
+                                    id="snapshot-anchor-date"
+                                    type="date"
+                                    required
+                                    value={snapshotDate}
+                                    onChange={(e) => setSnapshotDate(e.target.value)}
+                                    className={styles.input}
+                                />
+                            </div>
+
+                            <div className={styles.jointSplitBox}>
+                                <div className={styles.jointSplitRow} style={{ justifyContent: 'space-between' }}>
+                                    <span className={styles.label}>Cash Balances by Currency</span>
+                                    <button
+                                        type="button"
+                                        className={styles.cancelButton}
+                                        style={{ minHeight: '30px', padding: '0.2rem 0.55rem', fontSize: '0.78rem' }}
+                                        disabled={snapshotEntries.length >= SUPPORTED_CURRENCIES.length}
+                                        onClick={() =>
+                                            setSnapshotEntries((prev) => {
+                                                const used = new Set(prev.map((r) => r.currency.toUpperCase()));
+                                                const nextCur = SUPPORTED_CURRENCIES.find((c) => !used.has(c.code))?.code;
+                                                if (!nextCur) return prev;
+                                                return [...prev, { currency: nextCur, amount: '0' }];
+                                            })
+                                        }
+                                    >
+                                        + Add Currency
+                                    </button>
+                                </div>
+                                {snapshotEntries.map((row, idx) => (
+                                    <div key={`snap-${idx}`} className={styles.jointSplitRow}>
+                                        <select
+                                            aria-label={`Snapshot currency ${idx + 1}`}
+                                            value={row.currency}
+                                            onChange={(e) => {
+                                                const next = [...snapshotEntries];
+                                                next[idx] = { ...row, currency: e.target.value };
+                                                setSnapshotEntries(next);
+                                            }}
+                                            className={styles.select}
+                                            style={{ width: '96px' }}
+                                        >
+                                            {SUPPORTED_CURRENCIES.map((c) => (
+                                                <option key={c.code} value={c.code}>{c.code}</option>
+                                            ))}
+                                        </select>
+                                        <input
+                                            type="number"
+                                            step="0.01"
+                                            aria-label={`Snapshot amount ${idx + 1}`}
+                                            value={row.amount}
+                                            onChange={(e) => {
+                                                const next = [...snapshotEntries];
+                                                next[idx] = { ...row, amount: e.target.value };
+                                                setSnapshotEntries(next);
+                                            }}
+                                            className={styles.input}
+                                            style={{ flex: 1 }}
+                                        />
+                                        {snapshotEntries.length > 1 && (
+                                            <button
+                                                type="button"
+                                                className={styles.deleteButton}
+                                                onClick={() =>
+                                                    setSnapshotEntries((prev) => prev.filter((_, i) => i !== idx))
+                                                }
+                                            >
+                                                Remove
+                                            </button>
+                                        )}
+                                    </div>
+                                ))}
+                            </div>
+
+                            <div className={styles.modalFooter}>
+                                <button
+                                    type="button"
+                                    className={styles.cancelButton}
+                                    onClick={closeSnapshotModal}
+                                    disabled={isSavingSnapshot}
+                                >
+                                    Cancel
+                                </button>
+                                <button type="submit" className={styles.saveButton} disabled={isSavingSnapshot}>
+                                    {isSavingSnapshot ? 'Saving...' : 'Save Snapshot & Enable'}
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            )}
         </div>
     );
 }

@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/api-auth';
 
 import { buildBehaviorMap } from '@/lib/activity-helpers';
+import { buildActivityOwnerWhere, resolveAccessibleOwnerScope } from '@/lib/household-scope';
 import { canonicalizeSymbolInput, computeSymbolHoldings } from '@/lib/symbol-holdings';
 import { checkDemoRateLimit } from '@/lib/demo-mode';
 
@@ -26,13 +27,17 @@ export async function GET(request: Request) {
             return NextResponse.json({ error: 'Symbol is required' }, { status: 400 });
         }
 
-        // Fetch all activities for the symbol and activity types to determine behavior
+        const scope = await resolveAccessibleOwnerScope(authResult.auth, prisma);
+        const ownerWhere = buildActivityOwnerWhere(scope);
+
+        // Fetch activities for the symbol (scoped to readable owners) and activity types
         const [activities, activityTypes] = await Promise.all([
             prisma.activity.findMany({
                 where: {
                     investment: {
                         symbol: canonicalSymbol
-                    }
+                    },
+                    ...(ownerWhere ? ownerWhere : {}),
                 },
                 select: {
                     id: true,

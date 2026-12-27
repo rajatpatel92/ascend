@@ -109,6 +109,7 @@ export default function RebalancerPage() {
     const [eligibleAccounts, setEligibleAccounts] = useState<EligibleAccountInfo[]>([]);
     const [contributionRoom, setContributionRoom] = useState<OwnerAccountTypeRoomSummary[]>([]);
     const [fxWarnings, setFxWarnings] = useState<string[]>([]);
+    const [idleCashDisplay, setIdleCashDisplay] = useState<number>(0);
     const [dataCurrency, setDataCurrency] = useState<string>('');
     const [knownSymbols, setKnownSymbols] = useState<string[]>([]);
     const [configuredInvestmentTypes, setConfiguredInvestmentTypes] = useState<string[]>([]);
@@ -264,6 +265,7 @@ export default function RebalancerPage() {
             setEligibleAccounts(Array.isArray(dataJson.eligibleAccounts) ? dataJson.eligibleAccounts : []);
             setContributionRoom(Array.isArray(dataJson.contributionRoom) ? dataJson.contributionRoom : []);
             setFxWarnings(Array.isArray(dataJson.fxWarnings) ? dataJson.fxWarnings : []);
+            setIdleCashDisplay(Number(dataJson.cashSummary?.positiveIdleCashDisplay) || 0);
             setErrorBanner(null);
 
             setKnownSymbols((prev) => {
@@ -927,6 +929,7 @@ export default function RebalancerPage() {
                     onChangeMode={setRebalanceMode}
                     newCash={newCash}
                     onChangeNewCash={setNewCash}
+                    idleCashDisplay={idleCashDisplay}
                     currency={currency}
                     dimension={dimension}
                     onChangeDimension={(nextDim) => {
