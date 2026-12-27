@@ -7,7 +7,7 @@
  * in Dockerfile & GitHub Actions, so DO NOT use `@/` aliases or `.ts` relative import extensions here.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.DEMO_SYMBOL_CATALOG = exports.DEMO_SUPPORTED_CURRENCY_CODES = exports.DEMO_FX_SPECS = exports.DEMO_SPLIT_SPECS = exports.DEMO_REBALANCER_PROFILES_KEY = exports.DEMO_FIRE_PROFILES_KEY = exports.DEMO_NEXT_RESET_KEY = exports.DEMO_LAST_RESET_KEY = exports.DEMO_PRIMARY_DISPLAY_NAME = exports.DEMO_HOUSEHOLD_MEMBER_NAME = exports.DEMO_HOUSEHOLD_MEMBER_USERNAME = exports.DEMO_HOUSEHOLD_MEMBER_ID = exports.DEMO_USER_ID = void 0;
+exports.DEMO_SYMBOL_CATALOG = exports.DEMO_SUPPORTED_CURRENCY_CODES = exports.DEMO_FX_SPECS = exports.DEMO_SPLIT_SPECS = exports.DEMO_REBALANCER_PROFILES_KEY = exports.DEMO_FIRE_PROFILES_KEY = exports.DEMO_NEXT_RESET_KEY = exports.DEMO_LAST_RESET_KEY = exports.DEMO_PRIMARY_DISPLAY_NAME = exports.DEMO_HOUSEHOLD_MEMBER_NAME = exports.DEMO_HOUSEHOLD_MEMBER_USERNAME = exports.DEMO_OWNER_JORDAN_ID = exports.DEMO_OWNER_ALEX_ID = exports.DEMO_HOUSEHOLD_MEMBER_ID = exports.DEMO_USER_ID = void 0;
 exports.generateDemoPriceHistory = generateDemoPriceHistory;
 exports.getDemoRelativeDate = getDemoRelativeDate;
 exports.getDemoSplitDate = getDemoSplitDate;
@@ -18,6 +18,8 @@ exports.lookupDemoPriceAtDate = lookupDemoPriceAtDate;
 exports.computeNextDemoResetAt = computeNextDemoResetAt;
 exports.DEMO_USER_ID = '00000000-0000-4000-8000-000000000001';
 exports.DEMO_HOUSEHOLD_MEMBER_ID = '00000000-0000-4000-8000-000000000002';
+exports.DEMO_OWNER_ALEX_ID = '00000000-0000-4000-8000-000000000101';
+exports.DEMO_OWNER_JORDAN_ID = '00000000-0000-4000-8000-000000000102';
 exports.DEMO_HOUSEHOLD_MEMBER_USERNAME = 'jordan';
 exports.DEMO_HOUSEHOLD_MEMBER_NAME = 'Jordan Mercer';
 exports.DEMO_PRIMARY_DISPLAY_NAME = 'Alex Mercer';

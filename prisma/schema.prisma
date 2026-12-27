@@ -18,15 +18,60 @@ model Platform {
   accounts   Account[]
 }
 
+model Owner {
+  id              String             @id @default(uuid())
+  name            String
+  slug            String             @unique
+  taxJurisdiction String             @default("CA")      // CA, US, IN
+  costBasisMethod String             @default("CRA_ACB") // CRA_ACB, FIFO, HIFO, LIFO, SPEC_ID, INDIA_FIFO
+  color           String?
+  isDefault       Boolean            @default(false)
+  accounts        AccountOwnership[]
+  userAccess      UserOwnerAccess[]
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+}
+
+model AccountOwnership {
+  id               String   @id @default(uuid())
+  accountId        String
+  account          Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  ownerId          String
+  owner            Owner    @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  ownershipPercent Float    @default(100)
+
+  @@unique([accountId, ownerId])
+  @@index([ownerId])
+}
+
+model UserOwnerAccess {
+  id          String   @id @default(uuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  ownerId     String
+  owner       Owner    @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  accessLevel String   @default("VIEW") // MANAGE, VIEW
+
+  @@unique([userId, ownerId])
+  @@index([ownerId])
+}
+
 model Account {
-  id         String     @id @default(uuid())
-  name       String
-  type       String     // RRSP, TFSA, etc.
-  currency   String     @default("USD")
-  platformId String
-  platform   Platform   @relation(fields: [platformId], references: [id])
-  activities Activity[]
-  isActive   Boolean    @default(true)
+  id                      String             @id @default(uuid())
+  name                    String
+  displayName             String?
+  type                    String             // RRSP, TFSA, etc.
+  currency                String             @default("USD")
+  platformId              String
+  platform                Platform           @relation(fields: [platformId], references: [id])
+  activities              Activity[]
+  ownerships              AccountOwnership[]
+  ibkrFlexConfigs         IbkrFlexConfig[]
+  isActive                Boolean            @default(true)
+  cashTrackingMode        String             @default("HOLDINGS_ONLY") // HOLDINGS_ONLY, CASH_TRACKED
+  cashAnchorDate          DateTime?
+  cashAnchorBalances      Json?              // Map of currency code -> opening cash balance snapshot
+  costBasisMethodOverride String?            // Optional override: CRA_ACB, FIFO, HIFO, LIFO, SPEC_ID, INDIA_FIFO
 
   @@index([platformId])
 }
@@ -50,24 +95,32 @@ model Investment {
 }
 
 model Activity {
-  id           String     @id @default(uuid())
-  investmentId String
-  investment   Investment @relation(fields: [investmentId], references: [id])
-  type         String     // BUY, SELL, DIVIDEND, SPLIT
-  date         DateTime
-  quantity     Float
-  price        Float
-  fee          Float      @default(0)
-  currency     String     // Currency of the transaction
-  platformId   String?
-  platform     Platform?  @relation(fields: [platformId], references: [id])
-  accountId    String?
-  account      Account?   @relation(fields: [accountId], references: [id])
-  createdAt    DateTime   @default(now())
-  updatedAt    DateTime   @updatedAt
+  id              String      @id @default(uuid())
+  investmentId    String?
+  investment      Investment? @relation(fields: [investmentId], references: [id], onDelete: Restrict)
+  type            String      // BUY, SELL, DIVIDEND, DRIP, STOCK_SPLIT, RETURN_OF_CAPITAL, PHANTOM_DIST, DEPOSIT, WITHDRAWAL, INTEREST, ACCOUNT_FEE, TAX_WITHHELD, FX_CONVERSION
+  date            DateTime
+  quantity        Float
+  price           Float
+  fee             Float       @default(0)
+  currency        String      // Currency of the transaction
+  platformId      String?
+  platform        Platform?   @relation(fields: [platformId], references: [id])
+  accountId       String?
+  account         Account?    @relation(fields: [accountId], references: [id])
+  fxRateToUsd     Float?      // Trade-date multiplier converting 1 unit of Activity.currency to USD
+  fxRateToAccount Float?      // Trade-date multiplier converting 1 unit of Activity.currency to Account.currency
+  fxRateSource    String?     // AUTO, MANUAL, BROKER
+  lotSelection    Json?       // Array<{ lotId: string; quantity: number }> for SPEC_ID sales
+  importHash      String?     @unique // Deterministic SHA-256 idempotency fingerprint
+  externalRef     String?     // Broker trade/execution ID
+  notes           String?
+  meta            Json?       // Optional structured metadata (e.g. FX_CONVERSION destination)
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
 
   @@index([investmentId])
-  @@index([accountId])
+  @@index([accountId, date])
   @@index([date])
 }
 
@@ -109,7 +162,7 @@ model YahooInvestmentType {
 model ActivityType {
   id       String @id @default(uuid())
   name     String @unique
-  behavior String // 'ADD', 'REMOVE', 'NEUTRAL'
+  behavior String // 'ADD', 'REMOVE', 'NEUTRAL', 'SPLIT', 'ROC', 'PHANTOM_DIST', 'CASH_IN', 'CASH_OUT', 'FX_CONVERSION'
   isSystem Boolean @default(false)
 }
 
@@ -139,15 +192,18 @@ model AccountTypeContributionLimit {
 }
 
 model User {
-  id        String   @id @default(uuid())
-  name      String?
-  username  String   @unique
-  password  String
-  role      String   @default("VIEWER") // ADMIN, EDITOR, VIEWER
-  preferredLLM String @default("GEMINI") // GEMINI, GPT, CLAUDE
-  aiEnabled    Boolean @default(true)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id                    String            @id @default(uuid())
+  name                  String?
+  username              String            @unique
+  password              String
+  role                  String            @default("VIEWER") // ADMIN, EDITOR, VIEWER
+  preferredLLM          String            @default("GEMINI") // GEMINI, GPT, CLAUDE
+  aiEnabled             Boolean           @default(true)
+  hasUnrestrictedAccess Boolean           @default(false)
+  ownerAccess           UserOwnerAccess[]
+  importTemplates       ImportTemplate[]
+  createdAt             DateTime          @default(now())
+  updatedAt             DateTime          @updatedAt
 }
 
 model Benchmark {
@@ -184,12 +240,45 @@ model SystemSetting {
 }
 
 model TargetAllocation {
-  id                    String   @id @default(uuid())
-  symbol                String   @unique
-  targetPercentage      Float    
-  yearlyDriftAdjustment Float?   
+  id                    String    @id @default(uuid())
+  scopeKey              String    @default("global")
+  symbol                String
+  targetPercentage      Float
+  yearlyDriftAdjustment Float?
   lastAdjustmentDate    DateTime?
-  createdAt             DateTime @default(now())
-  updatedAt             DateTime @updatedAt
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  @@unique([scopeKey, symbol])
 }
 
+model ImportTemplate {
+  id              String   @id @default(uuid())
+  name            String   @unique
+  brokerSlug      String?
+  mappingConfig   Json
+  createdByUserId String?
+  createdByUser   User?    @relation(fields: [createdByUserId], references: [id], onDelete: SetNull)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+}
+
+model IbkrFlexConfig {
+  id              String    @id @default(uuid())
+  name            String
+  accountId       String?
+  account         Account?  @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  queryId         String
+  encryptedToken  String
+  tokenIv         String
+  tokenAuthTag    String
+  tokenLastFour   String
+  autoSyncEnabled Boolean   @default(false)
+  lastSyncAt      DateTime?
+  lastSyncStatus  String?
+  lastSyncError   String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([accountId])
+}

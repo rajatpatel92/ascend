@@ -30,9 +30,10 @@ interface NormalizedCategoryTarget {
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function readOrSeedStore(client: any = prisma): Promise<RebalanceProfileStore> {
+async function readOrSeedStore(client: any = prisma, scopeKey: string = 'global'): Promise<RebalanceProfileStore> {
+    const settingKey = scopeKey === 'global' ? SETTING_KEY : `${SETTING_KEY}:${scopeKey}`;
     const existing = await client.systemSetting.findUnique({
-        where: { key: SETTING_KEY }
+        where: { key: settingKey }
     });
 
     if (existing?.value) {
@@ -47,6 +48,7 @@ async function readOrSeedStore(client: any = prisma): Promise<RebalanceProfileSt
     }
 
     const targets = await client.targetAllocation.findMany({
+        where: { scopeKey },
         orderBy: { symbol: 'asc' }
     });
 
@@ -156,7 +158,7 @@ function normalizeCategoryTargets(rawTargets: unknown, demo: boolean): { ok: tru
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function syncTargetAllocationTx(tx: any, profile: RebalanceProfile): Promise<void> {
+async function syncTargetAllocationTx(tx: any, profile: RebalanceProfile, scopeKey: string = 'global'): Promise<void> {
     const deduped = new Map<string, { symbol: string; targetPercentage: number; yearlyDriftAdjustment: number | null }>();
     for (const t of profile.tickerTargets || []) {
         const symbol = typeof t.symbol === 'string' ? t.symbol.trim().toUpperCase() : '';
@@ -175,13 +177,14 @@ async function syncTargetAllocationTx(tx: any, profile: RebalanceProfile): Promi
     const symbols = validTargets.map((t) => t.symbol);
 
     await tx.targetAllocation.deleteMany({
-        where: { symbol: { notIn: symbols } }
+        where: { scopeKey, symbol: { notIn: symbols } }
     });
 
     for (const t of validTargets) {
         await tx.targetAllocation.upsert({
-            where: { symbol: t.symbol },
+            where: { scopeKey_symbol: { scopeKey, symbol: t.symbol } },
             create: {
+                scopeKey,
                 symbol: t.symbol,
                 targetPercentage: t.targetPercentage,
                 yearlyDriftAdjustment: t.yearlyDriftAdjustment,

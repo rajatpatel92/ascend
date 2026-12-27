@@ -62,7 +62,7 @@ export async function GET(request: NextRequest) {
 
         // 1. Fetch Targets, Configured Account Types (with Tax Status & Limits), and Active Accounts
         const [rawTargets, configuredAccountTypesRaw, activeAccountsRaw] = await Promise.all([
-            prisma.targetAllocation.findMany(),
+            prisma.targetAllocation.findMany({ where: { scopeKey: 'global' } }),
             prisma.accountType
                 ? prisma.accountType.findMany({
                     include: {
@@ -215,8 +215,8 @@ export async function GET(request: NextRequest) {
             eligibleAccounts = eligibleAccounts.filter((acc) => accountTypesFilter.includes(acc.type));
         }
 
-        // Apply full filter set for portfolio holdings/rebalance targets
-        let activities = scopedAccountActivities;
+        // Apply full filter set for portfolio holdings/rebalance targets (exclude pure cash rows)
+        let activities = scopedAccountActivities.filter((a) => Boolean(a.investment && a.investment.symbol));
         if (investmentTypes.length > 0) {
             activities = activities.filter(a => investmentTypes.includes(a.investment.type));
         }

@@ -154,6 +154,7 @@ export async function POST(request: Request) {
         // Group activities by symbol for efficient lookup
         const holdingsActivitiesMap = new Map<string, typeof holdingsActivities>();
         holdingsActivities.forEach(a => {
+            if (!a.investment) return;
             const sym = a.investment.symbol;
             if (!holdingsActivitiesMap.has(sym)) holdingsActivitiesMap.set(sym, []);
             holdingsActivitiesMap.get(sym)!.push(a);
@@ -161,6 +162,7 @@ export async function POST(request: Request) {
 
         const existingDividendsMap = new Map<string, typeof existingDividends>();
         existingDividends.forEach(a => {
+            if (!a.investment) return;
             const sym = a.investment.symbol;
             if (!existingDividendsMap.has(sym)) existingDividendsMap.set(sym, []);
             existingDividendsMap.get(sym)!.push(a);

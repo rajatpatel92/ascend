@@ -114,6 +114,7 @@ export async function POST(request: Request) {
         const behaviorMap = buildBehaviorMap(activityTypes);
         const activitiesByInvestment = new Map<string, typeof existingActivities>();
         for (const act of existingActivities) {
+            if (!act.investmentId) continue;
             const list = activitiesByInvestment.get(act.investmentId) || [];
             list.push(act);
             activitiesByInvestment.set(act.investmentId, list);

@@ -93,13 +93,18 @@ export async function GET(request: Request) {
             return NextResponse.json(cached.data);
         }
 
-        const mappedActivities = allActivities.map((a) => ({
-            ...a,
-            investment: {
-                ...a.investment,
-                currency: a.investment.currencyCode,
-            },
-        }));
+        const mappedActivities = allActivities
+            .filter(
+                (a): a is typeof a & { investment: NonNullable<typeof a.investment> } =>
+                    Boolean(a.investment && a.investmentId !== null)
+            )
+            .map((a) => ({
+                ...a,
+                investment: {
+                    ...a.investment,
+                    currency: a.investment.currencyCode,
+                },
+            }));
 
         const ownerGroups = groupActivitiesByOwner(mappedActivities, users);
         const now = new Date();

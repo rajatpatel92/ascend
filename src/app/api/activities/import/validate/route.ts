@@ -111,11 +111,13 @@ export async function POST(req: NextRequest) {
                     investment: { select: { symbol: true } }
                 }
             });
-            existingSymbolActivities = existing.map(a => ({
-                symbol: a.investment.symbol,
-                accountId: a.accountId,
-                date: a.date
-            }));
+            existingSymbolActivities = existing
+                .filter((a): a is typeof a & { investment: NonNullable<typeof a.investment> } => Boolean(a.investment))
+                .map(a => ({
+                    symbol: a.investment.symbol,
+                    accountId: a.accountId,
+                    date: a.date
+                }));
         }
 
         const result = validateImportRows({

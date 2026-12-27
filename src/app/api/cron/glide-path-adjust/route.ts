@@ -17,6 +17,7 @@ async function runGlidePathAdjustment(options: { dryRun: boolean; forceOneYearSt
     oneYearAgo.setFullYear(oneYearAgo.getFullYear() - 1);
 
     const updated: Array<{
+        scopeKey: string;
         symbol: string;
         oldTarget: number;
         newTarget: number;
@@ -52,6 +53,7 @@ async function runGlidePathAdjustment(options: { dryRun: boolean; forceOneYearSt
 
         if (shouldApply || options.dryRun) {
             updated.push({
+                scopeKey: target.scopeKey || 'global',
                 symbol: target.symbol,
                 oldTarget: target.targetPercentage,
                 newTarget,

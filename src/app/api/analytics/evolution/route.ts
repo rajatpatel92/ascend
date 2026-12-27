@@ -117,21 +117,24 @@ export async function POST(req: Request) {
         // 2. Apply granular filters
         // # Reason: Match /api/portfolio and /api/portfolio/history by retaining unassigned
         // activities unless an account-level filter is explicitly applied.
-        const filteredActivities = activities.filter(a => {
-            if (validatedFilters.assetClasses.length > 0) {
-                if (!validatedFilters.assetClasses.includes(a.investment.type)) return false;
+        const filteredActivities = activities.filter(
+            (a): a is typeof a & { investment: NonNullable<typeof a.investment> } => {
+                if (!a.investment || a.investmentId === null) return false;
+                if (validatedFilters.assetClasses.length > 0) {
+                    if (!validatedFilters.assetClasses.includes(a.investment.type)) return false;
+                }
+                if (validatedFilters.accountTypes.length > 0) {
+                    if (!a.account || !validatedFilters.accountTypes.includes(a.account.type)) return false;
+                }
+                if (validatedFilters.accountNames.length > 0) {
+                    if (!a.account || !validatedFilters.accountNames.includes(a.account.name)) return false;
+                }
+                if (validatedFilters.assets.length > 0) {
+                    if (!validatedFilters.assets.includes(a.investment.symbol)) return false;
+                }
+                return true;
             }
-            if (validatedFilters.accountTypes.length > 0) {
-                if (!a.account || !validatedFilters.accountTypes.includes(a.account.type)) return false;
-            }
-            if (validatedFilters.accountNames.length > 0) {
-                if (!a.account || !validatedFilters.accountNames.includes(a.account.name)) return false;
-            }
-            if (validatedFilters.assets.length > 0) {
-                if (!validatedFilters.assets.includes(a.investment.symbol)) return false;
-            }
-            return true;
-        }).map(a => ({
+        ).map(a => ({
             ...a,
             investment: {
                 ...a.investment,

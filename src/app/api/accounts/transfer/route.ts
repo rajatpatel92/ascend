@@ -66,6 +66,7 @@ export async function POST(request: Request) {
         sourceActivities.sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
 
         for (const activity of sourceActivities) {
+            if (!activity.investment) continue;
             const symbol = activity.investment.symbol;
             if (!holdingsMap.has(symbol)) {
                 holdingsMap.set(symbol, {

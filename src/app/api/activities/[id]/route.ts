@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/api-auth';
 import { invalidatePortfolioMutationCaches } from '@/lib/cache-invalidation';
-import { buildBehaviorMap, normalizeActivityType } from '@/lib/activity-helpers';
+import { buildBehaviorMap, isCashLedgerActivityType, normalizeActivityType } from '@/lib/activity-helpers';
 import {
     computeSymbolHoldings,
     isSellActivityType,
@@ -148,13 +148,23 @@ export async function PUT(
                 requiresExistingHolding(normalizedType) &&
                 (typeChanged || accountChanged || dateChanged);
 
+            if (!existing.investmentId && !isCashLedgerActivityType(normalizedType)) {
+                return {
+                    ok: false as const,
+                    status: 400,
+                    error: `Activity type '${normalizedType}' requires an associated security symbol.`,
+                };
+            }
+
             if (
-                needsSellValidation ||
-                needsHoldingValidation ||
-                typeChanged ||
-                accountChanged ||
-                qtyChanged ||
-                dateChanged
+                existing.investment &&
+                existing.investmentId &&
+                (needsSellValidation ||
+                    needsHoldingValidation ||
+                    typeChanged ||
+                    accountChanged ||
+                    qtyChanged ||
+                    dateChanged)
             ) {
                 const [siblingActivities, activityTypes] = await Promise.all([
                     tx.activity.findMany({

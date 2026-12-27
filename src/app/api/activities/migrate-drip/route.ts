@@ -20,7 +20,8 @@ export async function GET(req: NextRequest) {
     try {
         const activities = await prisma.activity.findMany({
             where: {
-                type: { in: ['DIVIDEND', 'BUY', 'DRIP'] }
+                type: { in: ['DIVIDEND', 'BUY', 'DRIP'] },
+                investmentId: { not: null }
             },
             orderBy: { date: 'desc' },
             include: {
@@ -30,7 +31,11 @@ export async function GET(req: NextRequest) {
             }
         });
 
-        const result = scanDripCandidates(activities);
+        const securityActivities = activities.filter(
+            (a): a is typeof a & { investmentId: string; investment: NonNullable<typeof a.investment> } =>
+                Boolean(a.investmentId && a.investment)
+        );
+        const result = scanDripCandidates(securityActivities);
         return NextResponse.json(result);
     } catch (error) {
         console.error('DRIP migration scan failed:', error);

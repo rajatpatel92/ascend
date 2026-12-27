@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/api-auth';
 import { invalidatePortfolioMutationCaches } from '@/lib/cache-invalidation';
-import { buildBehaviorMap, normalizeActivityType } from '@/lib/activity-helpers';
+import { buildBehaviorMap, isCashLedgerActivityType, normalizeActivityType } from '@/lib/activity-helpers';
 import {
     computeSymbolHoldings,
     requiresExistingHolding,
@@ -154,34 +154,48 @@ export async function POST(req: NextRequest) {
                 }
             }
 
+            if (activityUpdates.type && !isCashLedgerActivityType(activityUpdates.type)) {
+                const hasPureCashRow = targetActivities.some((a) => !a.investmentId);
+                if (hasPureCashRow) {
+                    return {
+                        ok: false as const,
+                        status: 400,
+                        error: `Cannot change pure cash activities to security type '${activityUpdates.type}'.`,
+                    };
+                }
+            }
+
             if (activityUpdates.type || activityUpdates.accountId) {
                 const investmentIds = Array.from(
-                    new Set(targetActivities.map((a) => a.investmentId))
+                    new Set(targetActivities.map((a) => a.investmentId).filter((id): id is string => Boolean(id)))
                 );
                 const [allActivities, activityTypes] = await Promise.all([
-                    tx.activity.findMany({
-                        where: { investmentId: { in: investmentIds } },
-                        select: {
-                            id: true,
-                            investmentId: true,
-                            type: true,
-                            date: true,
-                            quantity: true,
-                            accountId: true,
-                            platformId: true,
-                        },
-                        orderBy: [
-                            { date: 'asc' },
-                            { createdAt: 'asc' },
-                            { id: 'asc' },
-                        ],
-                    }),
+                    investmentIds.length > 0
+                        ? tx.activity.findMany({
+                            where: { investmentId: { in: investmentIds } },
+                            select: {
+                                id: true,
+                                investmentId: true,
+                                type: true,
+                                date: true,
+                                quantity: true,
+                                accountId: true,
+                                platformId: true,
+                            },
+                            orderBy: [
+                                { date: 'asc' },
+                                { createdAt: 'asc' },
+                                { id: 'asc' },
+                            ],
+                        })
+                        : Promise.resolve([]),
                     tx.activityType.findMany(),
                 ]);
 
                 const behaviorMap = buildBehaviorMap(activityTypes);
                 const activitiesByInvestment = new Map<string, typeof allActivities>();
                 for (const act of allActivities) {
+                    if (!act.investmentId) continue;
                     const list = activitiesByInvestment.get(act.investmentId) || [];
                     list.push(act);
                     activitiesByInvestment.set(act.investmentId, list);
@@ -190,6 +204,7 @@ export async function POST(req: NextRequest) {
                 const targetIdSet = new Set(targetActivities.map((a) => a.id));
                 const targetsByInvestment = new Map<string, typeof targetActivities>();
                 for (const target of targetActivities) {
+                    if (!target.investmentId) continue;
                     const list = targetsByInvestment.get(target.investmentId) || [];
                     list.push(target);
                     targetsByInvestment.set(target.investmentId, list);
@@ -271,7 +286,7 @@ export async function POST(req: NextRequest) {
 
             if (investmentTypeUpdate) {
                 const investmentIds = Array.from(
-                    new Set(targetActivities.map((a) => a.investmentId))
+                    new Set(targetActivities.map((a) => a.investmentId).filter((id): id is string => Boolean(id)))
                 );
                 if (investmentIds.length > 0) {
                     await tx.investment.updateMany({

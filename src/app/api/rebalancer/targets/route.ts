@@ -18,6 +18,7 @@ export async function GET(request: Request) {
 
     try {
         const targets = await prisma.targetAllocation.findMany({
+            where: { scopeKey: 'global' },
             orderBy: { symbol: 'asc' }
         });
         return NextResponse.json({ targets });
@@ -80,8 +81,9 @@ export async function POST(request: Request) {
         // Delete targets that are no longer in payload and upsert remaining targets in a single transaction
         const upsertOperations = normalizedTargets.map((t) =>
             prisma.targetAllocation.upsert({
-                where: { symbol: t.symbol },
+                where: { scopeKey_symbol: { scopeKey: 'global', symbol: t.symbol } },
                 create: {
+                    scopeKey: 'global',
                     symbol: t.symbol,
                     targetPercentage: t.targetPercentage,
                     yearlyDriftAdjustment: t.yearlyDriftAdjustment,
@@ -97,6 +99,7 @@ export async function POST(request: Request) {
         const [, ...results] = await prisma.$transaction([
             prisma.targetAllocation.deleteMany({
                 where: {
+                    scopeKey: 'global',
                     symbol: {
                         notIn: inputSymbols
                     }

@@ -117,7 +117,10 @@ test('Rebalancer Targets API Route - GET Handler', async (t) => {
 
         const data = await response.json();
         assert.deepStrictEqual(data, { targets: mockTargets });
-        assert.deepStrictEqual(findManyArgs, { orderBy: { symbol: 'asc' } });
+        assert.deepStrictEqual(findManyArgs, {
+            where: { scopeKey: 'global' },
+            orderBy: { symbol: 'asc' }
+        });
     });
 
     await t.test('returns 500 status code when database findMany fails', async () => {
@@ -191,9 +194,10 @@ test('Rebalancer Targets API Route - POST Handler', async (t) => {
         assert.strictEqual(transactionOps.length, 3);
         const [deleteOp, upsert1, upsert2] = transactionOps;
 
-        // Verify deleteMany targets symbols not in input
+        // Verify deleteMany targets symbols not in input within global scope
         assert.deepStrictEqual(deleteOp.args, {
             where: {
+                scopeKey: 'global',
                 symbol: {
                     notIn: ['AAPL', 'NVDA']
                 }
@@ -201,7 +205,10 @@ test('Rebalancer Targets API Route - POST Handler', async (t) => {
         });
 
         // Verify upsert for AAPL with yearlyDriftAdjustment
-        assert.strictEqual(upsert1.args.where.symbol, 'AAPL');
+        assert.deepStrictEqual(upsert1.args.where, {
+            scopeKey_symbol: { scopeKey: 'global', symbol: 'AAPL' }
+        });
+        assert.strictEqual(upsert1.args.create.scopeKey, 'global');
         assert.strictEqual(upsert1.args.create.symbol, 'AAPL');
         assert.strictEqual(upsert1.args.create.targetPercentage, 70);
         assert.strictEqual(upsert1.args.create.yearlyDriftAdjustment, 5);
@@ -210,12 +217,15 @@ test('Rebalancer Targets API Route - POST Handler', async (t) => {
         assert.strictEqual(upsert1.args.update.yearlyDriftAdjustment, 5);
 
         // Verify upsert for NVDA without yearlyDriftAdjustment
-        assert.strictEqual(upsert2.args.where.symbol, 'NVDA');
+        assert.deepStrictEqual(upsert2.args.where, {
+            scopeKey_symbol: { scopeKey: 'global', symbol: 'NVDA' }
+        });
+        assert.strictEqual(upsert2.args.create.scopeKey, 'global');
         assert.strictEqual(upsert2.args.create.symbol, 'NVDA');
         assert.strictEqual(upsert2.args.create.targetPercentage, 30);
         assert.strictEqual(upsert2.args.create.yearlyDriftAdjustment, null);
         assert.strictEqual(upsert2.args.update.targetPercentage, 30);
-        assert.strictEqual(upsert2.args.update.yearlyDriftAdjustment, undefined);
+        assert.strictEqual(upsert2.args.update.yearlyDriftAdjustment, null);
     });
 
     await t.test('handles empty targets array payload by deleting all existing targets', async () => {
@@ -241,6 +251,7 @@ test('Rebalancer Targets API Route - POST Handler', async (t) => {
         assert.strictEqual(transactionOps.length, 1);
         assert.deepStrictEqual(transactionOps[0].args, {
             where: {
+                scopeKey: 'global',
                 symbol: {
                     notIn: []
                 }

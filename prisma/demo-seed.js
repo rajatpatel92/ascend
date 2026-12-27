@@ -125,6 +125,11 @@ async function seedMasterReferenceData(client, includeDefaultRates = true, reset
         { name: 'DIVIDEND', behavior: 'NEUTRAL', isSystem: true },
         { name: 'INTEREST', behavior: 'NEUTRAL', isSystem: true },
         { name: 'STOCK_SPLIT', behavior: 'SPLIT', isSystem: true },
+        { name: 'RETURN_OF_CAPITAL', behavior: 'ROC', isSystem: true },
+        { name: 'PHANTOM_DIST', behavior: 'PHANTOM_DIST', isSystem: true },
+        { name: 'ACCOUNT_FEE', behavior: 'CASH_OUT', isSystem: true },
+        { name: 'TAX_WITHHELD', behavior: 'CASH_OUT', isSystem: true },
+        { name: 'FX_CONVERSION', behavior: 'FX_CONVERSION', isSystem: true },
         { name: 'DEPOSIT', behavior: 'ADD', isSystem: true },
         { name: 'WITHDRAWAL', behavior: 'REMOVE', isSystem: true },
         { name: 'TRANSFER_IN', behavior: 'ADD', isSystem: true },
@@ -520,11 +525,16 @@ async function resetDemoDatabaseCore(prisma, options = {}) {
         }
         // 1. Clear mutable tables in foreign-key-safe order
         await tx.activity.deleteMany({});
+        await tx.ibkrFlexConfig.deleteMany({});
+        await tx.importTemplate.deleteMany({});
         await tx.hiddenDividend.deleteMany({});
         await tx.targetAllocation.deleteMany({});
         await tx.rateLimit.deleteMany({});
         await tx.systemSetting.deleteMany({});
+        await tx.accountOwnership.deleteMany({});
+        await tx.userOwnerAccess.deleteMany({});
         await tx.account.deleteMany({});
+        await tx.owner.deleteMany({});
         await tx.accountTypeContributionLimit.deleteMany({});
         await tx.accountType.deleteMany({});
         await tx.platform.deleteMany({});
@@ -612,6 +622,7 @@ async function resetDemoDatabaseCore(prisma, options = {}) {
                     password: demoPasswordHash,
                     role: 'EDITOR',
                     aiEnabled: false,
+                    hasUnrestrictedAccess: true,
                 },
                 {
                     id: demo_seed_data_1.DEMO_HOUSEHOLD_MEMBER_ID,
@@ -620,6 +631,7 @@ async function resetDemoDatabaseCore(prisma, options = {}) {
                     password: memberPasswordHash,
                     role: 'VIEWER',
                     aiEnabled: false,
+                    hasUnrestrictedAccess: true,
                 },
             ],
         });
@@ -651,26 +663,78 @@ async function resetDemoDatabaseCore(prisma, options = {}) {
         const zerodha = await tx.platform.create({
             data: { name: 'Zerodha', slug: 'zerodha', currency: 'INR' },
         });
+        const alexOwner = await tx.owner.create({
+            data: {
+                id: demo_seed_data_1.DEMO_OWNER_ALEX_ID,
+                name: demo_seed_data_1.DEMO_PRIMARY_DISPLAY_NAME,
+                slug: 'alex-mercer',
+                taxJurisdiction: 'CA',
+                costBasisMethod: 'CRA_ACB',
+                color: '#3b82f6',
+                isDefault: true,
+            },
+        });
+        const jordanOwner = await tx.owner.create({
+            data: {
+                id: demo_seed_data_1.DEMO_OWNER_JORDAN_ID,
+                name: demo_seed_data_1.DEMO_HOUSEHOLD_MEMBER_NAME,
+                slug: 'jordan-mercer',
+                taxJurisdiction: 'CA',
+                costBasisMethod: 'CRA_ACB',
+                color: '#10b981',
+                isDefault: false,
+            },
+        });
+        const cashAnchorDate = (0, demo_seed_data_1.getDemoRelativeDate)(1, 1, now);
         const accounts = {
             demoTfsa: await tx.account.create({
-                data: { name: demoUsername, type: 'TFSA', currency: 'CAD', platformId: wealthsimple.id, isActive: true },
+                data: { name: demoUsername, displayName: 'Alex TFSA (Wealthsimple)', type: 'TFSA', currency: 'CAD', platformId: wealthsimple.id, isActive: true, cashTrackingMode: 'HOLDINGS_ONLY' },
             }),
             jordanTfsa: await tx.account.create({
-                data: { name: demo_seed_data_1.DEMO_HOUSEHOLD_MEMBER_USERNAME, type: 'TFSA', currency: 'CAD', platformId: wealthsimple.id, isActive: true },
+                data: { name: demo_seed_data_1.DEMO_HOUSEHOLD_MEMBER_USERNAME, displayName: 'Jordan TFSA (Wealthsimple)', type: 'TFSA', currency: 'CAD', platformId: wealthsimple.id, isActive: true, cashTrackingMode: 'HOLDINGS_ONLY' },
             }),
             demoRrsp: await tx.account.create({
-                data: { name: demoUsername, type: 'RRSP', currency: 'CAD', platformId: questrade.id, isActive: true },
+                data: { name: demoUsername, displayName: 'Alex RRSP (Questrade)', type: 'RRSP', currency: 'CAD', platformId: questrade.id, isActive: true, cashTrackingMode: 'HOLDINGS_ONLY' },
             }),
             demoFhsa: await tx.account.create({
-                data: { name: demoUsername, type: 'FHSA', currency: 'CAD', platformId: questrade.id, isActive: true },
+                data: { name: demoUsername, displayName: 'Alex FHSA (Questrade)', type: 'FHSA', currency: 'CAD', platformId: questrade.id, isActive: true, cashTrackingMode: 'HOLDINGS_ONLY' },
             }),
             demoIbkr: await tx.account.create({
-                data: { name: demoUsername, type: 'Brokerage', currency: 'USD', platformId: ibkr.id, isActive: true },
+                data: {
+                    name: demoUsername,
+                    displayName: 'Alex IBKR Taxable USD',
+                    type: 'Brokerage',
+                    currency: 'USD',
+                    platformId: ibkr.id,
+                    isActive: true,
+                    cashTrackingMode: 'CASH_TRACKED',
+                    cashAnchorDate,
+                    cashAnchorBalances: { USD: 4250.0 },
+                },
             }),
             jordanZerodha: await tx.account.create({
-                data: { name: demo_seed_data_1.DEMO_HOUSEHOLD_MEMBER_USERNAME, type: 'Demat', currency: 'INR', platformId: zerodha.id, isActive: true },
+                data: {
+                    name: demo_seed_data_1.DEMO_HOUSEHOLD_MEMBER_USERNAME,
+                    displayName: 'Jordan Zerodha Demat',
+                    type: 'Demat',
+                    currency: 'INR',
+                    platformId: zerodha.id,
+                    isActive: true,
+                    cashTrackingMode: 'HOLDINGS_ONLY',
+                    costBasisMethodOverride: 'INDIA_FIFO',
+                },
             }),
         };
+        await tx.accountOwnership.createMany({
+            data: [
+                { accountId: accounts.demoTfsa.id, ownerId: alexOwner.id, ownershipPercent: 100 },
+                { accountId: accounts.jordanTfsa.id, ownerId: jordanOwner.id, ownershipPercent: 100 },
+                { accountId: accounts.demoRrsp.id, ownerId: alexOwner.id, ownershipPercent: 100 },
+                { accountId: accounts.demoFhsa.id, ownerId: alexOwner.id, ownershipPercent: 100 },
+                { accountId: accounts.demoIbkr.id, ownerId: alexOwner.id, ownershipPercent: 100 },
+                { accountId: accounts.jordanZerodha.id, ownerId: jordanOwner.id, ownershipPercent: 100 },
+            ],
+        });
         // 7. Seed initial portfolio investments
         const initialSpecs = demo_seed_data_1.DEMO_SYMBOL_CATALOG.filter((s) => s.inInitialPortfolio);
         await tx.investment.createMany({
@@ -683,12 +747,43 @@ async function resetDemoDatabaseCore(prisma, options = {}) {
         });
         const createdInvestments = await tx.investment.findMany({ select: { id: true, symbol: true } });
         const investmentIdBySymbol = new Map(createdInvestments.map((i) => [i.symbol, i.id]));
-        // 8. Seed multi-currency activities spanning ~3.5 years
-        const activitiesData = buildDemoActivitiesPayload(investmentIdBySymbol, accounts, now);
+        // Build fast trade-date FX map from generated demo FX series (USD -> CUR)
+        const fxHistoryByCurrency = new Map();
+        for (const row of marketCacheRows) {
+            if (row.symbol.endsWith('=X') && row.history && !row.symbol.includes('USD')) {
+                fxHistoryByCurrency.set(row.symbol.slice(0, -2), row.history);
+            }
+        }
+        const lookupDemoFxToUsd = (currency, date) => {
+            var _a;
+            const cur = currency.toUpperCase();
+            if (cur === 'USD')
+                return 1.0;
+            const hist = fxHistoryByCurrency.get(cur);
+            const spot = (_a = rateByCode.get(cur)) !== null && _a !== void 0 ? _a : 1.0;
+            if (hist) {
+                const targetKey = date.toISOString().slice(0, 10);
+                let bestDate = '';
+                let bestVal = 0;
+                for (const [d, v] of Object.entries(hist)) {
+                    if (d <= targetKey && d > bestDate && v > 0) {
+                        bestDate = d;
+                        bestVal = v;
+                    }
+                }
+                if (bestVal > 0)
+                    return 1 / bestVal;
+            }
+            return spot > 0 ? 1 / spot : 1.0;
+        };
+        // 8. Seed multi-currency activities spanning ~3.5 years with persisted trade-date FX
+        const rawActivitiesData = buildDemoActivitiesPayload(investmentIdBySymbol, accounts, now);
+        const activitiesData = rawActivitiesData.map((a) => (Object.assign(Object.assign({}, a), { fxRateToUsd: lookupDemoFxToUsd(a.currency, a.date), fxRateToAccount: 1.0, fxRateSource: 'AUTO' })));
         await tx.activity.createMany({ data: activitiesData });
         // 9. Seed Rebalancer targets & SystemSettings
         await tx.targetAllocation.createMany({
             data: targetAllocations.map((t) => ({
+                scopeKey: 'global',
                 symbol: t.symbol,
                 targetPercentage: t.targetPercentage,
                 yearlyDriftAdjustment: t.yearlyDriftAdjustment,

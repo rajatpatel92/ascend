@@ -103,8 +103,11 @@ export async function GET(request: NextRequest) {
             }
         }
 
-        // Apply Filters
-        let activities = allActivities;
+        // Apply Filters (exclude pure cash rows from security holdings loop)
+        let activities = allActivities.filter(
+            (a): a is typeof a & { investment: NonNullable<typeof a.investment> } =>
+                Boolean(a.investment && a.investmentId !== null)
+        );
         if (investmentTypes.length > 0) {
             activities = activities.filter(a => investmentTypes.includes(a.investment.type));
         }
