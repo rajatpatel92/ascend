@@ -17,6 +17,7 @@ import {
 } from 'react-icons/md';
 import { buildTaxStatusMap, type TaxStatus } from '@/lib/contribution-limits';
 import { classifyAccountTaxStatus, getTaxStatusLabel } from '@/lib/rebalance-extensions';
+import IbkrFlexCard from './_components/IbkrFlexCard';
 
 interface UserRecord {
     id: string;
@@ -1649,6 +1650,11 @@ export default function AccountsSettingsPage() {
                     )}
                 </section>
             </div>
+
+            <IbkrFlexCard
+                accounts={accounts}
+                onSynced={() => emitLiveSyncEvent('ACTIVITIES_CHANGED', { reason: 'ibkr-flex-sync' })}
+            />
 
             {/* 1-Click Cash Balance Snapshot Modal */}
             {snapshotAccount && (

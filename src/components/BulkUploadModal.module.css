@@ -1,7 +1,7 @@
 .dropZone {
     border: 2px dashed var(--card-border);
     border-radius: 0.875rem;
-    padding: 2.25rem 1.5rem;
+    padding: 2rem 1.5rem;
     text-align: center;
     cursor: pointer;
     transition: border-color 0.15s ease, background-color 0.15s ease;
@@ -9,7 +9,7 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 0.65rem;
+    gap: 0.55rem;
 }
 
 .dropZone:hover,
@@ -29,7 +29,7 @@
 }
 
 .uploadIcon {
-    font-size: 2.5rem;
+    font-size: 2.35rem;
     color: var(--primary);
 }
 
@@ -82,6 +82,72 @@
     color: var(--text-secondary);
 }
 
+.formatPill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    align-self: flex-start;
+    padding: 0.25rem 0.65rem;
+    border-radius: 999px;
+    font-size: 0.75rem;
+    font-weight: 700;
+    color: #1d4ed8;
+    background: rgba(37, 99, 235, 0.12);
+    border: 1px solid rgba(37, 99, 235, 0.25);
+}
+
+:global([data-theme='dark']) .formatPill {
+    color: #93c5fd;
+    background: rgba(59, 130, 246, 0.18);
+    border-color: rgba(96, 165, 250, 0.32);
+}
+
+.controlRow {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.75rem;
+}
+
+.fieldGroup {
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+}
+
+.fieldLabel {
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+}
+
+.fieldSelect,
+.fieldInput {
+    width: 100%;
+    padding: 0.5rem 0.65rem;
+    border-radius: 0.5rem;
+    border: 1px solid var(--card-border);
+    background: var(--card-bg);
+    color: var(--text-primary);
+    font-size: 0.85rem;
+}
+
+.mapperGrid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.65rem;
+    padding: 0.85rem;
+    border-radius: 0.75rem;
+    border: 1px solid var(--card-border);
+    background: var(--background);
+}
+
+.templateSaveRow {
+    display: flex;
+    gap: 0.5rem;
+    align-items: flex-end;
+    flex-wrap: wrap;
+}
+
 .schemaBox {
     padding: 0.9rem 1rem;
     border-radius: 0.75rem;
@@ -118,22 +184,22 @@
 
 .summaryGrid {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 0.75rem;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.65rem;
 }
 
 .statCard {
     background: var(--background);
     border: 1px solid var(--card-border);
     border-radius: 0.75rem;
-    padding: 0.9rem 1rem;
+    padding: 0.8rem 0.85rem;
     display: flex;
     flex-direction: column;
-    gap: 0.25rem;
+    gap: 0.2rem;
 }
 
 .statLabel {
-    font-size: 0.72rem;
+    font-size: 0.7rem;
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.04em;
@@ -142,7 +208,7 @@
 
 .statValue {
     font-family: var(--font-display), var(--font-sans), sans-serif;
-    font-size: 1.5rem;
+    font-size: 1.35rem;
     font-weight: 800;
     color: var(--text-primary);
     font-variant-numeric: tabular-nums;
@@ -156,6 +222,10 @@
     color: #34d399;
 }
 
+.statMuted {
+    color: var(--text-secondary);
+}
+
 .statDanger {
     color: #b91c1c;
 }
@@ -164,18 +234,23 @@
     color: #f87171;
 }
 
+.duplicateRow {
+    opacity: 0.55;
+    text-decoration: line-through;
+}
+
 .errorList {
-    max-height: 220px;
+    max-height: 200px;
     overflow-y: auto;
     border: 1px solid rgba(239, 68, 68, 0.3);
     border-radius: 0.75rem;
-    padding: 0.95rem 1rem;
+    padding: 0.85rem 1rem;
     background: rgba(239, 68, 68, 0.06);
 }
 
 .errorListTitle {
-    margin: 0 0 0.6rem;
-    font-size: 0.875rem;
+    margin: 0 0 0.5rem;
+    font-size: 0.85rem;
     font-weight: 700;
     color: #b91c1c;
 }
@@ -190,11 +265,11 @@
     margin: 0;
     display: flex;
     flex-direction: column;
-    gap: 0.45rem;
+    gap: 0.4rem;
 }
 
 .errorList li {
-    font-size: 0.8125rem;
+    font-size: 0.8rem;
     color: var(--text-primary);
     line-height: 1.4;
 }
@@ -228,10 +303,15 @@
 
 @media (max-width: 640px) {
     .summaryGrid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .controlRow,
+    .mapperGrid {
         grid-template-columns: 1fr;
     }
 
     .dropZone {
-        padding: 1.75rem 1rem;
+        padding: 1.5rem 1rem;
     }
 }
