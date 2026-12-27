@@ -16,6 +16,16 @@ import {
 
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 const OWNERS_WRITE_LOCK_ID = 72839109;
+const DEFAULT_OWNER_COLORS = [
+    '#3b82f6', // blue
+    '#10b981', // emerald
+    '#f59e0b', // amber
+    '#8b5cf6', // violet
+    '#ec4899', // pink
+    '#06b6d4', // cyan
+    '#f97316', // orange
+    '#6366f1', // indigo
+] as const;
 
 function slugifyOwnerName(name: string): string {
     const cleaned = name
@@ -132,6 +142,19 @@ export async function POST(request: Request) {
                 slug = `${slug.slice(0, 52)}-${Date.now().toString(36).slice(-6)}-${Math.random().toString(36).slice(2, 5)}`;
             }
 
+            let resolvedColor = color;
+            if (!resolvedColor) {
+                const existingOwners = await tx.owner.findMany({ select: { color: true } });
+                const usedColors = new Set(
+                    existingOwners
+                        .map((o) => o.color?.trim().toLowerCase())
+                        .filter((c): c is string => Boolean(c))
+                );
+                resolvedColor =
+                    DEFAULT_OWNER_COLORS.find((c) => !usedColors.has(c.toLowerCase())) ??
+                    DEFAULT_OWNER_COLORS[existingOwners.length % DEFAULT_OWNER_COLORS.length];
+            }
+
             if (isDefault) {
                 await tx.owner.updateMany({ where: { isDefault: true }, data: { isDefault: false } });
             }
@@ -141,7 +164,7 @@ export async function POST(request: Request) {
                     slug,
                     taxJurisdiction,
                     costBasisMethod,
-                    color,
+                    color: resolvedColor,
                     isDefault,
                 },
             });

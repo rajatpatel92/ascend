@@ -180,7 +180,6 @@ export default function AccountsSettingsPage() {
     const [newOwnerName, setNewOwnerName] = useState('');
     const [newOwnerJurisdiction, setNewOwnerJurisdiction] = useState('CA');
     const [newOwnerMethod, setNewOwnerMethod] = useState('CRA_ACB');
-    const [newOwnerColor, setNewOwnerColor] = useState('#3b82f6');
     const [editingOwnerId, setEditingOwnerId] = useState<string | null>(null);
     const [editOwnerData, setEditOwnerData] = useState({
         name: '',
@@ -325,7 +324,6 @@ export default function AccountsSettingsPage() {
                     name: newOwnerName.trim(),
                     taxJurisdiction: newOwnerJurisdiction,
                     costBasisMethod: newOwnerMethod,
-                    color: newOwnerColor,
                 }),
             });
             if (res.ok) {
@@ -945,16 +943,6 @@ export default function AccountsSettingsPage() {
                             })()}
                         </div>
                         <div className={styles.ownerFormActionRow}>
-                            <div className={styles.field} style={{ width: '88px', flexShrink: 0 }}>
-                                <label htmlFor="newOwnerColor" className={styles.label}>Color</label>
-                                <input
-                                    id="newOwnerColor"
-                                    type="color"
-                                    value={newOwnerColor}
-                                    onChange={(e) => setNewOwnerColor(e.target.value)}
-                                    className={styles.colorInput}
-                                />
-                            </div>
                             <button type="submit" className={styles.button} style={{ marginLeft: 'auto' }}>
                                 <MdAdd size={18} aria-hidden="true" />
                                 Add Owner
