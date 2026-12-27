@@ -1392,11 +1392,92 @@
     border: 1px solid rgba(0, 0, 0, 0.14);
 }
 
+.ownerPlatformGrid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--density-gap, 1.25rem);
+    align-items: start;
+    min-width: 0;
+}
+
+.ownerPlatformGrid > * {
+    min-width: 0;
+}
+
 .ownerGridForm {
     display: grid;
-    grid-template-columns: minmax(150px, 2fr) minmax(95px, 1fr) minmax(145px, 1.35fr) 56px auto;
-    gap: 0.65rem;
+    grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+    gap: 0.65rem 0.75rem;
     align-items: end;
+}
+
+.ownerFormActionRow {
+    display: flex;
+    align-items: flex-end;
+    gap: 0.65rem;
+    grid-column: 1 / -1;
+}
+
+.accountFormGrid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.75rem 0.85rem;
+    align-items: end;
+}
+
+.accountFormFooter {
+    display: flex;
+    align-items: flex-end;
+    justify-content: flex-end;
+    gap: 0.75rem;
+}
+
+.costBasisHelp {
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+    line-height: 1.45;
+    padding: 0.55rem 0.75rem;
+    border-radius: 0.5rem;
+    background: var(--background);
+    border: 1px solid var(--card-border);
+}
+
+.costBasisHelp strong {
+    color: var(--text-primary);
+    font-weight: 600;
+}
+
+.costBasisGuide {
+    border: 1px solid var(--card-border);
+    border-radius: 0.5rem;
+    background: var(--background);
+    padding: 0.45rem 0.7rem;
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+}
+
+.costBasisGuideSummary {
+    cursor: pointer;
+    font-weight: 600;
+    color: var(--text-primary);
+    list-style: none;
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+}
+
+.costBasisGuideSummary::-webkit-details-marker {
+    display: none;
+}
+
+.costBasisGuideList {
+    margin: 0.5rem 0 0;
+    padding: 0;
+    list-style: none;
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 0.35rem;
+    line-height: 1.4;
 }
 
 .colorInput {
@@ -1491,8 +1572,19 @@
     flex-wrap: wrap;
 }
 
+@media (max-width: 1180px) {
+    .ownerPlatformGrid {
+        grid-template-columns: 1fr;
+    }
+
+    .accountFormGrid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
 @media (max-width: 768px) {
-    .ownerGridForm {
+    .ownerGridForm,
+    .accountFormGrid {
         grid-template-columns: 1fr;
     }
 }

@@ -616,7 +616,7 @@ function AnalysisContent() {
     };
 
     const handleTabKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-        const tabs: Array<'overview' | 'tax-lots' | 'activities'> = ['overview', 'tax-lots', 'activities'];
+        const tabs: Array<'overview' | 'activities' | 'tax-lots'> = ['overview', 'activities', 'tax-lots'];
         const currentIndex = tabs.indexOf(activeTab);
         let nextIndex: number | null = null;
 
@@ -829,6 +829,26 @@ function AnalysisContent() {
                         ref={el => { tabRefs.current[1] = el; }}
                         type="button"
                         role="tab"
+                        id="symbol-tab-activities"
+                        aria-selected={activeTab === 'activities'}
+                        aria-controls="symbol-panel-activities"
+                        tabIndex={activeTab === 'activities' ? 0 : -1}
+                        className={styles.tabBtn}
+                        onClick={() => setActiveTab('activities')}
+                    >
+                        Activities
+                        <span className={styles.tabCount}>{data.activities.length}</span>
+                        {activeTab === 'activities' && (
+                            <SlidingIndicator
+                                layoutId="symbol-detail-tab"
+                                className={styles.tabIndicator}
+                            />
+                        )}
+                    </button>
+                    <button
+                        ref={el => { tabRefs.current[2] = el; }}
+                        type="button"
+                        role="tab"
                         id="symbol-tab-tax-lots"
                         aria-selected={activeTab === 'tax-lots'}
                         aria-controls="symbol-panel-tax-lots"
@@ -841,26 +861,6 @@ function AnalysisContent() {
                             <span className={styles.tabCount}>{data.openLots.length}</span>
                         )}
                         {activeTab === 'tax-lots' && (
-                            <SlidingIndicator
-                                layoutId="symbol-detail-tab"
-                                className={styles.tabIndicator}
-                            />
-                        )}
-                    </button>
-                    <button
-                        ref={el => { tabRefs.current[2] = el; }}
-                        type="button"
-                        role="tab"
-                        id="symbol-tab-activities"
-                        aria-selected={activeTab === 'activities'}
-                        aria-controls="symbol-panel-activities"
-                        tabIndex={activeTab === 'activities' ? 0 : -1}
-                        className={styles.tabBtn}
-                        onClick={() => setActiveTab('activities')}
-                    >
-                        Activities
-                        <span className={styles.tabCount}>{data.activities.length}</span>
-                        {activeTab === 'activities' && (
                             <SlidingIndicator
                                 layoutId="symbol-detail-tab"
                                 className={styles.tabIndicator}

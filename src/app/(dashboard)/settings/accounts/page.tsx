@@ -12,12 +12,13 @@ import {
     MdAccountBalanceWallet,
     MdAdd,
     MdClose,
+    MdHelpOutline,
     MdPeople,
     MdStorefront
 } from 'react-icons/md';
 import { buildTaxStatusMap, type TaxStatus } from '@/lib/contribution-limits';
 import { classifyAccountTaxStatus, getTaxStatusLabel } from '@/lib/rebalance-extensions';
-import IbkrFlexCard from './_components/IbkrFlexCard';
+import AccountTypesCard, { type AccountTypeItem } from './_components/AccountTypesCard';
 
 interface UserRecord {
     id: string;
@@ -55,13 +56,6 @@ interface PlatformRecord {
     currency: string;
 }
 
-interface AccountTypeRecord {
-    id: string;
-    name: string;
-    currency: string;
-    taxStatus?: TaxStatus;
-}
-
 interface AccountRecord {
     id: string;
     name: string;
@@ -87,8 +81,6 @@ interface SessionUser {
     role?: string;
 }
 
-type AccountStatusFilter = 'ALL' | 'ACTIVE' | 'INACTIVE';
-
 const JURISDICTION_OPTIONS = [
     { value: 'CA', label: 'CA (Canada)' },
     { value: 'US', label: 'US (United States)' },
@@ -96,13 +88,41 @@ const JURISDICTION_OPTIONS = [
 ] as const;
 
 const COST_BASIS_OPTIONS = [
-    { value: 'CRA_ACB', label: 'CRA ACB (Pooled)' },
-    { value: 'FIFO', label: 'FIFO' },
-    { value: 'HIFO', label: 'HIFO' },
-    { value: 'LIFO', label: 'LIFO' },
-    { value: 'SPEC_ID', label: 'Specific ID' },
-    { value: 'INDIA_FIFO', label: 'India FIFO' },
+    {
+        value: 'CRA_ACB',
+        label: 'CRA ACB (Pooled)',
+        description: 'Canada Average Cost — averages what you paid across all your taxable accounts for the same owner (keeps TFSA/RRSP separate). Standard rule for Canadian taxes.',
+    },
+    {
+        value: 'FIFO',
+        label: 'FIFO',
+        description: 'First-In, First-Out — sells your oldest shares first. Common default in the US.',
+    },
+    {
+        value: 'HIFO',
+        label: 'HIFO',
+        description: 'Highest-In, First-Out — sells your most expensive shares first to minimize taxable capital gains right now.',
+    },
+    {
+        value: 'LIFO',
+        label: 'LIFO',
+        description: 'Last-In, First-Out — sells your newest shares first.',
+    },
+    {
+        value: 'SPEC_ID',
+        label: 'Specific ID',
+        description: 'Specific Lot — lets you manually pick exactly which past purchase lot you are selling.',
+    },
+    {
+        value: 'INDIA_FIFO',
+        label: 'India FIFO',
+        description: 'India FIFO (per Demat) — sells your oldest shares first inside each individual Demat account or mutual fund folio.',
+    },
 ] as const;
+
+function getCostBasisInfo(method: string) {
+    return COST_BASIS_OPTIONS.find((m) => m.value === method);
+}
 
 function defaultMethodForJurisdiction(jurisdiction: string): string {
     if (jurisdiction === 'US') return 'FIFO';
@@ -152,7 +172,7 @@ function buildSplitsPayload(
 export default function AccountsSettingsPage() {
     const [accounts, setAccounts] = useState<AccountRecord[]>([]);
     const [platforms, setPlatforms] = useState<PlatformRecord[]>([]);
-    const [accountTypes, setAccountTypes] = useState<AccountTypeRecord[]>([]);
+    const [accountTypes, setAccountTypes] = useState<AccountTypeItem[]>([]);
     const [users, setUsers] = useState<UserRecord[]>([]);
     const [owners, setOwners] = useState<OwnerRecord[]>([]);
 
@@ -223,7 +243,6 @@ export default function AccountsSettingsPage() {
     const [isSavingSnapshot, setIsSavingSnapshot] = useState(false);
 
     const [customOptions, setCustomOptions] = useState<string[]>([]);
-    const [statusFilter, setStatusFilter] = useState<AccountStatusFilter>('ALL');
     const [errorBanner, setErrorBanner] = useState<string | null>(null);
     const [successBanner, setSuccessBanner] = useState<string | null>(null);
 
@@ -706,17 +725,6 @@ export default function AccountsSettingsPage() {
         }
     };
 
-    const filteredAccounts = useMemo(() => {
-        if (statusFilter === 'ACTIVE') return accounts.filter((a) => a.isActive !== false);
-        if (statusFilter === 'INACTIVE') return accounts.filter((a) => a.isActive === false);
-        return accounts;
-    }, [accounts, statusFilter]);
-
-    const activeAccountCount = useMemo(
-        () => accounts.filter((a) => a.isActive !== false).length,
-        [accounts]
-    );
-
     const taxStatusMap = useMemo(() => buildTaxStatusMap(accountTypes), [accountTypes]);
 
     const groupByCurrency = <T extends { currency?: string }>(items: T[]): Array<[string, T[]]> => {
@@ -740,7 +748,7 @@ export default function AccountsSettingsPage() {
     }
 
     const platformGroups = groupByCurrency(platforms);
-    const accountGroups = groupByCurrency(filteredAccounts);
+    const accountGroups = groupByCurrency(accounts);
 
     const getTaxPillClass = (status: TaxStatus) => {
         if (status === 'TAX_FREE') return styles.statusPositive;
@@ -868,222 +876,222 @@ export default function AccountsSettingsPage() {
                 </div>
             </CollapsibleBanner>
 
-            <section className={`${styles.card} ${styles.controlBar} ${styles.controlBarCompact}`} aria-label="Accounts summary and filter">
-                <div className={styles.pillGroup}>
-                    <span className={`${styles.statusPill} ${styles.statusNeutral}`}>
-                        {owners.length} Owner{owners.length === 1 ? '' : 's'}
-                    </span>
-                    <span className={`${styles.statusPill} ${styles.statusInfo}`}>
-                        {platforms.length} Platform{platforms.length === 1 ? '' : 's'}
-                    </span>
-                    <span className={`${styles.statusPill} ${styles.statusPositive}`}>
-                        {activeAccountCount} Active Account{activeAccountCount === 1 ? '' : 's'}
-                    </span>
-                    <span className={`${styles.statusPill} ${styles.statusNeutral}`}>
-                        {accounts.length - activeAccountCount} Inactive
-                    </span>
-                </div>
-
-                <div className={styles.filterPillGroup} role="group" aria-label="Filter accounts by status">
-                    {(
-                        [
-                            { id: 'ALL', label: `All (${accounts.length})` },
-                            { id: 'ACTIVE', label: `Active (${activeAccountCount})` },
-                            { id: 'INACTIVE', label: `Inactive (${accounts.length - activeAccountCount})` }
-                        ] as ReadonlyArray<{ id: AccountStatusFilter; label: string }>
-                    ).map((tab) => (
-                        <button
-                            key={tab.id}
-                            type="button"
-                            className={styles.filterPillBtn}
-                            aria-pressed={statusFilter === tab.id}
-                            onClick={() => setStatusFilter(tab.id)}
-                        >
-                            {tab.label}
-                        </button>
-                    ))}
-                </div>
-            </section>
-
-            {/* Household Owners Card */}
-            <section className={styles.card} aria-label="Household owners and tax jurisdictions">
-                <div className={styles.cardHeader}>
-                    <div className={styles.cardTitleGroup}>
-                        <h2 className={styles.cardTitle}>
-                            <MdPeople size={20} aria-hidden="true" />
-                            Household Owners
-                        </h2>
-                        <p className={styles.cardSubheading}>
-                            Define beneficial owners, tax jurisdictions, default cost-basis methods, and badge colors for Joint splits and RBAC scoping.
-                        </p>
+            <div className={styles.ownerPlatformGrid}>
+                {/* Household Owners Card */}
+                <section className={styles.card} aria-label="Household owners and tax jurisdictions">
+                    <div className={styles.cardHeader}>
+                        <div className={styles.cardTitleGroup}>
+                            <h2 className={styles.cardTitle}>
+                                <MdPeople size={20} aria-hidden="true" />
+                                Household Owners
+                            </h2>
+                            <p className={styles.cardSubheading}>
+                                Define beneficial owners, tax jurisdictions, default cost-basis methods, and badge colors for Joint splits and RBAC scoping.
+                            </p>
+                        </div>
+                        <span className={`${styles.statusPill} ${styles.statusNeutral}`}>
+                            {owners.length} Owner{owners.length === 1 ? '' : 's'}
+                        </span>
                     </div>
-                    <span className={`${styles.statusPill} ${styles.statusNeutral}`}>
-                        {owners.length} Owner{owners.length === 1 ? '' : 's'}
-                    </span>
-                </div>
 
-                <form onSubmit={handleAddOwner} className={styles.ownerGridForm}>
-                    <div className={styles.field}>
-                        <label htmlFor="newOwnerName" className={styles.label}>Owner Name</label>
-                        <input
-                            id="newOwnerName"
-                            type="text"
-                            value={newOwnerName}
-                            onChange={(e) => setNewOwnerName(e.target.value)}
-                            placeholder="e.g. Alex"
-                            className={styles.input}
-                        />
-                    </div>
-                    <div className={styles.field}>
-                        <label htmlFor="newOwnerJur" className={styles.label}>Jurisdiction</label>
-                        <select
-                            id="newOwnerJur"
-                            value={newOwnerJurisdiction}
-                            onChange={(e) => {
-                                const jur = e.target.value;
-                                setNewOwnerJurisdiction(jur);
-                                setNewOwnerMethod(defaultMethodForJurisdiction(jur));
-                            }}
-                            className={styles.select}
-                        >
-                            {JURISDICTION_OPTIONS.map((j) => (
-                                <option key={j.value} value={j.value}>{j.label}</option>
-                            ))}
-                        </select>
-                    </div>
-                    <div className={styles.field}>
-                        <label htmlFor="newOwnerMethod" className={styles.label}>Cost Basis Method</label>
-                        <select
-                            id="newOwnerMethod"
-                            value={newOwnerMethod}
-                            onChange={(e) => setNewOwnerMethod(e.target.value)}
-                            className={styles.select}
-                        >
+                    <form onSubmit={handleAddOwner} className={styles.ownerGridForm}>
+                        <div className={styles.field}>
+                            <label htmlFor="newOwnerName" className={styles.label}>Owner Name</label>
+                            <input
+                                id="newOwnerName"
+                                type="text"
+                                value={newOwnerName}
+                                onChange={(e) => setNewOwnerName(e.target.value)}
+                                placeholder="e.g. Alex"
+                                className={styles.input}
+                            />
+                        </div>
+                        <div className={styles.field}>
+                            <label htmlFor="newOwnerJur" className={styles.label}>Jurisdiction</label>
+                            <select
+                                id="newOwnerJur"
+                                value={newOwnerJurisdiction}
+                                onChange={(e) => {
+                                    const jur = e.target.value;
+                                    setNewOwnerJurisdiction(jur);
+                                    setNewOwnerMethod(defaultMethodForJurisdiction(jur));
+                                }}
+                                className={styles.select}
+                            >
+                                {JURISDICTION_OPTIONS.map((j) => (
+                                    <option key={j.value} value={j.value}>{j.label}</option>
+                                ))}
+                            </select>
+                        </div>
+                        <div className={styles.field} style={{ gridColumn: '1 / -1' }}>
+                            <label htmlFor="newOwnerMethod" className={styles.label}>Cost Basis Method</label>
+                            <select
+                                id="newOwnerMethod"
+                                value={newOwnerMethod}
+                                onChange={(e) => setNewOwnerMethod(e.target.value)}
+                                className={styles.select}
+                            >
+                                {COST_BASIS_OPTIONS.map((m) => (
+                                    <option key={m.value} value={m.value}>{m.label}</option>
+                                ))}
+                            </select>
+                            {(() => {
+                                const info = getCostBasisInfo(newOwnerMethod);
+                                return info ? (
+                                    <p className={styles.costBasisHelp} style={{ margin: '0.25rem 0 0' }}>
+                                        <strong>{info.label}:</strong> {info.description}
+                                    </p>
+                                ) : null;
+                            })()}
+                        </div>
+                        <div className={styles.ownerFormActionRow}>
+                            <div className={styles.field} style={{ width: '88px', flexShrink: 0 }}>
+                                <label htmlFor="newOwnerColor" className={styles.label}>Color</label>
+                                <input
+                                    id="newOwnerColor"
+                                    type="color"
+                                    value={newOwnerColor}
+                                    onChange={(e) => setNewOwnerColor(e.target.value)}
+                                    className={styles.colorInput}
+                                />
+                            </div>
+                            <button type="submit" className={styles.button} style={{ marginLeft: 'auto' }}>
+                                <MdAdd size={18} aria-hidden="true" />
+                                Add Owner
+                            </button>
+                        </div>
+                    </form>
+
+                    <details className={styles.costBasisGuide}>
+                        <summary className={styles.costBasisGuideSummary}>
+                            <MdHelpOutline size={15} aria-hidden="true" />
+                            <span>What do CRA_ACB, FIFO, HIFO, and other cost-basis rules mean?</span>
+                        </summary>
+                        <ul className={styles.costBasisGuideList}>
                             {COST_BASIS_OPTIONS.map((m) => (
-                                <option key={m.value} value={m.value}>{m.label}</option>
+                                <li key={m.value}>
+                                    <strong>{m.value} ({m.label}):</strong> {m.description}
+                                </li>
                             ))}
-                        </select>
-                    </div>
-                    <div className={styles.field}>
-                        <label htmlFor="newOwnerColor" className={styles.label}>Color</label>
-                        <input
-                            id="newOwnerColor"
-                            type="color"
-                            value={newOwnerColor}
-                            onChange={(e) => setNewOwnerColor(e.target.value)}
-                            className={styles.colorInput}
-                        />
-                    </div>
-                    <button type="submit" className={styles.button}>
-                        <MdAdd size={18} aria-hidden="true" />
-                        Add Owner
-                    </button>
-                </form>
+                        </ul>
+                    </details>
 
-                {owners.length === 0 ? (
-                    <div className={styles.emptyState}>No household owners configured yet.</div>
-                ) : (
-                    <ul className={styles.list}>
-                        {owners.map((owner) => (
-                            <li key={owner.id} className={styles.item}>
-                                {editingOwnerId === owner.id ? (
-                                    <div className={styles.editForm}>
-                                        <input
-                                            value={editOwnerData.name}
-                                            onChange={(e) => setEditOwnerData({ ...editOwnerData, name: e.target.value })}
-                                            aria-label="Edit owner name"
-                                            className={styles.input}
-                                            style={{ flex: '2 1 140px' }}
-                                        />
-                                        <select
-                                            value={editOwnerData.taxJurisdiction}
-                                            onChange={(e) => setEditOwnerData({ ...editOwnerData, taxJurisdiction: e.target.value })}
-                                            aria-label="Edit owner jurisdiction"
-                                            className={styles.select}
-                                            style={{ flex: '1 1 110px' }}
-                                        >
-                                            {JURISDICTION_OPTIONS.map((j) => (
-                                                <option key={j.value} value={j.value}>{j.label}</option>
-                                            ))}
-                                        </select>
-                                        <select
-                                            value={editOwnerData.costBasisMethod}
-                                            onChange={(e) => setEditOwnerData({ ...editOwnerData, costBasisMethod: e.target.value })}
-                                            aria-label="Edit owner cost basis method"
-                                            className={styles.select}
-                                            style={{ flex: '1 1 140px' }}
-                                        >
-                                            {COST_BASIS_OPTIONS.map((m) => (
-                                                <option key={m.value} value={m.value}>{m.label}</option>
-                                            ))}
-                                        </select>
-                                        <input
-                                            type="color"
-                                            value={editOwnerData.color}
-                                            onChange={(e) => setEditOwnerData({ ...editOwnerData, color: e.target.value })}
-                                            aria-label="Edit owner badge color"
-                                            className={styles.colorInput}
-                                            style={{ width: '48px' }}
-                                        />
-                                        <div className={styles.editActions}>
-                                            <button type="button" onClick={handleUpdateOwner} className={styles.saveButton}>Save</button>
-                                            <button type="button" onClick={() => setEditingOwnerId(null)} className={styles.cancelButton}>Cancel</button>
-                                        </div>
-                                    </div>
-                                ) : (
-                                    <>
-                                        <div className={styles.accountInfo}>
-                                            <span className={styles.accountName} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
-                                                <span
-                                                    className={styles.ownerColorDot}
-                                                    style={{ backgroundColor: owner.color || '#3b82f6' }}
-                                                    aria-hidden="true"
+                    {owners.length === 0 ? (
+                        <div className={styles.emptyState}>No household owners configured yet.</div>
+                    ) : (
+                        <ul className={styles.list}>
+                            {owners.map((owner) => (
+                                <li key={owner.id} className={styles.item}>
+                                    {editingOwnerId === owner.id ? (
+                                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', width: '100%' }}>
+                                            <div className={styles.editForm}>
+                                                <input
+                                                    value={editOwnerData.name}
+                                                    onChange={(e) => setEditOwnerData({ ...editOwnerData, name: e.target.value })}
+                                                    aria-label="Edit owner name"
+                                                    className={styles.input}
+                                                    style={{ flex: '2 1 140px' }}
                                                 />
-                                                <span>{owner.name}</span>
-                                                <span className={`${styles.statusPill} ${styles.statusInfo}`}>
-                                                    {getJurisdictionBadge(owner.taxJurisdiction)}
-                                                </span>
-                                                <span className={`${styles.statusPill} ${styles.statusNeutral}`}>
-                                                    {owner.costBasisMethod}
-                                                </span>
-                                            </span>
-                                            <span className={styles.accountMeta}>
-                                                {owner._count?.accounts ?? 0} linked account{(owner._count?.accounts ?? 0) === 1 ? '' : 's'}
-                                            </span>
+                                                <select
+                                                    value={editOwnerData.taxJurisdiction}
+                                                    onChange={(e) => setEditOwnerData({ ...editOwnerData, taxJurisdiction: e.target.value })}
+                                                    aria-label="Edit owner jurisdiction"
+                                                    className={styles.select}
+                                                    style={{ flex: '1 1 110px' }}
+                                                >
+                                                    {JURISDICTION_OPTIONS.map((j) => (
+                                                        <option key={j.value} value={j.value}>{j.label}</option>
+                                                    ))}
+                                                </select>
+                                                <select
+                                                    value={editOwnerData.costBasisMethod}
+                                                    onChange={(e) => setEditOwnerData({ ...editOwnerData, costBasisMethod: e.target.value })}
+                                                    aria-label="Edit owner cost basis method"
+                                                    className={styles.select}
+                                                    style={{ flex: '1 1 140px' }}
+                                                >
+                                                    {COST_BASIS_OPTIONS.map((m) => (
+                                                        <option key={m.value} value={m.value}>{m.label}</option>
+                                                    ))}
+                                                </select>
+                                                <input
+                                                    type="color"
+                                                    value={editOwnerData.color}
+                                                    onChange={(e) => setEditOwnerData({ ...editOwnerData, color: e.target.value })}
+                                                    aria-label="Edit owner badge color"
+                                                    className={styles.colorInput}
+                                                    style={{ width: '48px' }}
+                                                />
+                                                <div className={styles.editActions}>
+                                                    <button type="button" onClick={handleUpdateOwner} className={styles.saveButton}>Save</button>
+                                                    <button type="button" onClick={() => setEditingOwnerId(null)} className={styles.cancelButton}>Cancel</button>
+                                                </div>
+                                            </div>
+                                            {(() => {
+                                                const editInfo = getCostBasisInfo(editOwnerData.costBasisMethod);
+                                                return editInfo ? (
+                                                    <p className={styles.costBasisHelp} style={{ margin: 0 }}>
+                                                        <strong>{editInfo.label}:</strong> {editInfo.description}
+                                                    </p>
+                                                ) : null;
+                                            })()}
                                         </div>
-                                        <div className={styles.itemActions}>
-                                            <button
-                                                type="button"
-                                                onClick={() => {
-                                                    setEditingOwnerId(owner.id);
-                                                    setEditOwnerData({
-                                                        name: owner.name,
-                                                        taxJurisdiction: owner.taxJurisdiction,
-                                                        costBasisMethod: owner.costBasisMethod,
-                                                        color: owner.color || '#3b82f6',
-                                                    });
-                                                }}
-                                                className={styles.editButton}
-                                            >
-                                                Edit
-                                            </button>
-                                            <button
-                                                type="button"
-                                                onClick={() => handleDeleteOwner(owner.id)}
-                                                className={styles.deleteButton}
-                                            >
-                                                Delete
-                                            </button>
-                                        </div>
-                                    </>
-                                )}
-                            </li>
-                        ))}
-                    </ul>
-                )}
-            </section>
+                                    ) : (
+                                        <>
+                                            <div className={styles.accountInfo}>
+                                                <span className={styles.accountName} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                                                    <span
+                                                        className={styles.ownerColorDot}
+                                                        style={{ backgroundColor: owner.color || '#3b82f6' }}
+                                                        aria-hidden="true"
+                                                    />
+                                                    <span>{owner.name}</span>
+                                                    <span className={`${styles.statusPill} ${styles.statusInfo}`}>
+                                                        {getJurisdictionBadge(owner.taxJurisdiction)}
+                                                    </span>
+                                                    <span
+                                                        className={`${styles.statusPill} ${styles.statusNeutral}`}
+                                                        title={getCostBasisInfo(owner.costBasisMethod)?.description}
+                                                    >
+                                                        {owner.costBasisMethod}
+                                                    </span>
+                                                </span>
+                                                <span className={styles.accountMeta}>
+                                                    {owner._count?.accounts ?? 0} linked account{(owner._count?.accounts ?? 0) === 1 ? '' : 's'}
+                                                </span>
+                                            </div>
+                                            <div className={styles.itemActions}>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setEditingOwnerId(owner.id);
+                                                        setEditOwnerData({
+                                                            name: owner.name,
+                                                            taxJurisdiction: owner.taxJurisdiction,
+                                                            costBasisMethod: owner.costBasisMethod,
+                                                            color: owner.color || '#3b82f6',
+                                                        });
+                                                    }}
+                                                    className={styles.editButton}
+                                                >
+                                                    Edit
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleDeleteOwner(owner.id)}
+                                                    className={styles.deleteButton}
+                                                >
+                                                    Delete
+                                                </button>
+                                            </div>
+                                        </>
+                                    )}
+                                </li>
+                            ))}
+                        </ul>
+                    )}
+                </section>
 
-            <div className={styles.accountsGrid}>
                 {/* Platforms Card */}
                 <section className={styles.card} aria-label="Brokerages and platforms">
                     <div className={styles.cardHeader}>
@@ -1202,26 +1210,28 @@ export default function AccountsSettingsPage() {
                         </div>
                     )}
                 </section>
+            </div>
 
-                {/* Accounts Card */}
-                <section className={styles.card} aria-label="Investment accounts">
-                    <div className={styles.cardHeader}>
-                        <div className={styles.cardTitleGroup}>
-                            <h2 className={styles.cardTitle}>
-                                <MdAccountBalance size={20} aria-hidden="true" />
-                                Accounts
-                            </h2>
-                            <p className={styles.cardSubheading}>
-                                Link account owners, Joint splits, opt-in cash ledgers, tax classifications, and platforms.
-                            </p>
-                        </div>
-
-                        <span className={`${styles.statusPill} ${styles.statusNeutral}`}>
-                            {filteredAccounts.length} Shown
-                        </span>
+            {/* Accounts Card */}
+            <section className={styles.card} aria-label="Investment accounts">
+                <div className={styles.cardHeader}>
+                    <div className={styles.cardTitleGroup}>
+                        <h2 className={styles.cardTitle}>
+                            <MdAccountBalance size={20} aria-hidden="true" />
+                            Accounts
+                        </h2>
+                        <p className={styles.cardSubheading}>
+                            Link account owners, Joint splits, opt-in cash ledgers, tax classifications, and platforms.
+                        </p>
                     </div>
 
-                    <form onSubmit={handleAddAccount} className={styles.formColumnWrap}>
+                    <span className={`${styles.statusPill} ${styles.statusNeutral}`}>
+                        {accounts.length} Total
+                    </span>
+                </div>
+
+                <form onSubmit={handleAddAccount} className={styles.formColumnWrap}>
+                    <div className={styles.accountFormGrid}>
                         <div className={styles.field}>
                             <label htmlFor="newAccountOwner" className={styles.label}>Account Key / Legacy Owner</label>
                             {isCustomNewAccountName ? (
@@ -1365,17 +1375,20 @@ export default function AccountsSettingsPage() {
                                 ))}
                             </select>
                         </div>
+                    </div>
 
-                        {renderSplitEditor(newAccountSplits, setNewAccountSplits, 'new-split')}
+                    {renderSplitEditor(newAccountSplits, setNewAccountSplits, 'new-split')}
 
+                    <div className={styles.accountFormFooter}>
                         <button type="submit" className={styles.button}>
                             <MdAdd size={18} aria-hidden="true" />
                             Add Account
                         </button>
-                    </form>
+                    </div>
+                </form>
 
-                    {accountGroups.length === 0 ? (
-                        <div className={styles.emptyState}>No accounts match the selected filter.</div>
+                {accountGroups.length === 0 ? (
+                    <div className={styles.emptyState}>No accounts configured yet.</div>
                     ) : (
                         <div className={styles.groupedStack}>
                             {accountGroups.map(([curr, groupItems]) => (
@@ -1584,7 +1597,10 @@ export default function AccountsSettingsPage() {
                                                                         </span>
                                                                     )}
                                                                     {account.costBasisMethodOverride && (
-                                                                        <span className={`${styles.statusPill} ${styles.statusNeutral}`}>
+                                                                        <span
+                                                                            className={`${styles.statusPill} ${styles.statusNeutral}`}
+                                                                            title={getCostBasisInfo(account.costBasisMethodOverride)?.description}
+                                                                        >
                                                                             {account.costBasisMethodOverride}
                                                                         </span>
                                                                     )}
@@ -1649,11 +1665,16 @@ export default function AccountsSettingsPage() {
                         </div>
                     )}
                 </section>
-            </div>
 
-            <IbkrFlexCard
-                accounts={accounts}
-                onSynced={() => emitLiveSyncEvent('ACTIVITIES_CHANGED', { reason: 'ibkr-flex-sync' })}
+            <AccountTypesCard
+                accountTypes={accountTypes}
+                canEdit={role === 'ADMIN'}
+                onChanged={async () => {
+                    await loadAllData();
+                    emitLiveSyncEvent('PORTFOLIO_UPDATED', { reason: 'account-types-updated' });
+                }}
+                onSuccess={(msg) => setSuccessBanner(msg)}
+                onError={(msg) => setErrorBanner(msg)}
             />
 
             {/* 1-Click Cash Balance Snapshot Modal */}
