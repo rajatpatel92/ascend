@@ -111,10 +111,21 @@ When transferring holdings between brokerages or consolidating accounts:
 
 ---
 
-## 📁 5. Bulk Data Management & CSV Import Alias Mapping
+## 📁 5. Bulk Data Management, Universal Importers & Zero-Aggregator Sync
 
-### Bulk CSV Import (`BulkUploadModal` & `/api/activities/import`)
-Upload brokerage CSV exports with a two-stage validation and execution pipeline:
+### Universal Brokerage Importer (`BulkUploadModal` & `/api/activities/import`)
+Upload brokerage exports (`.csv`, `.tsv`, `.xlsx`, `.xml`, `.json`) with zero third-party aggregators and deterministic **SHA-256 `importHash`** deduplication (including `intraDayOccurrenceIndex` handling for identical same-day partial fills):
+
+* **Canada**: Wealthsimple CSV, Questrade CSV / XLSX, TD Direct Investing, RBC Direct Investing, BMO InvestorLine, CIBC Investor's Edge (incl. `ROC` / Return of Capital).
+* **US & Global**: Interactive Brokers Activity CSV & XXE-hardened Flex Query XML, Charles Schwab, Fidelity, Vanguard US.
+* **India**: Zerodha Console Tradebook CSV / XLSX (`.NS` / `.BO`), CAMS / KFintech CAS (resolving `INF*` ISINs directly to `XXXXXX.AMFI` symbols via `getAmfiCatalog().byIsin`).
+* **Competitor Migrations & Custom Mapper**: Ghostfolio JSON/CSV, Portfolio Performance localized CSV (`;` / `1.234,56`), and a **Visual Column Mapper** backed by saved `ImportTemplate` mappings (`/api/import-templates`).
+* **Direct Free IBKR Flex Auto-Sync**: Configure encrypted IBKR Flex tokens in **Settings > Accounts** for manual or daily `05:00` syncs directly from `ndcdyn.interactivebrokers.com` / `gdcdyn.interactivebrokers.com` (strictly disabled in `DEMO_MODE`).
+
+### Multi-Jurisdiction Tax Lots & Opt-In Cash Ledger
+* **Cost-Basis Methods**: `CRA_ACB` (cross-account taxable pooling + `RETURN_OF_CAPITAL` + CRA s.40(3) negative-ACB gain + `PHANTOM_DIST`), US `FIFO` / `HIFO` / `LIFO` / `SPEC_ID` (`>365d` ST/LT clocks), and India `INDIA_FIFO` (per-account Demat/Folio 12-month clocks).
+* **Local vs. FX Return Split**: Inspect open tax lots, realized disposals, negative-ACB gains, and historical trade-date FX vs. spot FX decomposition in `/analysis/[symbol]` under the **Tax Lots & ACB** tab.
+* **Dual-Mode Cash Ledger**: Existing accounts stay `HOLDINGS_ONLY` by default (never emitting phantom negative cash). Opt in per account to `CASH_TRACKED` via a 1-click **Cash Balance Snapshot** modal with Paired-Dividend DRIP protection and idle-cash quick-fill in the Rebalancer.
 
 ```csv
 Date,Type,Symbol,Quantity,Price,Username,Account Type,Platform,Fee,Currency
