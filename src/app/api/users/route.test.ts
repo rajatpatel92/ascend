@@ -152,7 +152,7 @@ test('POST /api/users', async (t) => {
     const req = new Request('http://localhost/api/users', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username: 'existinguser', password: 'pass', role: 'USER' })
+      body: JSON.stringify({ username: 'existinguser', password: 'pass', role: 'VIEWER' })
     });
 
     const res = await POST(req);
@@ -174,7 +174,8 @@ test('POST /api/users', async (t) => {
       return {
         id: 'new-user-id',
         username: args.data.username,
-        role: args.data.role
+        role: args.data.role,
+        hasUnrestrictedAccess: args.data.hasUnrestrictedAccess
       };
     };
 
@@ -196,7 +197,8 @@ test('POST /api/users', async (t) => {
     assert.deepStrictEqual(json, {
       id: 'new-user-id',
       username: 'john_doe',
-      role: 'EDITOR'
+      role: 'EDITOR',
+      hasUnrestrictedAccess: false
     });
 
     assert.ok(createArgs);
@@ -224,7 +226,7 @@ test('POST /api/users', async (t) => {
       const req = new Request('http://localhost/api/users', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: 'erruser', password: 'pass', role: 'USER' })
+        body: JSON.stringify({ username: 'erruser', password: 'pass', role: 'VIEWER' })
       });
 
       const res = await POST(req);
@@ -289,11 +291,15 @@ test('GET /api/users', async (t) => {
       });
 
       let findManyArgs: any = null;
+      (globalThis as any).mockPrismaUser.findUnique = async () => ({
+        hasUnrestrictedAccess: true,
+        ownerAccess: []
+      });
       (globalThis as any).mockPrismaUser.findMany = async (args: any) => {
         findManyArgs = args;
         return [
           { id: 'user-1', username: 'u1', name: 'User 1', role: 'ADMIN', createdAt: new Date() },
-          { id: 'user-2', username: 'u2', name: 'User 2', role: 'USER', createdAt: new Date() }
+          { id: 'user-2', username: 'u2', name: 'User 2', role: 'VIEWER', createdAt: new Date() }
         ];
       };
 

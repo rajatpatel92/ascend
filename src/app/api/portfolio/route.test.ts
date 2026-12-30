@@ -101,7 +101,7 @@ const { GET } = await import('./route.ts');
 
 test('GET /api/portfolio', async (t) => {
     t.beforeEach(() => {
-        mockGlobals.__mockAuth = async () => ({ user: { name: 'Test User' } });
+        mockGlobals.__mockAuth = async () => ({ user: { name: 'Test User', role: 'ADMIN' } });
         mockGlobals.__mockPrisma = {
             activity: {
                 findMany: async () => []
@@ -1067,5 +1067,92 @@ test('GET /api/portfolio', async (t) => {
         } finally {
             subT.mock.timers.reset();
         }
+    });
+
+    await t.test('uses historical trade-date FX for cost basis and decomposes local vs FX gains exactly', async () => {
+        mockGlobals.__mockPrisma.activityType.findMany = async () => [
+            { name: 'BUY', behavior: 'ADD' },
+            { name: 'RETURN_OF_CAPITAL', behavior: 'ROC' },
+        ];
+        mockGlobals.__mockPrisma.marketDataCache = {
+            findMany: async () => [
+                {
+                    symbol: 'CAD=X',
+                    price: 1.4,
+                    history: {
+                        '2024-01-10': 1.25,
+                        '2026-12-27': 1.4,
+                    },
+                },
+            ],
+        };
+        mockGlobals.__mockPrisma.activity.findMany = async () => [
+            {
+                id: 'usd-buy',
+                type: 'BUY',
+                date: new Date('2024-01-10T00:00:00Z'),
+                quantity: 10,
+                price: 100, // $1,000 USD bought @ 1.25 = $1,250 CAD (NOT $1,400 spot!)
+                fee: 0,
+                currency: 'USD',
+                accountId: 'acc-us',
+                investment: { symbol: 'AAPL', name: 'Apple Inc.', type: 'EQUITY', currencyCode: 'USD' },
+                platform: { name: 'IBKR' },
+                account: { id: 'acc-us', name: 'Alex', type: 'Taxable', currency: 'USD', taxStatus: 'TAXABLE' },
+            },
+            {
+                id: 'cad-buy',
+                type: 'BUY',
+                date: new Date('2024-01-10T00:00:00Z'),
+                quantity: 10,
+                price: 50, // $500 CAD viewed in CAD -> exact 0 FX gain
+                fee: 0,
+                currency: 'CAD',
+                accountId: 'acc-ca',
+                investment: { symbol: 'XEQT.TO', name: 'iShares Core Equity', type: 'ETF', currencyCode: 'CAD' },
+                platform: { name: 'Wealthsimple' },
+                account: { id: 'acc-ca', name: 'Alex', type: 'Taxable', currency: 'CAD', taxStatus: 'TAXABLE' },
+            },
+        ];
+        mockGlobals.__mockMarketDataService.getPrice = async (symbol: string) => {
+            if (symbol === 'AAPL') return { price: 110, currency: 'USD', regularMarketChange: 0, regularMarketChangePercent: 0 };
+            if (symbol === 'XEQT.TO') return { price: 55, currency: 'CAD', regularMarketChange: 0, regularMarketChangePercent: 0 };
+            return null;
+        };
+        mockGlobals.__mockMarketDataService.getExchangeRate = async (from: string, to: string) => {
+            if (from === 'USD' && to === 'CAD') return 1.4;
+            if (from === 'CAD' && to === 'USD') return 1 / 1.4;
+            return 1;
+        };
+
+        const res = await GET(new Request('http://localhost/api/portfolio?currency=CAD') as Parameters<typeof GET>[0]);
+        assert.strictEqual(res.status, 200);
+        const data = await res.json();
+
+        const aapl = data.constituents.find((c: { symbol: string }) => c.symbol === 'AAPL');
+        const xeqt = data.constituents.find((c: { symbol: string }) => c.symbol === 'XEQT.TO');
+
+        // AAPL: Cost basis = 1000 * 1.25 = 1250 CAD; Value = 1100 * 1.40 = 1540 CAD; Total = 290 CAD
+        // Local price gain = (110 - 100) * 10 * 1.25 = 125 CAD; FX gain = 290 - 125 = 165 CAD
+        assert.ok(Math.abs(aapl.bookValueDisplay - 1250) < 0.01, `Expected 1250, got ${aapl.bookValueDisplay}`);
+        assert.ok(Math.abs(aapl.bookValueTarget - 1250) < 0.01);
+        assert.ok(Math.abs(aapl.localGainDisplay - 125) < 0.01, `Expected 125, got ${aapl.localGainDisplay}`);
+        assert.ok(Math.abs(aapl.fxGainDisplay - 165) < 0.01, `Expected 165, got ${aapl.fxGainDisplay}`);
+        assert.ok(Math.abs(aapl.localGainDisplay + aapl.fxGainDisplay - aapl.totalGainDisplay) < 0.01);
+
+        // XEQT.TO: CAD in CAD => exact 0 FX gain and 500 cost basis
+        assert.ok(Math.abs(xeqt.bookValueDisplay - 500) < 0.01);
+        assert.strictEqual(xeqt.fxGainDisplay, 0);
+        assert.ok(Math.abs(xeqt.localGainDisplay - 50) < 0.01);
+
+        // Portfolio totals: 1250 + 500 = 1750 cost basis; 1540 + 550 = 2090 value; local+fx === 340
+        assert.ok(Math.abs(data.totalCostBasis - 1750) < 0.01);
+        assert.ok(Math.abs(data.totalValue - 2090) < 0.01);
+        assert.ok(Math.abs(data.localUnrealizedGain + data.fxUnrealizedGain - (data.totalValue - data.totalCostBasis)) < 0.01);
+    });
+
+    await t.test('rejects invalid currency query parameters with 400', async () => {
+        const res = await GET(new Request('http://localhost/api/portfolio?currency=INVALID') as Parameters<typeof GET>[0]);
+        assert.strictEqual(res.status, 400);
     });
 });

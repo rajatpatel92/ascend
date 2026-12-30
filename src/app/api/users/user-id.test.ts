@@ -20,7 +20,7 @@ export async function resolve(specifier, context, nextResolve) {
   if (specifier === "next/server") {
     return {
       shortCircuit: true,
-      url: "data:text/javascript," + encodeURIComponent("export class NextResponse extends Response { constructor(body, init) { super(body, init); } }")
+      url: "data:text/javascript," + encodeURIComponent("export class NextResponse extends Response { static json(data, init) { return new Response(JSON.stringify(data), { ...init, headers: { 'content-type': 'application/json', ...(init?.headers || {}) } }); } }")
     };
   }
   if (specifier === "bcryptjs") {
@@ -43,14 +43,18 @@ export async function resolve(specifier, context, nextResolve) {
 // Setup global delegate proxy before importing route handler
 const prismaDelegate: {
     user: {
+        findUnique: (args: any) => Promise<any>;
         update: (args: any) => Promise<any>;
         delete: (args: any) => Promise<any>;
-    }
+    };
+    $transaction: (cb: (tx: any) => Promise<any>) => Promise<any>;
 } = {
     user: {
+        findUnique: async (args: any) => ({ id: args?.where?.id || 'user1', role: 'VIEWER' }),
         update: async (args: any) => globalThis.mockPrismaUserUpdate(args),
         delete: async (args: any) => globalThis.mockPrismaUserDelete(args)
-    }
+    },
+    $transaction: async (cb: (tx: any) => Promise<any>) => cb(prismaDelegate)
 };
 
 (globalThis as any).mockPrisma = prismaDelegate;

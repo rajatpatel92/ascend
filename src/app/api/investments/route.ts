@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/api-auth';
-import { auth } from '@/auth';
+import { buildActivityOwnerWhere, resolveAccessibleOwnerScope } from '@/lib/household-scope';
 import { checkDemoRateLimit } from '@/lib/demo-mode';
 
 export const dynamic = 'force-dynamic';
@@ -16,13 +16,14 @@ export async function GET(request: Request) {
     try {
         const { searchParams } = new URL(request.url);
         const symbol = searchParams.get('symbol');
+        const scope = await resolveAccessibleOwnerScope(authResult.auth, prisma);
+        const ownerWhere = buildActivityOwnerWhere(scope);
 
-        const where: any = symbol ? { symbol: symbol } : {};
+        const where: Record<string, unknown> = symbol ? { symbol } : {};
 
-        // Only return investments that have at least one activity (Active or Sold)
-        // This hides investments that exist in DB but have no associated transactions (e.g. all deleted)
+        // Only return investments that have at least one activity accessible to the caller
         where.activities = {
-            some: {}
+            some: ownerWhere ? ownerWhere : {}
         };
 
         const investments = await prisma.investment.findMany({

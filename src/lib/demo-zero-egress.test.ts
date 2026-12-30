@@ -163,4 +163,32 @@ test('Zero-egress DEMO_MODE guarantees', async (t) => {
         await SplitService.detectAndApply('NVDA');
         assert.equal(fetchCalls, 0);
     });
+
+    await t.test('Wave 1 FX backfill, IBKR Flex sync, and universal importer make zero network calls in demo mode', async () => {
+        const { backfillMissingActivityFxRates } = await import('./fx-historical.ts');
+        const { syncIbkrFlexConfig } = await import('./ibkr-flex-sync.ts');
+        const { detectAndParseImport } = await import('./importers/detector.ts');
+
+        const backfilled = await backfillMissingActivityFxRates(
+            prisma as never,
+            [{ id: 'a1', date: new Date('2026-01-02'), currency: 'CAD', fxRateToUsd: null }],
+            new Map(),
+            10
+        );
+        assert.equal(backfilled, 0);
+
+        await assert.rejects(
+            () => syncIbkrFlexConfig('demo-cfg', { prisma, fetchFn: globalThis.fetch }),
+            /DEMO_MODE/
+        );
+
+        const parsed = detectAndParseImport({
+            fileName: 'wealthsimple.csv',
+            content: 'date,transaction,description,amount,balance,currency\n2026-01-10,BUY,XEQT.TO - Bought 5 shares at $32.00,-160,1000,CAD',
+        });
+        assert.equal(parsed.format, 'WEALTHSIMPLE_CSV');
+        assert.equal(parsed.drafts.length, 1);
+
+        assert.equal(fetchCalls, 0);
+    });
 });

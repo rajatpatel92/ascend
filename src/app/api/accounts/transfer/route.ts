@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/api-auth';
 import { invalidatePortfolioMutationCaches } from '@/lib/cache-invalidation';
 import { buildBehaviorMap } from '@/lib/activity-helpers';
+import { assertAccountAccess, resolveAccessibleOwnerScope } from '@/lib/household-scope';
 import {
     DEMO_ENTITY_LIMITS,
     DEMO_MAX_BODY_BYTES,
@@ -45,6 +46,28 @@ export async function POST(request: Request) {
             return NextResponse.json({ error: 'Source and Destination accounts cannot be the same' }, { status: 400 });
         }
 
+        const scope = await resolveAccessibleOwnerScope(authResult.auth, prisma);
+        const [sourceAccount, destinationAccount] = await Promise.all([
+            prisma.account.findUnique({
+                where: { id: safeSourceId },
+                include: { ownerships: { select: { ownerId: true, ownershipPercent: true } } },
+            }),
+            prisma.account.findUnique({
+                where: { id: safeDestId },
+                include: { ownerships: { select: { ownerId: true, ownershipPercent: true } } },
+            }),
+        ]);
+
+        if (!sourceAccount) {
+            return NextResponse.json({ error: 'Source account not found' }, { status: 404 });
+        }
+        if (!destinationAccount) {
+            return NextResponse.json({ error: 'Destination account not found' }, { status: 404 });
+        }
+        if (!assertAccountAccess(sourceAccount, scope, 'WRITE') || !assertAccountAccess(destinationAccount, scope, 'WRITE')) {
+            return NextResponse.json({ error: 'Forbidden: you do not have manage access to both accounts.' }, { status: 403 });
+        }
+
         // 1. Fetch all activities for the source account
         const sourceActivities = await prisma.activity.findMany({
             where: { accountId: safeSourceId },
@@ -66,6 +89,7 @@ export async function POST(request: Request) {
         sourceActivities.sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
 
         for (const activity of sourceActivities) {
+            if (!activity.investment) continue;
             const symbol = activity.investment.symbol;
             if (!holdingsMap.has(symbol)) {
                 holdingsMap.set(symbol, {
@@ -104,15 +128,6 @@ export async function POST(request: Request) {
                     current.quantity *= absQty;
                 }
             }
-        }
-
-        // Fetch destination account to get its platformId so we can correctly set it for TRANSFER_IN
-        const destinationAccount = await prisma.account.findUnique({
-            where: { id: safeDestId }
-        });
-
-        if (!destinationAccount) {
-            return NextResponse.json({ error: 'Destination account not found' }, { status: 404 });
         }
 
         // 4. Generate TRANSFER_IN and TRANSFER_OUT activities for positive holdings
@@ -163,8 +178,19 @@ export async function POST(request: Request) {
             return NextResponse.json({ error: 'No positive holdings found to transfer' }, { status: 400 });
         }
 
-        // 5. Save all new activities in a transaction (with atomic demo cap check)
+        // 5. Save all new activities in a transaction (with atomic auth + demo cap checks)
         const txRes = await prisma.$transaction(async (tx) => {
+            const txScope = await resolveAccessibleOwnerScope(authResult.auth, tx);
+            if (!txScope.unrestricted) {
+                const [txSrc, txDst] = await Promise.all([
+                    tx.account.findUnique({ where: { id: safeSourceId }, select: { id: true, ownerships: { select: { ownerId: true, ownershipPercent: true } } } }),
+                    tx.account.findUnique({ where: { id: safeDestId }, select: { id: true, ownerships: { select: { ownerId: true, ownershipPercent: true } } } }),
+                ]);
+                if (!assertAccountAccess(txSrc, txScope, 'WRITE') || !assertAccountAccess(txDst, txScope, 'WRITE')) {
+                    return { ok: false as const, response: NextResponse.json({ error: 'Forbidden' }, { status: 403 }) };
+                }
+            }
+
             if (isDemoMode()) {
                 try {
                     await tx.$executeRaw`SELECT pg_advisory_xact_lock(72839107)`;

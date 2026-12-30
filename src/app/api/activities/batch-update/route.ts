@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/api-auth';
 import { invalidatePortfolioMutationCaches } from '@/lib/cache-invalidation';
-import { buildBehaviorMap, normalizeActivityType } from '@/lib/activity-helpers';
+import { assertAccountAccess, resolveAccessibleOwnerScope } from '@/lib/household-scope';
+import { buildBehaviorMap, isCashLedgerActivityType, normalizeActivityType } from '@/lib/activity-helpers';
 import {
     computeSymbolHoldings,
     requiresExistingHolding,
@@ -53,6 +54,8 @@ export async function POST(req: NextRequest) {
             );
         }
 
+        const scope = await resolveAccessibleOwnerScope(authResult.auth, prisma);
+
         const activityUpdates: {
             accountId?: string;
             platformId?: string;
@@ -65,10 +68,17 @@ export async function POST(req: NextRequest) {
             }
             const account = await prisma.account.findUnique({
                 where: { id: updates.accountId.trim() },
-                select: { id: true, platformId: true },
+                select: {
+                    id: true,
+                    platformId: true,
+                    ownerships: { select: { ownerId: true, ownershipPercent: true } },
+                },
             });
             if (!account) {
                 return NextResponse.json({ error: 'Selected account does not exist.' }, { status: 400 });
+            }
+            if (!assertAccountAccess(account, scope, 'WRITE')) {
+                return NextResponse.json({ error: 'Forbidden: you do not have manage access to the destination account.' }, { status: 403 });
             }
             if (
                 updates.platformId !== undefined &&
@@ -83,6 +93,9 @@ export async function POST(req: NextRequest) {
             activityUpdates.accountId = account.id;
             activityUpdates.platformId = account.platformId;
         } else if (updates.platformId !== undefined && updates.platformId !== '') {
+            if (!scope.unrestricted) {
+                return NextResponse.json({ error: 'Forbidden: restricted users cannot change platform independently of a permitted account.' }, { status: 403 });
+            }
             if (typeof updates.platformId !== 'string') {
                 return NextResponse.json({ error: 'Invalid platformId' }, { status: 400 });
             }
@@ -114,6 +127,13 @@ export async function POST(req: NextRequest) {
                 ? updates.investmentType.trim()
                 : undefined;
 
+        if (investmentTypeUpdate && !scope.unrestricted) {
+            return NextResponse.json(
+                { error: 'Forbidden: only unrestricted users can update global investment types.' },
+                { status: 403 }
+            );
+        }
+
         if (isDemoMode() && !validateMaxStringLength(investmentTypeUpdate)) {
             return NextResponse.json(
                 { error: `Investment type must be at most ${DEMO_ENTITY_LIMITS.maxStringLength} characters.` },
@@ -122,6 +142,20 @@ export async function POST(req: NextRequest) {
         }
 
         const txResult = await prisma.$transaction(async (tx) => {
+            const txScope = await resolveAccessibleOwnerScope(authResult.auth, tx);
+            if (activityUpdates.accountId && !txScope.unrestricted) {
+                const destAcc = await tx.account.findUnique({
+                    where: { id: activityUpdates.accountId },
+                    select: {
+                        id: true,
+                        ownerships: { select: { ownerId: true, ownershipPercent: true } },
+                    },
+                });
+                if (!destAcc || !assertAccountAccess(destAcc, txScope, 'WRITE')) {
+                    return { ok: false as const, status: 403, error: 'Forbidden: you do not have manage access to the destination account.' };
+                }
+            }
+
             const targetActivities = await tx.activity.findMany({
                 where: { id: { in: normalizedIds } },
                 select: {
@@ -132,13 +166,22 @@ export async function POST(req: NextRequest) {
                     quantity: true,
                     accountId: true,
                     platformId: true,
-                    account: { select: { platformId: true } },
+                    account: {
+                        select: {
+                            id: true,
+                            platformId: true,
+                            ownerships: { select: { ownerId: true, ownershipPercent: true } },
+                        },
+                    },
                     investment: { select: { symbol: true } },
                 },
             });
 
             if (targetActivities.length === 0) {
                 return { ok: false as const, status: 404, error: 'No matching activities found' };
+            }
+            if (!txScope.unrestricted && targetActivities.some((act) => !assertAccountAccess(act.account, txScope, 'WRITE'))) {
+                return { ok: false as const, status: 403, error: 'Forbidden: you do not have manage access to one or more selected activities.' };
             }
 
             if (activityUpdates.platformId && !activityUpdates.accountId) {
@@ -154,34 +197,48 @@ export async function POST(req: NextRequest) {
                 }
             }
 
+            if (activityUpdates.type && !isCashLedgerActivityType(activityUpdates.type)) {
+                const hasPureCashRow = targetActivities.some((a) => !a.investmentId);
+                if (hasPureCashRow) {
+                    return {
+                        ok: false as const,
+                        status: 400,
+                        error: `Cannot change pure cash activities to security type '${activityUpdates.type}'.`,
+                    };
+                }
+            }
+
             if (activityUpdates.type || activityUpdates.accountId) {
                 const investmentIds = Array.from(
-                    new Set(targetActivities.map((a) => a.investmentId))
+                    new Set(targetActivities.map((a) => a.investmentId).filter((id): id is string => Boolean(id)))
                 );
                 const [allActivities, activityTypes] = await Promise.all([
-                    tx.activity.findMany({
-                        where: { investmentId: { in: investmentIds } },
-                        select: {
-                            id: true,
-                            investmentId: true,
-                            type: true,
-                            date: true,
-                            quantity: true,
-                            accountId: true,
-                            platformId: true,
-                        },
-                        orderBy: [
-                            { date: 'asc' },
-                            { createdAt: 'asc' },
-                            { id: 'asc' },
-                        ],
-                    }),
+                    investmentIds.length > 0
+                        ? tx.activity.findMany({
+                            where: { investmentId: { in: investmentIds } },
+                            select: {
+                                id: true,
+                                investmentId: true,
+                                type: true,
+                                date: true,
+                                quantity: true,
+                                accountId: true,
+                                platformId: true,
+                            },
+                            orderBy: [
+                                { date: 'asc' },
+                                { createdAt: 'asc' },
+                                { id: 'asc' },
+                            ],
+                        })
+                        : Promise.resolve([]),
                     tx.activityType.findMany(),
                 ]);
 
                 const behaviorMap = buildBehaviorMap(activityTypes);
                 const activitiesByInvestment = new Map<string, typeof allActivities>();
                 for (const act of allActivities) {
+                    if (!act.investmentId) continue;
                     const list = activitiesByInvestment.get(act.investmentId) || [];
                     list.push(act);
                     activitiesByInvestment.set(act.investmentId, list);
@@ -190,6 +247,7 @@ export async function POST(req: NextRequest) {
                 const targetIdSet = new Set(targetActivities.map((a) => a.id));
                 const targetsByInvestment = new Map<string, typeof targetActivities>();
                 for (const target of targetActivities) {
+                    if (!target.investmentId) continue;
                     const list = targetsByInvestment.get(target.investmentId) || [];
                     list.push(target);
                     targetsByInvestment.set(target.investmentId, list);
@@ -271,7 +329,7 @@ export async function POST(req: NextRequest) {
 
             if (investmentTypeUpdate) {
                 const investmentIds = Array.from(
-                    new Set(targetActivities.map((a) => a.investmentId))
+                    new Set(targetActivities.map((a) => a.investmentId).filter((id): id is string => Boolean(id)))
                 );
                 if (investmentIds.length > 0) {
                     await tx.investment.updateMany({

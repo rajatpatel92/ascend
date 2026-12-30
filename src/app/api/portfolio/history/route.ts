@@ -7,6 +7,7 @@ import { auth } from '@/auth';
 import { requireAuth } from '@/lib/api-auth';
 import { PortfolioAnalytics } from '@/lib/portfolio-analytics';
 import { getCacheVersions } from '@/lib/cache-invalidation';
+import { buildActivityOwnerWhere, resolveAccessibleOwnerScope } from '@/lib/household-scope';
 import { checkDemoRateLimit } from '@/lib/demo-mode';
 
 export const dynamic = 'force-dynamic';
@@ -90,8 +91,11 @@ export async function GET(request: Request) {
         // Store the requested start date for filtering
         const filterStartDateStr = startDate.toISOString().split('T')[0];
 
-        // 2. Fetch ALL activities (include Account for filtering)
+        // 2. Fetch activities scoped by caller household owner access (include Account for filtering)
+        const scope = await resolveAccessibleOwnerScope(authResult.auth, prisma);
+        const ownerWhere = buildActivityOwnerWhere(scope);
         const allActivities = await prisma.activity.findMany({
+            ...(ownerWhere ? { where: ownerWhere } : {}),
             include: {
                 investment: true,
                 account: true,
@@ -100,8 +104,11 @@ export async function GET(request: Request) {
             orderBy: { date: 'asc' }
         });
 
-        // Apply Filters
-        let activities = allActivities;
+        // Apply Filters (exclude pure cash rows from security history replay)
+        let activities = allActivities.filter(
+            (a): a is typeof a & { investment: NonNullable<typeof a.investment> } =>
+                Boolean(a.investment && a.investmentId !== null)
+        );
         if (investmentTypes.length > 0) {
             activities = activities.filter(a => investmentTypes.includes(a.investment.type));
         }
@@ -122,7 +129,7 @@ export async function GET(request: Request) {
             }
         }));
 
-        const filterKey = `${[...investmentTypes].sort().join('-')}_${[...accountTypes].sort().join('-')}`;
+        const filterKey = `${scope.scopeKey}_${[...investmentTypes].sort().join('-')}_${[...accountTypes].sort().join('-')}`;
         const latestActTs = activities.reduce((max, a) => {
             const t = Math.max(
                 new Date(a.date).getTime() || 0,

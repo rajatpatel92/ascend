@@ -49,6 +49,9 @@ const prismaMock = {
             return { key: 'fire_profiles_v1', value: settingValue };
         }
     },
+    user: {
+        findUnique: async () => ({ hasUnrestrictedAccess: true, ownerAccess: [] })
+    },
     $executeRaw: async () => 1,
     $transaction: async (cb: (tx: unknown) => Promise<unknown>) => cb(prismaMock)
 };

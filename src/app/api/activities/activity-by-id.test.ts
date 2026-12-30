@@ -13,7 +13,7 @@ export async function resolve(specifier, context, nextResolve) {
   if (specifier === "@/lib/prisma" || specifier === "./prisma" || specifier === "@prisma/client") {
     return {
       shortCircuit: true,
-      url: "data:text/javascript," + encodeURIComponent("export const prisma = globalThis.mockActivityByIdPrisma; export class PrismaClient {}")
+      url: "data:text/javascript," + encodeURIComponent("export const prisma = globalThis.mockActivityByIdPrisma; export class PrismaClient {} export const Prisma = { DbNull: null, JsonNull: null };")
     };
   }
   if (specifier === "@/lib/cache-invalidation") {

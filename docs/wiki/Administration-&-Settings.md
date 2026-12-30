@@ -44,12 +44,15 @@ Ascend supports 11 major currencies (`USD`, `CAD`, `EUR`, `GBP`, `INR`, `JPY`, `
 
 ---
 
-## 🏦 3. Accounts *(ADMIN / EDITOR)*
+## 🏦 3. Household Owners, Accounts, Cash Snapshots & IBKR Flex *(ADMIN / EDITOR)*
 
 Located at `/settings/accounts`:
-* **Create & Edit Accounts**: Assign an account name, tax container type (`TFSA`, `RRSP`, `Roth IRA`, `Taxable`, `Demat`), native currency, and brokerage Platform.
+* **Household Owners CRUD**: Manage beneficial owners (`CA`, `US`, `IN` tax jurisdictions), default cost-basis method (`CRA_ACB`, `FIFO`, `HIFO`, `LIFO`, `SPEC_ID`, `INDIA_FIFO`), and badge colors.
+* **Create & Edit Accounts**: Assign an account key, optional display name, tax container type (`TFSA`, `RRSP`, `Roth IRA`, `Taxable`, `Demat`), native currency, brokerage Platform, optional cost-basis method override, and **Joint `%` beneficial ownership splits** (must sum to `100%`).
+* **Opt-In Cash Ledger Mode & Cash Snapshot Modal**: Accounts default to `HOLDINGS_ONLY`. Switch any account to `CASH_TRACKED` via the **Cash Snapshot** modal to record opening multi-currency cash balances and UTC anchor date.
+* **IBKR Flex Auto-Sync (Free Direct)**: Store IBKR Flex Query IDs and API tokens encrypted with **AES-256-GCM** (only `tokenLastFour` is returned by APIs), trigger manual syncs, or enable daily `05:00` scheduled pulls (strictly disabled in `DEMO_MODE`).
 * **Active / Inactive Toggling (`isActive`)**: Deactivating an account excludes it from current Net Worth and Rebalancer scope while keeping historical activities auditable and selectable when editing past entries.
-* **Deletion Safeguards**: Accounts with existing transactions cannot be deleted until activities are transferred or removed.
+* **Deletion Safeguards**: Accounts with existing transactions cannot be deleted until activities are transferred or removed. Owners linked to accounts cannot be deleted.
 
 ---
 

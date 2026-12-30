@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/api-auth';
 import { PortfolioAnalytics } from '@/lib/portfolio-analytics';
+import { buildActivityOwnerWhere, resolveAccessibleOwnerScope } from '@/lib/household-scope';
 import { checkDemoRateLimit, readDemoBoundedJson } from '@/lib/demo-mode';
 
 export const dynamic = 'force-dynamic';
@@ -105,6 +106,12 @@ export async function POST(req: Request) {
             where.accountId = { in: validatedFilters.accountIds };
         }
 
+        const scope = await resolveAccessibleOwnerScope(authResult.auth, prisma);
+        const ownerWhere = buildActivityOwnerWhere(scope);
+        if (ownerWhere) {
+            Object.assign(where, ownerWhere);
+        }
+
         const activities = await prisma.activity.findMany({
             where,
             include: {
@@ -117,21 +124,24 @@ export async function POST(req: Request) {
         // 2. Apply granular filters
         // # Reason: Match /api/portfolio and /api/portfolio/history by retaining unassigned
         // activities unless an account-level filter is explicitly applied.
-        const filteredActivities = activities.filter(a => {
-            if (validatedFilters.assetClasses.length > 0) {
-                if (!validatedFilters.assetClasses.includes(a.investment.type)) return false;
+        const filteredActivities = activities.filter(
+            (a): a is typeof a & { investment: NonNullable<typeof a.investment> } => {
+                if (!a.investment || a.investmentId === null) return false;
+                if (validatedFilters.assetClasses.length > 0) {
+                    if (!validatedFilters.assetClasses.includes(a.investment.type)) return false;
+                }
+                if (validatedFilters.accountTypes.length > 0) {
+                    if (!a.account || !validatedFilters.accountTypes.includes(a.account.type)) return false;
+                }
+                if (validatedFilters.accountNames.length > 0) {
+                    if (!a.account || !validatedFilters.accountNames.includes(a.account.name)) return false;
+                }
+                if (validatedFilters.assets.length > 0) {
+                    if (!validatedFilters.assets.includes(a.investment.symbol)) return false;
+                }
+                return true;
             }
-            if (validatedFilters.accountTypes.length > 0) {
-                if (!a.account || !validatedFilters.accountTypes.includes(a.account.type)) return false;
-            }
-            if (validatedFilters.accountNames.length > 0) {
-                if (!a.account || !validatedFilters.accountNames.includes(a.account.name)) return false;
-            }
-            if (validatedFilters.assets.length > 0) {
-                if (!validatedFilters.assets.includes(a.investment.symbol)) return false;
-            }
-            return true;
-        }).map(a => ({
+        ).map(a => ({
             ...a,
             investment: {
                 ...a.investment,

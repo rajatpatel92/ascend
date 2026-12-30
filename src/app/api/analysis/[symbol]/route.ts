@@ -13,6 +13,14 @@ import {
 import { parseIsoDateParts } from '@/lib/seasonals';
 import { buildSymbolPositionHistory } from '@/lib/symbol-seasonals';
 import { checkDemoRateLimit } from '@/lib/demo-mode';
+import { loadHistoricalUsdFxLookup } from '@/lib/fx-historical';
+import { replayTaxLotsAndCostBasis, type TaxLotAccountMeta } from '@/lib/tax-lots';
+import { buildTaxStatusMap } from '@/lib/contribution-limits';
+import { classifyAccountTaxStatus } from '@/lib/rebalance-extensions';
+import { filterActivitiesByOwnerScope, resolveAccessibleOwnerScope } from '@/lib/household-scope';
+import { SUPPORTED_CURRENCIES } from '@/lib/currencies';
+
+const SUPPORTED_CURRENCY_CODES = new Set(SUPPORTED_CURRENCIES.map((c) => c.code));
 
 function toValidIsoDay(value: unknown): string | null {
     if (!value) return null;
@@ -43,6 +51,19 @@ export async function GET(request: Request, props: { params: Promise<{ symbol: s
     const params = await props.params;
     const rawSymbol = params.symbol;
     const symbol = canonicalizeSymbolInput(rawSymbol) || rawSymbol;
+    let requestedCurrency = '';
+    try {
+        const rawCur = new URL(request.url).searchParams.get('currency');
+        if (rawCur !== null && rawCur.trim() !== '') {
+            const upper = rawCur.trim().toUpperCase();
+            if (!SUPPORTED_CURRENCY_CODES.has(upper)) {
+                return NextResponse.json({ error: 'Unsupported currency code.' }, { status: 400 });
+            }
+            requestedCurrency = upper;
+        }
+    } catch {
+        // Ignore malformed URL in tests
+    }
     const canPersistMetadata =
         authResult.auth.role === 'ADMIN' || authResult.auth.role === 'EDITOR';
 
@@ -54,7 +75,15 @@ export async function GET(request: Request, props: { params: Promise<{ symbol: s
                 activities: {
                     include: {
                         platform: true,
-                        account: true
+                        account: {
+                            include: {
+                                ownerships: {
+                                    include: {
+                                        owner: true,
+                                    },
+                                },
+                            },
+                        },
                     },
                     orderBy: { date: 'asc' }
                 }
@@ -65,15 +94,30 @@ export async function GET(request: Request, props: { params: Promise<{ symbol: s
             return NextResponse.json({ error: 'Investment not found' }, { status: 404 });
         }
 
-        // 2. Fetch Market Data, Historical Prices, and Activity Types concurrently
-        const [marketData, historicalPrices, activityTypes] = await Promise.all([
+        const scope = await resolveAccessibleOwnerScope(authResult.auth, prisma);
+        if (!scope.unrestricted) {
+            investment.activities = filterActivitiesByOwnerScope(investment.activities, scope);
+            if (investment.activities.length === 0) {
+                return NextResponse.json({ error: 'Investment not found' }, { status: 404 });
+            }
+        }
+
+        // 2. Fetch Market Data, Historical Prices, Activity Types, and Account Types concurrently
+        const prismaAnyInit = prisma as unknown as {
+            accountType?: { findMany?: () => Promise<Array<{ name: string; currency?: string; taxStatus?: string | null }>> };
+        };
+        const [marketData, historicalPrices, activityTypes, configuredAccountTypes] = await Promise.all([
             MarketDataService.getPrice(symbol),
             MarketDataService.getHistoricalPrices(symbol),
             prisma.activityType.findMany(),
+            typeof prismaAnyInit.accountType?.findMany === 'function'
+                ? prismaAnyInit.accountType.findMany()
+                : Promise.resolve([]),
         ]);
+        const taxStatusMap = buildTaxStatusMap(Array.isArray(configuredAccountTypes) ? configuredAccountTypes : []);
 
-        // Auto-update name if we have a better one from market data (editors/admins only)
-        if (canPersistMetadata && marketData?.name && marketData.name !== investment.name) {
+        // Auto-update name if we have a better one from market data (unrestricted editors/admins only)
+        if (canPersistMetadata && scope.unrestricted && marketData?.name && marketData.name !== investment.name) {
             await prisma.investment.update({
                 where: { id: investment.id },
                 data: { name: marketData.name }
@@ -380,6 +424,142 @@ export async function GET(request: Request, props: { params: Promise<{ symbol: s
             price
         );
 
+        const nativeCurrency = (marketData?.currency || investment.currencyCode || 'USD').trim().toUpperCase();
+        const displayCurrency = requestedCurrency || nativeCurrency;
+        const fxCurrencySet = new Set<string>([nativeCurrency, displayCurrency]);
+        for (const act of investment.activities) {
+            if (act.currency) fxCurrencySet.add(String(act.currency).trim().toUpperCase());
+        }
+        const fxCurrencies = Array.from(fxCurrencySet).filter(Boolean);
+        const spotFromToUsdByCurrency: Record<string, number> = { USD: 1 };
+        const spotUsdToCurrency: Record<string, number> = { USD: 1 };
+        await Promise.all(
+            fxCurrencies.map(async (cur) => {
+                if (cur === 'USD') return;
+                try {
+                    const r = await MarketDataService.getExchangeRate(cur, 'USD');
+                    const safeRate = r && r > 0 ? r : 1;
+                    spotFromToUsdByCurrency[cur] = safeRate;
+                    spotUsdToCurrency[cur] = 1 / safeRate;
+                } catch {
+                    spotFromToUsdByCurrency[cur] = 1;
+                    spotUsdToCurrency[cur] = 1;
+                }
+            })
+        );
+        const fxLookup = await loadHistoricalUsdFxLookup(prisma as any, fxCurrencies, spotUsdToCurrency);
+        const currentPricesBySymbol = new Map<string, { price: number; currency: string }>([
+            [symbol, { price, currency: nativeCurrency }],
+        ]);
+        const spotUsdToDisplay = displayCurrency === 'USD' ? 1 : (spotUsdToCurrency[displayCurrency] || 1);
+        const currentRatesByCurrency = new Map<string, number>();
+        for (const cur of fxCurrencies) {
+            currentRatesByCurrency.set(
+                cur,
+                cur === displayCurrency ? 1.0 : (spotFromToUsdByCurrency[cur] || 1) * spotUsdToDisplay
+            );
+        }
+
+        const accountMetaById = new Map<string, TaxLotAccountMeta>();
+        for (const a of investment.activities) {
+            const acc = a.account as any;
+            if (!acc || !a.accountId || accountMetaById.has(a.accountId)) continue;
+            const rawOwnerships = Array.isArray(acc.ownerships) ? acc.ownerships : [];
+            const ownerships = rawOwnerships
+                .filter((o: any) => o && o.ownerId && Number.isFinite(Number(o.ownershipPercent)) && Number(o.ownershipPercent) > 0)
+                .map((o: any) => ({
+                    ownerId: o.ownerId,
+                    ownerName: o.owner?.name || acc.name || 'Owner',
+                    ownershipPercent: Number(o.ownershipPercent),
+                    costBasisMethod: o.owner?.costBasisMethod || null,
+                    taxJurisdiction: o.owner?.taxJurisdiction || null,
+                }));
+            accountMetaById.set(a.accountId, {
+                id: a.accountId,
+                name: acc.name || 'Unassigned',
+                displayName: acc.displayName || null,
+                type: acc.type || 'Unassigned',
+                currency: acc.currency || nativeCurrency,
+                taxStatus: classifyAccountTaxStatus(acc.type || 'Unassigned', taxStatusMap, acc.currency || nativeCurrency),
+                costBasisMethodOverride: acc.costBasisMethodOverride || null,
+                ownerships: ownerships.length > 0 ? ownerships : undefined,
+            });
+        }
+
+        const taxReplay = replayTaxLotsAndCostBasis({
+            activities: investment.activities.map((a) => ({
+                id: a.id,
+                type: a.type,
+                date: a.date,
+                quantity: a.quantity,
+                price: a.price,
+                fee: a.fee,
+                currency: a.currency,
+                accountId: a.accountId,
+                platformId: a.platformId,
+                platform: a.platform,
+                account: a.account ? accountMetaById.get(a.accountId || '') || {
+                    id: (a.account as any).id || a.accountId || '',
+                    name: (a.account as any).name || 'Unassigned',
+                    displayName: (a.account as any).displayName || null,
+                    type: (a.account as any).type || 'Unassigned',
+                    currency: (a.account as any).currency || nativeCurrency,
+                    taxStatus: classifyAccountTaxStatus((a.account as any).type || 'Unassigned', taxStatusMap, (a.account as any).currency || nativeCurrency),
+                    costBasisMethodOverride: (a.account as any).costBasisMethodOverride || null,
+                } : null,
+                investment: {
+                    symbol: investment.symbol,
+                    currencyCode: investment.currencyCode,
+                },
+                fxRateToUsd: (a as any).fxRateToUsd ?? null,
+                fxRateSource: (a as any).fxRateSource ?? null,
+                lotSelection: (a as any).lotSelection ?? null,
+            })),
+            displayCurrency,
+            fxLookup,
+            currentPricesBySymbol,
+            spotUsdToDisplay,
+            spotFromToUsdByCurrency,
+            currentRatesByCurrency,
+            behaviorMap,
+            accountMetaById,
+            asOfDate: new Date(),
+        });
+
+        const symbolTax = taxReplay.bySymbol.get(symbol);
+        const marketPriceDisplay = price * (currentRatesByCurrency.get(nativeCurrency) ?? 1);
+        const fxAttribution = {
+            displayCurrency,
+            primaryMethod: symbolTax?.primaryMethod ?? 'CRA_ACB',
+            costBasisDisplay: symbolTax?.costBasisDisplay ?? totalCost,
+            currentValueDisplay: symbolTax?.currentValueDisplay ?? value,
+            marketPriceDisplay,
+            localGain: symbolTax?.localGainDisplay ?? absoluteReturn,
+            fxGain: symbolTax?.fxGainDisplay ?? 0,
+            totalGain: symbolTax?.totalGainDisplay ?? absoluteReturn,
+            localReturn: symbolTax?.localGainDisplay ?? absoluteReturn,
+            fxReturn: symbolTax?.fxGainDisplay ?? 0,
+            totalReturn: symbolTax?.totalGainDisplay ?? absoluteReturn,
+            realizedGain: symbolTax?.realizedGainDisplay ?? 0,
+            realizedLocalGain: symbolTax?.realizedLocalGainDisplay ?? 0,
+            realizedFxGain: symbolTax?.realizedFxGainDisplay ?? 0,
+            avgAcqFxToDisplay: symbolTax?.avgAcqFxToDisplay ?? 1,
+            openLotCount: symbolTax?.openLotCount ?? 0,
+        };
+
+        // Strip nested Owner PII/config records from raw activities serialized to clients
+        const sanitizedActivities = investment.activities.map((act) => {
+            if (!act.account || !('ownerships' in act.account)) return act;
+            const accountCopy = { ...(act.account as Record<string, unknown>) };
+            delete accountCopy.ownerships;
+            return { ...act, account: accountCopy };
+        });
+
+        const filterTaxRowsByOwner = <T extends { ownerId?: string | null }>(rows: T[]): T[] =>
+            scope.unrestricted
+                ? rows
+                : rows.filter((r) => Boolean(r.ownerId && scope.allowedOwnerIds?.has(r.ownerId)));
+
         return NextResponse.json({
             symbol,
             name: investment.name,
@@ -391,12 +571,16 @@ export async function GET(request: Request, props: { params: Promise<{ symbol: s
                 type: investment.type,
                 currencyCode: investment.currencyCode,
             },
-            currency: marketData?.currency || investment.currencyCode || 'USD',
+            currency: nativeCurrency,
+            displayCurrency,
             stats: {
                 quantity: totalQuantity,
                 avgPrice,
                 marketPrice: price,
                 totalInvestment: totalCost,
+                costBasisDisplay: fxAttribution.costBasisDisplay,
+                primaryMethod: fxAttribution.primaryMethod,
+                openLotCount: fxAttribution.openLotCount,
                 currentValue: value,
                 absoluteReturn,
                 percentReturn,
@@ -420,7 +604,12 @@ export async function GET(request: Request, props: { params: Promise<{ symbol: s
             allocation: {
                 accounts: Object.values(accountState).filter(a => a.quantity > ACTIVE_QUANTITY_EPSILON)
             },
-            activities: investment.activities,
+            openLots: filterTaxRowsByOwner(symbolTax?.openLots ?? []),
+            realizedDisposals: filterTaxRowsByOwner(symbolTax?.realizedDisposals ?? []),
+            negativeAcbGains: filterTaxRowsByOwner(symbolTax?.negativeAcbGains ?? []),
+            acbAuditEvents: filterTaxRowsByOwner(symbolTax?.acbAuditEvents ?? []),
+            fxAttribution,
+            activities: sanitizedActivities,
             historical: historicalPrices,
             avgPriceHistory,
             positionHistory

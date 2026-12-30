@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { isValidCronSecret, requireAuth } from '@/lib/api-auth';
+import { resolveAccessibleOwnerScope } from '@/lib/household-scope';
 import { auth } from '@/auth';
 import { demoForbiddenResponse, isDemoMode } from '@/lib/demo-mode';
 
@@ -17,6 +18,7 @@ async function runGlidePathAdjustment(options: { dryRun: boolean; forceOneYearSt
     oneYearAgo.setFullYear(oneYearAgo.getFullYear() - 1);
 
     const updated: Array<{
+        scopeKey: string;
         symbol: string;
         oldTarget: number;
         newTarget: number;
@@ -52,6 +54,7 @@ async function runGlidePathAdjustment(options: { dryRun: boolean; forceOneYearSt
 
         if (shouldApply || options.dryRun) {
             updated.push({
+                scopeKey: target.scopeKey || 'global',
                 symbol: target.symbol,
                 oldTarget: target.targetPercentage,
                 newTarget,
@@ -105,6 +108,13 @@ export async function POST(request: Request) {
     if (!authResult.authorized) return authResult.response;
 
     try {
+        const scope = await resolveAccessibleOwnerScope(authResult.auth, prisma);
+        if (!scope.unrestricted) {
+            return NextResponse.json(
+                { error: 'Only unrestricted users or admins can trigger household-wide glide-path adjustments.' },
+                { status: 403 }
+            );
+        }
         const body = (await request.json().catch(() => ({}))) as {
             dryRun?: boolean;
             forceOneYearStep?: boolean;

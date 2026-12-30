@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/api-auth';
 import { invalidatePortfolioMutationCaches } from '@/lib/cache-invalidation';
+import { resolveAccessibleOwnerScope } from '@/lib/household-scope';
 import {
     DEMO_ENTITY_LIMITS,
     DEMO_MAX_BODY_BYTES,
@@ -24,6 +25,10 @@ export async function PUT(
     if (rateLimited) return rateLimited;
 
     try {
+        const scope = await resolveAccessibleOwnerScope(authResult.auth, prisma);
+        if (!scope.unrestricted) {
+            return NextResponse.json({ error: 'Forbidden: only unrestricted users can modify platforms.' }, { status: 403 });
+        }
         const { id } = await params;
         const bounded = await readDemoBoundedJson<{ name?: string; currency?: string }>(
             request,
@@ -72,6 +77,10 @@ export async function DELETE(
     if (rateLimited) return rateLimited;
 
     try {
+        const scope = await resolveAccessibleOwnerScope(authResult.auth, prisma);
+        if (!scope.unrestricted) {
+            return NextResponse.json({ error: 'Forbidden: only unrestricted users can delete platforms.' }, { status: 403 });
+        }
         const { id } = await params;
 
         // Check if platform has activities

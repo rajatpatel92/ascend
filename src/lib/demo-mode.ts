@@ -6,6 +6,7 @@ export const DEFAULT_DEMO_WEBSITE_URL = 'https://ascend.air0.net';
 export const DEMO_ENTITY_LIMITS = {
     maxActivities: 500,
     maxAccounts: 30,
+    maxOwners: 15,
     maxPlatforms: 15,
     maxBenchmarks: 15,
     maxInvestments: 100,

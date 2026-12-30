@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/api-auth';
 import { invalidatePortfolioMutationCaches } from '@/lib/cache-invalidation';
 import { buildBehaviorMap } from '@/lib/activity-helpers';
+import { assertAccountAccess, resolveAccessibleOwnerScope } from '@/lib/household-scope';
 import {
     canonicalizeSymbolInput,
     computeSymbolHoldings,
@@ -76,16 +77,23 @@ export async function POST(request: Request) {
             ),
         ];
 
+        const scope = await resolveAccessibleOwnerScope(authResult.auth, prisma);
+
         // 2. Bulk Fetch Required Data
         const [investments, accounts, activityTypes] = await Promise.all([
             prisma.investment.findMany({
                 where: { symbol: { in: uniqueSymbols } }
             }),
             prisma.account.findMany({
-                where: { id: { in: uniqueAccountIds } }
+                where: { id: { in: uniqueAccountIds } },
+                include: { ownerships: { select: { ownerId: true, ownershipPercent: true } } },
             }),
             prisma.activityType.findMany(),
         ]);
+
+        if (!scope.unrestricted && accounts.some((acc) => !assertAccountAccess(acc, scope, 'WRITE'))) {
+            return NextResponse.json({ error: 'Forbidden: you do not have manage access to one or more target accounts.' }, { status: 403 });
+        }
 
         const investmentIds = investments.map((inv) => inv.id);
         const existingActivities = investmentIds.length > 0
@@ -114,6 +122,7 @@ export async function POST(request: Request) {
         const behaviorMap = buildBehaviorMap(activityTypes);
         const activitiesByInvestment = new Map<string, typeof existingActivities>();
         for (const act of existingActivities) {
+            if (!act.investmentId) continue;
             const list = activitiesByInvestment.get(act.investmentId) || [];
             list.push(act);
             activitiesByInvestment.set(act.investmentId, list);
@@ -149,7 +158,7 @@ export async function POST(request: Request) {
                 }
 
                 const account = accountId ? accountMap.get(accountId) : undefined;
-                if (!account) {
+                if (!account || !assertAccountAccess(account, scope, 'WRITE')) {
                     results.push({
                         symbol: div?.symbol,
                         status: 'error',

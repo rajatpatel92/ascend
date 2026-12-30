@@ -397,3 +397,40 @@
         font-size: 0.8rem;
     }
 }
+
+.accessScopeSection {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--card-border);
+}
+
+.ownerAccessGrid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 0.65rem;
+}
+
+.ownerAccessRow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.6rem;
+    padding: 0.55rem 0.75rem;
+    border-radius: 0.625rem;
+    border: 1px solid var(--card-border);
+    background: var(--card-bg);
+}
+
+.ownerAccessName {
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.accessPillList {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+}

@@ -1296,6 +1296,113 @@
     color: #f472b6;
 }
 
+.badge.RETURN_OF_CAPITAL,
+.badge.PHANTOM_DIST {
+    background: rgba(14, 165, 233, 0.14);
+    color: #0369a1;
+}
+
+:global([data-theme='dark']) .badge.RETURN_OF_CAPITAL,
+:global([data-theme='dark']) .badge.PHANTOM_DIST {
+    background: rgba(56, 189, 248, 0.18);
+    color: #38bdf8;
+}
+
+.badge.LONG_TERM {
+    background: rgba(16, 185, 129, 0.12);
+    color: #047857;
+}
+
+:global([data-theme='dark']) .badge.LONG_TERM {
+    background: rgba(16, 185, 129, 0.16);
+    color: #34d399;
+}
+
+.badge.SHORT_TERM {
+    background: rgba(245, 158, 11, 0.14);
+    color: #b45309;
+}
+
+:global([data-theme='dark']) .badge.SHORT_TERM {
+    background: rgba(245, 158, 11, 0.18);
+    color: #fbbf24;
+}
+
+.badge.ACB_POOLED {
+    background: rgba(99, 102, 241, 0.14);
+    color: #4338ca;
+}
+
+:global([data-theme='dark']) .badge.ACB_POOLED {
+    background: rgba(129, 140, 248, 0.18);
+    color: #a5b4fc;
+}
+
+.badge.MIXED,
+.badge.NEGATIVE_ACB_GAIN {
+    background: rgba(239, 68, 68, 0.12);
+    color: #b91c1c;
+}
+
+:global([data-theme='dark']) .badge.MIXED,
+:global([data-theme='dark']) .badge.NEGATIVE_ACB_GAIN {
+    background: rgba(239, 68, 68, 0.16);
+    color: #f87171;
+}
+
+.fxStrip {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 1rem;
+    width: 100%;
+    min-width: 0;
+}
+
+@media (max-width: 1024px) {
+    .fxStrip {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 640px) {
+    .fxStrip {
+        grid-template-columns: 1fr;
+    }
+}
+
+.tableHeaderRow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 1rem 1.25rem;
+    border-bottom: 1px solid var(--card-border);
+    flex-wrap: wrap;
+}
+
+.tableHeaderTitle {
+    margin: 0;
+    font-size: 0.95rem;
+    font-weight: 700;
+    color: var(--text-primary);
+}
+
+.negativeAcbAlert {
+    padding: 0.85rem 1.15rem;
+    border-radius: 0.75rem;
+    border: 1px solid rgba(239, 68, 68, 0.35);
+    background: rgba(239, 68, 68, 0.08);
+    color: #b91c1c;
+    font-size: 0.84rem;
+    font-weight: 500;
+}
+
+:global([data-theme='dark']) .negativeAcbAlert {
+    background: rgba(239, 68, 68, 0.14);
+    border-color: rgba(248, 113, 113, 0.35);
+    color: #fca5a5;
+}
+
 .errorState {
     margin: 3rem auto;
     max-width: 520px;

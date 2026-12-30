@@ -60,6 +60,9 @@ globalMocks.prisma = {
     },
     activityType: {
         findMany: async () => prismaDelegate.currentMock?.activityType?.findMany?.() ?? []
+    },
+    user: {
+        findUnique: async () => ({ hasUnrestrictedAccess: true, ownerAccess: [] })
     }
 };
 

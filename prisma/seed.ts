@@ -27,6 +27,7 @@ async function main() {
                 username: adminUsername,
                 password: hashedPassword,
                 role: 'ADMIN',
+                hasUnrestrictedAccess: true,
             },
         });
         console.log(`Admin user created with username: ${adminUsername}`);

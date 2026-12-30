@@ -7,7 +7,7 @@ import styles from './AddActivityForm.module.css';
 import DateInput from './DateInput';
 import { filterSelectableAccounts, type SelectableAccount } from '@/lib/activity-accounts';
 import { computeActivityNetAmount } from '@/lib/activities-filters';
-import { ACTIVE_QUANTITY_EPSILON, normalizeActivityType } from '@/lib/activity-helpers';
+import { ACTIVE_QUANTITY_EPSILON, isCashLedgerActivityType, normalizeActivityType } from '@/lib/activity-helpers';
 import { formatQuantity } from '@/lib/format';
 import {
     canonicalizeSymbolInput,
@@ -123,14 +123,32 @@ export default function AddActivityForm({
     const [quantity, setQuantity] = useState('');
     const [price, setPrice] = useState('');
     const [fee, setFee] = useState('');
+    const [fxRateToUsd, setFxRateToUsd] = useState('');
+    const [fxRateDirty, setFxRateDirty] = useState(false);
+    const [notes, setNotes] = useState('');
+    const [fxToCurrency, setFxToCurrency] = useState('USD');
+    const [fxToAmount, setFxToAmount] = useState('');
     const [platformId, setPlatformId] = useState('');
     const [accountId, setAccountId] = useState('');
     const [investmentType, setInvestmentType] = useState('EQUITY');
     const [symbolType, setSymbolType] = useState('');
     const [currency, setCurrency] = useState('CAD');
+    const [availableLots, setAvailableLots] = useState<Array<{
+        lotId: string;
+        ownerName?: string;
+        acquiredDate: string;
+        remainingQuantity: number;
+        unitCostNative: number;
+        holdingTerm: string;
+        accountId: string | null;
+    }>>([]);
+    const [lotSelectionMap, setLotSelectionMap] = useState<Record<string, string>>({});
 
     const [platforms, setPlatforms] = useState<{ id: string; name: string }[]>([]);
-    const [accounts, setAccounts] = useState<SelectableAccount[]>([]);
+    const [accounts, setAccounts] = useState<Array<SelectableAccount & {
+        costBasisMethodOverride?: string | null;
+        ownerships?: Array<{ owner?: { costBasisMethod?: string | null } }>;
+    }>>([]);
     const [investmentTypes, setInvestmentTypes] = useState<InvestmentType[]>([]);
     const [activityTypes, setActivityTypes] = useState<{ id: string; name: string }[]>([]);
     const [users, setUsers] = useState<{ id: string; username: string; name?: string }[]>([]);
@@ -146,7 +164,7 @@ export default function AddActivityForm({
 
     const isEditingMode = Boolean(initialData);
     const isExitPosition = !initialData && preset?.mode === 'exit-position';
-    const isSymbolLocked = Boolean(initialData || preset?.lockSymbol);
+    const isSymbolLocked = Boolean(initialData?.investment || preset?.lockSymbol);
     const currentExcludeId = initialData?.id ? String(initialData.id) : '';
 
     const fetchAccounts = useCallback(async (signal?: AbortSignal) => {
@@ -225,18 +243,39 @@ export default function AddActivityForm({
         if (initialData) {
             wasEditingRef.current = true;
             wasPresetRef.current = false;
-            setSymbol(initialData.investment.symbol);
-            setSymbolName(initialData.investment.name);
-            setSymbolType(initialData.investment.type);
-            setInvestmentType(initialData.investment.type);
-            setCurrency(initialData.currency || initialData.investment.currencyCode || 'CAD');
+            setSymbol(initialData.investment?.symbol || '');
+            setSymbolName(initialData.investment?.name || '');
+            setSymbolType(initialData.investment?.type || '');
+            setInvestmentType(initialData.investment?.type || 'EQUITY');
+            setCurrency(initialData.currency || initialData.investment?.currencyCode || 'CAD');
 
             setType(initialData.type);
             setDate(toLocalDateString(initialData.date));
             setQuantity(initialData.quantity.toString());
             setPrice(initialData.price.toString());
             setFee(initialData.fee ? initialData.fee.toString() : '');
-            setIsInvestmentTypeLocked(true);
+            setFxRateToUsd(
+                typeof initialData.fxRateToUsd === 'number' && initialData.fxRateToUsd > 0
+                    ? initialData.fxRateToUsd.toString()
+                    : ''
+            );
+            setFxRateDirty(false);
+            setNotes(typeof initialData.notes === 'string' ? initialData.notes : '');
+            const initMeta = initialData.meta && typeof initialData.meta === 'object' ? initialData.meta : null;
+            setFxToCurrency(typeof initMeta?.toCurrency === 'string' ? initMeta.toCurrency : 'USD');
+            setFxToAmount(initMeta?.toAmount ? String(initMeta.toAmount) : '');
+            if (Array.isArray(initialData.lotSelection)) {
+                const map: Record<string, string> = {};
+                for (const entry of initialData.lotSelection) {
+                    if (entry && typeof entry.lotId === 'string' && entry.quantity > 0) {
+                        map[entry.lotId] = String(entry.quantity);
+                    }
+                }
+                setLotSelectionMap(map);
+            } else {
+                setLotSelectionMap({});
+            }
+            setIsInvestmentTypeLocked(Boolean(initialData.investment));
 
             if (initialData.account) {
                 setAccountId(initialData.account.id);
@@ -270,6 +309,12 @@ export default function AddActivityForm({
             setQuantity('');
             setPrice(preset.price !== undefined && preset.price > 0 ? preset.price.toString() : '');
             setFee('');
+            setFxRateToUsd('');
+            setFxRateDirty(false);
+            setNotes('');
+            setFxToCurrency('USD');
+            setFxToAmount('');
+            setLotSelectionMap({});
             setPlatformId('');
             setAccountId('');
             setResults([]);
@@ -336,6 +381,12 @@ export default function AddActivityForm({
             setQuantity('');
             setPrice('');
             setFee('');
+            setFxRateToUsd('');
+            setFxRateDirty(false);
+            setNotes('');
+            setFxToCurrency('USD');
+            setFxToAmount('');
+            setLotSelectionMap({});
             setPlatformId('');
             setAccountId('');
             setIsInvestmentTypeLocked(false);
@@ -675,17 +726,58 @@ export default function AddActivityForm({
         return map;
     }, [activeHoldings]);
 
+    const selectedAccountMeta = useMemo(
+        () => accounts.find((a) => a.id === accountId) || null,
+        [accounts, accountId]
+    );
+    const isSpecIdAccount = useMemo(() => {
+        if (!selectedAccountMeta) return false;
+        if (selectedAccountMeta.costBasisMethodOverride === 'SPEC_ID') return true;
+        return Boolean(selectedAccountMeta.ownerships?.some((o) => o.owner?.costBasisMethod === 'SPEC_ID'));
+    }, [selectedAccountMeta]);
+    const isPureCashType = isCashLedgerActivityType(normalizedType);
+    const isPureCashSubmit = isPureCashType && !canonicalSymbol;
+    const showSpecIdSelector = normalizedType === 'SELL' && isSpecIdAccount && Boolean(canonicalSymbol) && Boolean(accountId);
+    const displayedLots = useMemo(
+        () => (showSpecIdSelector ? availableLots.filter((l) => l.accountId === accountId) : []),
+        [showSpecIdSelector, availableLots, accountId]
+    );
+
+    useEffect(() => {
+        if (!showSpecIdSelector) {
+            return;
+        }
+        const controller = new AbortController();
+        fetch(`/api/analysis/${encodeURIComponent(canonicalSymbol)}?currency=${encodeURIComponent(currency)}`, {
+            signal: controller.signal,
+            cache: 'no-store',
+        })
+            .then((res) => (res.ok ? res.json() : null))
+            .then((payload) => {
+                if (controller.signal.aborted || !payload || !Array.isArray(payload.openLots)) return;
+                setAvailableLots(payload.openLots.filter((l: any) => l.accountId === accountId));
+            })
+            .catch(() => {
+                if (!controller.signal.aborted) setAvailableLots([]);
+            });
+        return () => controller.abort();
+    }, [showSpecIdSelector, canonicalSymbol, currency, accountId]);
+
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
         setFormError(null);
 
-        if (!canonicalSymbol) {
-            setFormError('Please enter a valid symbol.');
+        if (!isPureCashSubmit && !canonicalSymbol) {
+            setFormError(
+                isPureCashType
+                    ? 'Please enter execution details.'
+                    : 'Please enter a valid symbol.'
+            );
             if (!isSymbolLocked) symbolInputRef.current?.focus();
             return;
         }
 
-        if (shouldValidateHolding) {
+        if (!isPureCashSubmit && shouldValidateHolding) {
             let snapshotToCheck = activeHoldings;
             if (!snapshotToCheck || holdingsLoading) {
                 try {
@@ -787,17 +879,51 @@ export default function AddActivityForm({
             return;
         }
 
+        let parsedFxToUsd: number | undefined;
+        if (fxRateToUsd.trim() !== '') {
+            const fxNum = parseStrictNumber(fxRateToUsd);
+            if (fxNum === null || fxNum <= 0) {
+                setFormError('Trade FX Rate must be a positive number.');
+                return;
+            }
+            parsedFxToUsd = fxNum;
+        }
+
+        let fxMeta: Record<string, unknown> | undefined;
+        if (normalizedType === 'FX_CONVERSION' && (fxToAmount.trim() !== '' || fxToCurrency.trim() !== '')) {
+            const amt = parseStrictNumber(fxToAmount);
+            if (amt === null || amt <= 0 || !fxToCurrency.trim()) {
+                setFormError('FX Conversion requires a destination currency and positive destination amount.');
+                return;
+            }
+            fxMeta = { toCurrency: fxToCurrency.trim().toUpperCase(), toAmount: amt };
+        }
+
+        const lotSelection = showSpecIdSelector
+            ? Object.entries(lotSelectionMap)
+                  .map(([lotId, qtyStr]) => ({ lotId, quantity: Number(qtyStr) }))
+                  .filter((entry) => entry.lotId && Number.isFinite(entry.quantity) && entry.quantity > 0)
+            : undefined;
+        if (lotSelection && lotSelection.length > 0) {
+            const selectedTotal = lotSelection.reduce((sum, entry) => sum + entry.quantity, 0);
+            if (selectedTotal > validatedQty + 1e-7) {
+                setFormError('Selected lot quantities cannot exceed the sell quantity.');
+                return;
+            }
+        }
+
         setSubmitting(true);
         try {
             const url = initialData ? `/api/activities/${initialData.id}` : '/api/activities';
             const method = initialData ? 'PUT' : 'POST';
+            const isEdit = Boolean(initialData);
 
             const res = await fetch(url, {
                 method,
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
-                    symbol: canonicalSymbol,
-                    name: symbolName,
+                    symbol: isPureCashSubmit ? undefined : canonicalSymbol,
+                    name: isPureCashSubmit ? undefined : symbolName,
                     type: normalizedType,
                     date,
                     quantity,
@@ -805,8 +931,22 @@ export default function AddActivityForm({
                     fee,
                     platformId,
                     accountId,
-                    investmentType,
-                    currency
+                    investmentType: isPureCashSubmit ? undefined : investmentType,
+                    currency,
+                    ...(!isEdit || fxRateDirty
+                        ? parsedFxToUsd !== undefined
+                            ? { fxRateToUsd: parsedFxToUsd, fxRateSource: 'MANUAL' }
+                            : isEdit
+                              ? { fxRateToUsd: null, fxRateSource: null }
+                              : {}
+                        : {}),
+                    ...(notes.trim() ? { notes: notes.trim() } : isEdit ? { notes: null } : {}),
+                    ...(lotSelection && lotSelection.length > 0
+                        ? { lotSelection }
+                        : isEdit && showSpecIdSelector
+                          ? { lotSelection: null }
+                          : {}),
+                    ...(fxMeta ? { meta: fxMeta } : isEdit && normalizedType === 'FX_CONVERSION' ? { meta: null } : {}),
                 })
             });
 
@@ -815,6 +955,11 @@ export default function AddActivityForm({
                     autoSelectedForKeyRef.current = null;
                     lastAutofillKeyRef.current = null;
                     userEditedQtyRef.current = false;
+                    setFxRateToUsd('');
+                    setFxRateDirty(false);
+                    setNotes('');
+                    setFxToAmount('');
+                    setLotSelectionMap({});
                     if (preset?.lockSymbol) {
                         setQuantity('');
                         setFee('');
@@ -845,13 +990,21 @@ export default function AddActivityForm({
     };
 
     const isSplit = normalizedType === 'STOCK_SPLIT' || normalizedType === 'SPLIT';
-    const quantityLabel = isSplit ? 'Split Ratio' : 'Quantity';
+    const isRoc = normalizedType === 'RETURN_OF_CAPITAL';
+    const isPhantom = normalizedType === 'PHANTOM_DIST';
+    const quantityLabel = isSplit ? 'Split Ratio' : isPureCashSubmit ? 'Amount / Units' : 'Quantity';
     const priceLabel =
         normalizedType === 'DIVIDEND'
             ? 'Dividend / Unit'
-            : isSplit
-                ? 'Price / Unit (0 for split)'
-                : 'Price / Unit';
+            : isRoc
+                ? 'ROC / Unit'
+                : isPhantom
+                    ? 'Phantom Dist / Unit'
+                    : isSplit
+                        ? 'Price / Unit (0 for split)'
+                        : isPureCashSubmit
+                            ? 'Multiplier / Unit Value'
+                            : 'Price / Unit';
 
     const parsedQty = parseFloat(quantity || '0') || 0;
     const parsedPrice = parseFloat(price || '0') || 0;
@@ -935,7 +1088,7 @@ export default function AddActivityForm({
                                 aria-controls={resultsListboxId}
                                 aria-invalid={isSymbolPortfolioInvalid ? 'true' : 'false'}
                                 aria-describedby={isSymbolPortfolioInvalid ? symbolErrorId : undefined}
-                                required
+                                required={!isPureCashType}
                                 disabled={isSymbolLocked}
                             />
                             {showResults && results.length > 0 && (
@@ -1008,13 +1161,39 @@ export default function AddActivityForm({
                         <label htmlFor="activity-currency" className={styles.fieldLabel}>
                             <span>Currency</span>
                         </label>
-                        <input
-                            type="text"
-                            id="activity-currency"
-                            value={currency}
-                            readOnly
-                            className={`${styles.input} ${styles.readOnly}`}
-                        />
+                        {isPureCashSubmit ? (
+                            <select
+                                id="activity-currency"
+                                value={currency}
+                                onChange={(e) => setCurrency(e.target.value)}
+                                className={styles.select}
+                            >
+                                {Array.from(
+                                    new Set([
+                                        'CAD',
+                                        'USD',
+                                        'INR',
+                                        'EUR',
+                                        'GBP',
+                                        ...accounts
+                                            .map((a) => String(a.currency || '').trim().toUpperCase())
+                                            .filter(Boolean),
+                                    ])
+                                ).map((code) => (
+                                    <option key={code} value={code}>
+                                        {code}
+                                    </option>
+                                ))}
+                            </select>
+                        ) : (
+                            <input
+                                type="text"
+                                id="activity-currency"
+                                value={currency}
+                                readOnly
+                                className={`${styles.input} ${styles.readOnly}`}
+                            />
+                        )}
                     </div>
                 </div>
             </div>
@@ -1042,9 +1221,21 @@ export default function AddActivityForm({
                             className={`${styles.select} ${isExitPosition ? styles.readOnly : ''}`}
                             disabled={isExitPosition}
                         >
-                            {activityTypes.map((actType) => (
-                                <option key={actType.id} value={actType.name}>
-                                    {actType.name}
+                            {Array.from(
+                                new Set([
+                                    ...activityTypes.map((t) => t.name),
+                                    'RETURN_OF_CAPITAL',
+                                    'PHANTOM_DIST',
+                                    'DEPOSIT',
+                                    'WITHDRAWAL',
+                                    'INTEREST',
+                                    'ACCOUNT_FEE',
+                                    'TAX_WITHHELD',
+                                    'FX_CONVERSION',
+                                ])
+                            ).map((typeName) => (
+                                <option key={typeName} value={typeName}>
+                                    {typeName}
                                 </option>
                             ))}
                         </select>
@@ -1243,6 +1434,123 @@ export default function AddActivityForm({
                         />
                     </div>
                 </div>
+
+                <div className={styles.gridTwo}>
+                    <div className={styles.field}>
+                        <label htmlFor="activity-fx-rate" className={styles.fieldLabel}>
+                            <span>Trade FX Rate to USD (optional)</span>
+                            <span className={styles.labelHint}>Auto if blank</span>
+                        </label>
+                        <input
+                            type="number"
+                            id="activity-fx-rate"
+                            value={fxRateToUsd}
+                            onChange={(e) => {
+                                setFxRateToUsd(e.target.value);
+                                setFxRateDirty(true);
+                                setFormError(null);
+                            }}
+                            className={styles.input}
+                            step="any"
+                            min="0"
+                            placeholder={currency === 'USD' ? '1.0000' : 'Override trade-date FX'}
+                            onKeyDown={handleNumericKeyDown}
+                        />
+                    </div>
+
+                    <div className={styles.field}>
+                        <label htmlFor="activity-notes" className={styles.fieldLabel}>
+                            <span>Notes (optional)</span>
+                        </label>
+                        <input
+                            type="text"
+                            id="activity-notes"
+                            value={notes}
+                            onChange={(e) => setNotes(e.target.value)}
+                            className={styles.input}
+                            maxLength={1000}
+                            placeholder="Optional tax or execution note"
+                        />
+                    </div>
+                </div>
+
+                {normalizedType === 'FX_CONVERSION' && (
+                    <div className={styles.gridTwo}>
+                        <div className={styles.field}>
+                            <label htmlFor="activity-fx-to-currency" className={styles.fieldLabel}>
+                                <span>Destination Currency</span>
+                            </label>
+                            <input
+                                type="text"
+                                id="activity-fx-to-currency"
+                                value={fxToCurrency}
+                                onChange={(e) => setFxToCurrency(e.target.value.toUpperCase())}
+                                className={styles.input}
+                                maxLength={16}
+                                placeholder="e.g. USD"
+                            />
+                        </div>
+                        <div className={styles.field}>
+                            <label htmlFor="activity-fx-to-amount" className={styles.fieldLabel}>
+                                <span>Destination Amount Received</span>
+                            </label>
+                            <input
+                                type="number"
+                                id="activity-fx-to-amount"
+                                value={fxToAmount}
+                                onChange={(e) => setFxToAmount(e.target.value)}
+                                className={styles.input}
+                                step="any"
+                                min="0"
+                                placeholder="0.00"
+                                onKeyDown={handleNumericKeyDown}
+                            />
+                        </div>
+                    </div>
+                )}
+
+                {showSpecIdSelector && (
+                    <div className={styles.lotSelectorCard}>
+                        <span className={styles.fieldLabel}>
+                            <span>Select Tax Lots (SPEC_ID)</span>
+                            <span className={styles.labelHint}>Optional — defaults to FIFO if left blank</span>
+                        </span>
+                        {displayedLots.length === 0 ? (
+                            <span className={styles.accountHint}>No open lots found for this account yet.</span>
+                        ) : (
+                            displayedLots.map((lot) => (
+                                <div key={lot.lotId} className={styles.lotSelectorRow}>
+                                    <div className={styles.lotSelectorMeta}>
+                                        <strong>
+                                            {lot.acquiredDate} &middot; {formatQuantity(lot.remainingQuantity)} sh @ {lot.unitCostNative.toFixed(2)} {currency}
+                                            {lot.ownerName ? ` · ${lot.ownerName}` : ''}
+                                        </strong>
+                                        <span className={styles.accountHint}>
+                                            {lot.holdingTerm === 'LONG_TERM' ? 'Long-Term' : 'Short-Term'}
+                                        </span>
+                                    </div>
+                                    <input
+                                        type="number"
+                                        aria-label={`Quantity from lot ${lot.acquiredDate} ${lot.ownerName || ''} ${formatQuantity(lot.remainingQuantity)} shares at ${lot.unitCostNative.toFixed(2)}`}
+                                        className={styles.lotSelectorQtyInput}
+                                        step="any"
+                                        min="0"
+                                        max={lot.remainingQuantity}
+                                        placeholder="0"
+                                        value={lotSelectionMap[lot.lotId] || ''}
+                                        onChange={(e) =>
+                                            setLotSelectionMap((prev) => ({
+                                                ...prev,
+                                                [lot.lotId]: e.target.value,
+                                            }))
+                                        }
+                                        onKeyDown={handleNumericKeyDown}
+                                    />
+                                </div>
+                            ))
+                        )}
+                    </div>
+                )}
 
                 <div className={styles.totalCard}>
                     <div className={styles.totalMeta}>

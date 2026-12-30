@@ -45,11 +45,15 @@ interface AnalysisData {
         currencyCode: string;
     };
     currency: string;
+    displayCurrency?: string;
     stats: {
         quantity: number;
         avgPrice: number;
         marketPrice: number;
         totalInvestment: number;
+        costBasisDisplay?: number;
+        primaryMethod?: string;
+        openLotCount?: number;
         currentValue: number;
         absoluteReturn: number;
         percentReturn: number;
@@ -73,6 +77,74 @@ interface AnalysisData {
     allocation: {
         accounts: AccountAllocation[];
     };
+    openLots?: Array<{
+        lotId: string;
+        sourceActivityId: string;
+        accountId: string | null;
+        accountLabel: string;
+        ownerId: string;
+        ownerName: string;
+        symbol: string;
+        acquiredDate: string;
+        originalQuantity: number;
+        remainingQuantity: number;
+        unitCostNative: number;
+        totalCostNative: number;
+        fxRateAtAcquisitionToDisplay: number;
+        totalCostDisplay: number;
+        holdingDays: number;
+        holdingTerm: 'SHORT_TERM' | 'LONG_TERM' | 'ACB_POOLED';
+        isDrip: boolean;
+        methodUsed: string;
+    }>;
+    realizedDisposals?: Array<{
+        activityId: string;
+        date: string;
+        accountId: string | null;
+        accountLabel: string;
+        ownerName: string;
+        quantitySold: number;
+        proceedsDisplay: number;
+        costBasisRemovedDisplay: number;
+        localPriceGainDisplay: number;
+        fxGainDisplay: number;
+        totalRealizedGainDisplay: number;
+        holdingTerm: string;
+        methodUsed: string;
+        notes?: string;
+    }>;
+    negativeAcbGains?: Array<{
+        activityId: string;
+        date: string;
+        ownerName: string;
+        symbol: string;
+        excessRocDisplay: number;
+    }>;
+    acbAuditEvents?: Array<{
+        activityId: string;
+        date: string;
+        type: string;
+        ownerName: string;
+        amountDisplay: number;
+        resultingAcbDisplay: number;
+        resultingQuantity: number;
+        note?: string;
+    }>;
+    fxAttribution?: {
+        displayCurrency: string;
+        primaryMethod: string;
+        costBasisDisplay: number;
+        currentValueDisplay: number;
+        marketPriceDisplay?: number;
+        localGain: number;
+        fxGain: number;
+        totalGain: number;
+        realizedGain: number;
+        realizedLocalGain: number;
+        realizedFxGain: number;
+        avgAcqFxToDisplay: number;
+        openLotCount: number;
+    };
     activities: any[];
     historical: Record<string, number>;
     avgPriceHistory: Record<string, number>;
@@ -87,6 +159,7 @@ interface User {
 
 const ALLOCATION_PALETTE = ['#3b82f6', '#10b981', '#8b5cf6', '#f59e0b', '#06b6d4', '#ec4899'];
 const SYMBOL_CACHE_HOLDINGS_PREVIEW_LIMIT = 250;
+const SYMBOL_CACHE_LIST_LIMIT = 200;
 
 function capSymbolAnalysisForClientCache(analysis: AnalysisData): AnalysisData {
     const holdings = analysis?.stats?.topHoldings;
@@ -97,14 +170,19 @@ function capSymbolAnalysisForClientCache(analysis: AnalysisData): AnalysisData {
                   topHoldings: holdings.slice(0, SYMBOL_CACHE_HOLDINGS_PREVIEW_LIMIT),
               }
             : analysis.stats;
-    if (!('positionHistory' in analysis) || analysis.positionHistory === undefined) {
-        return cappedStats === analysis.stats ? analysis : { ...analysis, stats: cappedStats };
-    }
-    const { positionHistory: omitted, ...rest } = analysis;
-    void omitted;
+    const rest = { ...analysis };
+    delete rest.positionHistory;
     return {
         ...rest,
         stats: cappedStats,
+        activities: Array.isArray(analysis.activities) ? analysis.activities.slice(-SYMBOL_CACHE_LIST_LIMIT) : analysis.activities,
+        openLots: Array.isArray(analysis.openLots) ? analysis.openLots.slice(0, SYMBOL_CACHE_LIST_LIMIT) : analysis.openLots,
+        realizedDisposals: Array.isArray(analysis.realizedDisposals)
+            ? analysis.realizedDisposals.slice(0, SYMBOL_CACHE_LIST_LIMIT)
+            : analysis.realizedDisposals,
+        acbAuditEvents: Array.isArray(analysis.acbAuditEvents)
+            ? analysis.acbAuditEvents.slice(0, SYMBOL_CACHE_LIST_LIMIT)
+            : analysis.acbAuditEvents,
     };
 }
 
@@ -127,11 +205,21 @@ function AnalysisContent() {
     const canEdit = userRole === 'ADMIN' || userRole === 'EDITOR';
     const canRefresh = canEdit;
 
-    const [dataState, setDataState] = useState<{ symbol: string; data: AnalysisData } | null>(null);
-    const data = dataState && dataState.symbol === symbolStr ? dataState.data : null;
-    const { format, convert } = useCurrency();
+    const { format, convert, currency: selectedCurrency } = useCurrency();
+    const [dataState, setDataState] = useState<{ symbol: string; currency: string; data: AnalysisData } | null>(null);
+    const data =
+        dataState && dataState.symbol === symbolStr && dataState.currency === selectedCurrency
+            ? dataState.data
+            : null;
     const { formatDate } = useDate();
-    const [activeTab, setActiveTab] = useState<'overview' | 'activities'>('overview');
+    const [activeTab, setActiveTab] = useState<'overview' | 'tax-lots' | 'activities'>('overview');
+    const activeCurrencyRef = useRef(selectedCurrency);
+    const activeSymbolRef = useRef(symbolStr);
+    const refreshSeqRef = useRef(0);
+    useEffect(() => {
+        activeCurrencyRef.current = selectedCurrency;
+        activeSymbolRef.current = symbolStr;
+    }, [selectedCurrency, symbolStr]);
     const [users, setUsers] = useState<User[]>([]);
     const [navContext, setNavContext] = useState<string | null>(null);
     const [isRefreshing, setIsRefreshing] = useState(false);
@@ -225,7 +313,7 @@ function AnalysisContent() {
         if (!symbolStr) return;
 
         const controller = new AbortController();
-        const cacheKey = ClientCache.generateKey('analysis_v2', { symbol: symbolStr });
+        const cacheKey = ClientCache.generateKey('analysis_v3', { symbol: symbolStr, currency: selectedCurrency });
 
         const fetchAnalysis = async () => {
             await Promise.resolve();
@@ -244,20 +332,20 @@ function AnalysisContent() {
                     : null;
             const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
 
-            if (loadedSymbolRef.current !== symbolStr && validCached && !validCached.isStale) {
+            if (loadedSymbolRef.current !== `${symbolStr}|${selectedCurrency}` && validCached && !validCached.isStale) {
                 loadedSymbolRef.current = null;
-                setDataState({ symbol: symbolStr, data: validCached.data });
+                setDataState({ symbol: symbolStr, currency: selectedCurrency, data: validCached.data });
                 setOfflineCachedAt(isOffline ? validCached.timestamp : null);
                 setNowMs(Date.now());
             }
 
             if (isOffline) {
-                if (loadedSymbolRef.current === symbolStr) {
+                if (loadedSymbolRef.current === `${symbolStr}|${selectedCurrency}`) {
                     return;
                 }
                 if (validCached) {
                     loadedSymbolRef.current = null;
-                    setDataState({ symbol: symbolStr, data: validCached.data });
+                    setDataState({ symbol: symbolStr, currency: selectedCurrency, data: validCached.data });
                     setOfflineCachedAt(validCached.timestamp);
                     setRefreshError(null);
                     setNowMs(Date.now());
@@ -266,6 +354,7 @@ function AnalysisContent() {
                     setOfflineCachedAt(null);
                     setDataState({
                         symbol: symbolStr,
+                        currency: selectedCurrency,
                         data: { error: 'Offline and no cached data available for this symbol.' } as any,
                     });
                 }
@@ -273,10 +362,13 @@ function AnalysisContent() {
             }
 
             try {
-                const res = await fetch(`/api/analysis/${encodeURIComponent(symbolStr)}`, {
-                    signal: controller.signal,
-                    cache: 'no-store',
-                });
+                const res = await fetch(
+                    `/api/analysis/${encodeURIComponent(symbolStr)}?currency=${encodeURIComponent(selectedCurrency)}`,
+                    {
+                        signal: controller.signal,
+                        cache: 'no-store',
+                    }
+                );
                 const newData = await res.json().catch(() => ({}));
                 if (controller.signal.aborted) return;
 
@@ -285,16 +377,16 @@ function AnalysisContent() {
                         typeof navigator !== 'undefined' &&
                         navigator.onLine === false &&
                         validCached &&
-                        loadedSymbolRef.current !== symbolStr
+                        loadedSymbolRef.current !== `${symbolStr}|${selectedCurrency}`
                     ) {
                         loadedSymbolRef.current = null;
-                        setDataState({ symbol: symbolStr, data: validCached.data });
+                        setDataState({ symbol: symbolStr, currency: selectedCurrency, data: validCached.data });
                         setOfflineCachedAt(validCached.timestamp);
                         setRefreshError(null);
                         setNowMs(Date.now());
                         return;
                     }
-                    if (loadedSymbolRef.current === symbolStr) {
+                    if (loadedSymbolRef.current === `${symbolStr}|${selectedCurrency}`) {
                         return;
                     }
                     if (!(validCached && !validCached.isStale)) {
@@ -302,6 +394,7 @@ function AnalysisContent() {
                         setOfflineCachedAt(null);
                         setDataState({
                             symbol: symbolStr,
+                            currency: selectedCurrency,
                             data:
                                 newData && typeof newData === 'object' && 'error' in newData
                                     ? (newData as any)
@@ -311,8 +404,8 @@ function AnalysisContent() {
                     return;
                 }
 
-                loadedSymbolRef.current = symbolStr;
-                setDataState({ symbol: symbolStr, data: newData });
+                loadedSymbolRef.current = `${symbolStr}|${selectedCurrency}`;
+                setDataState({ symbol: symbolStr, currency: selectedCurrency, data: newData });
                 setOfflineCachedAt(null);
                 setRefreshError(null);
                 setNowMs(Date.now());
@@ -320,20 +413,21 @@ function AnalysisContent() {
             } catch (err) {
                 if (err instanceof DOMException && err.name === 'AbortError') return;
                 console.error('Failed to fetch analysis', err);
-                if (validCached && loadedSymbolRef.current !== symbolStr) {
+                if (validCached && loadedSymbolRef.current !== `${symbolStr}|${selectedCurrency}`) {
                     loadedSymbolRef.current = null;
-                    setDataState({ symbol: symbolStr, data: validCached.data });
+                    setDataState({ symbol: symbolStr, currency: selectedCurrency, data: validCached.data });
                     setOfflineCachedAt(validCached.timestamp);
                     setRefreshError(null);
                     setNowMs(Date.now());
                     return;
                 }
-                if (loadedSymbolRef.current !== symbolStr) {
+                if (loadedSymbolRef.current !== `${symbolStr}|${selectedCurrency}`) {
                     loadedSymbolRef.current = null;
                     setOfflineCachedAt(null);
                     const isCurrentlyOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
                     setDataState({
                         symbol: symbolStr,
+                        currency: selectedCurrency,
                         data: {
                             error: isCurrentlyOffline
                                 ? 'Offline and no cached data available for this symbol.'
@@ -346,7 +440,7 @@ function AnalysisContent() {
 
         void fetchAnalysis();
         return () => controller.abort();
-    }, [symbolStr, syncTick]);
+    }, [symbolStr, selectedCurrency, syncTick]);
 
     const resolvedPositionHistory = useMemo(() => {
         if (!data) return undefined;
@@ -465,6 +559,9 @@ function AnalysisContent() {
 
     const handleRefresh = async () => {
         if (!canRefresh || !data || isRefreshing) return;
+        const reqSeq = ++refreshSeqRef.current;
+        const reqCurrency = selectedCurrency;
+        const reqSymbol = data.symbol;
         setIsRefreshing(true);
         setRefreshError(null);
 
@@ -472,26 +569,31 @@ function AnalysisContent() {
             const refreshRes = await fetch('/api/market-data/refresh', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ symbol: data.symbol }),
+                body: JSON.stringify({ symbol: reqSymbol }),
             });
             const refreshPayload = await refreshRes.json().catch(() => ({}));
+            if (reqSeq !== refreshSeqRef.current || activeCurrencyRef.current !== reqCurrency || activeSymbolRef.current !== reqSymbol) return;
             if (!refreshRes.ok) {
                 setRefreshError(refreshPayload?.error || `Refresh failed (HTTP ${refreshRes.status})`);
                 return;
             }
 
-            const res = await fetch(`/api/analysis/${encodeURIComponent(data.symbol)}`, {
-                cache: 'no-store',
-            });
+            const res = await fetch(
+                `/api/analysis/${encodeURIComponent(reqSymbol)}?currency=${encodeURIComponent(reqCurrency)}`,
+                {
+                    cache: 'no-store',
+                }
+            );
             const newData = await res.json().catch(() => ({}));
+            if (reqSeq !== refreshSeqRef.current || activeCurrencyRef.current !== reqCurrency || activeSymbolRef.current !== reqSymbol) return;
             if (!res.ok || !newData || typeof newData !== 'object' || 'error' in newData || !newData.stats) {
                 setRefreshError(newData?.error || `Failed to reload analysis (HTTP ${res.status})`);
                 return;
             }
 
-            const resolvedSymbol = symbolStr || data.symbol;
-            loadedSymbolRef.current = resolvedSymbol;
-            setDataState({ symbol: resolvedSymbol, data: newData });
+            const resolvedSymbol = symbolStr || reqSymbol;
+            loadedSymbolRef.current = `${resolvedSymbol}|${reqCurrency}`;
+            setDataState({ symbol: resolvedSymbol, currency: reqCurrency, data: newData });
             setOfflineCachedAt(null);
             // Emit before ClientCache.set so MARKET_SYNCED clears stale caches without wiping the fresh result
             try {
@@ -500,18 +602,21 @@ function AnalysisContent() {
             } finally {
                 suppressSelfSyncRef.current = false;
             }
-            const cacheKey = ClientCache.generateKey('analysis_v2', { symbol: resolvedSymbol });
+            const cacheKey = ClientCache.generateKey('analysis_v3', { symbol: resolvedSymbol, currency: reqCurrency });
             ClientCache.set(cacheKey, capSymbolAnalysisForClientCache(newData));
         } catch (error) {
+            if (reqSeq !== refreshSeqRef.current || activeCurrencyRef.current !== reqCurrency || activeSymbolRef.current !== reqSymbol) return;
             console.error('Refresh failed', error);
             setRefreshError('Network error while refreshing quote.');
         } finally {
-            setIsRefreshing(false);
+            if (reqSeq === refreshSeqRef.current) {
+                setIsRefreshing(false);
+            }
         }
     };
 
     const handleTabKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-        const tabs: Array<'overview' | 'activities'> = ['overview', 'activities'];
+        const tabs: Array<'overview' | 'activities' | 'tax-lots'> = ['overview', 'activities', 'tax-lots'];
         const currentIndex = tabs.indexOf(activeTab);
         let nextIndex: number | null = null;
 
@@ -734,6 +839,28 @@ function AnalysisContent() {
                         Activities
                         <span className={styles.tabCount}>{data.activities.length}</span>
                         {activeTab === 'activities' && (
+                            <SlidingIndicator
+                                layoutId="symbol-detail-tab"
+                                className={styles.tabIndicator}
+                            />
+                        )}
+                    </button>
+                    <button
+                        ref={el => { tabRefs.current[2] = el; }}
+                        type="button"
+                        role="tab"
+                        id="symbol-tab-tax-lots"
+                        aria-selected={activeTab === 'tax-lots'}
+                        aria-controls="symbol-panel-tax-lots"
+                        tabIndex={activeTab === 'tax-lots' ? 0 : -1}
+                        className={styles.tabBtn}
+                        onClick={() => setActiveTab('tax-lots')}
+                    >
+                        Tax Lots &amp; ACB
+                        {Array.isArray(data.openLots) && data.openLots.length > 0 && (
+                            <span className={styles.tabCount}>{data.openLots.length}</span>
+                        )}
+                        {activeTab === 'tax-lots' && (
                             <SlidingIndicator
                                 layoutId="symbol-detail-tab"
                                 className={styles.tabIndicator}
@@ -1295,6 +1422,253 @@ function AnalysisContent() {
                             </section>
                         )}
                     </div>
+                </TabPanelTransition>
+            )}
+
+            {activeTab === 'tax-lots' && (
+                <TabPanelTransition
+                    panelKey="tax-lots"
+                    role="tabpanel"
+                    id="symbol-panel-tax-lots"
+                    ariaLabelledBy="symbol-tab-tax-lots"
+                    className={styles.content}
+                >
+                    {data.fxAttribution && (
+                        <section className={styles.fxStrip} aria-label="Price versus FX return attribution">
+                            <div className={styles.kpiCard}>
+                                <div className={styles.kpiHeader}>
+                                    <span className={styles.kpiLabel}>Historical-FX Basis</span>
+                                    <span className={styles.kpiTag}>{data.fxAttribution.primaryMethod}</span>
+                                </div>
+                                <div className={styles.kpiValue}>
+                                    {format(data.fxAttribution.costBasisDisplay)}
+                                </div>
+                                <div className={styles.kpiSubRow}>
+                                    <span>Display: <strong>{data.fxAttribution.displayCurrency}</strong></span>
+                                    <span>Avg FX: <strong>{data.fxAttribution.avgAcqFxToDisplay.toFixed(4)}</strong></span>
+                                </div>
+                            </div>
+
+                            <div className={styles.kpiCard}>
+                                <div className={styles.kpiHeader}>
+                                    <span className={styles.kpiLabel}>Market Price Gain</span>
+                                    <span className={styles.kpiTag}>Unrealized</span>
+                                </div>
+                                <div className={`${styles.kpiValue} ${data.fxAttribution.localGain >= 0 ? styles.positiveText : styles.negativeText}`}>
+                                    {data.fxAttribution.localGain >= 0 ? '+' : ''}{format(data.fxAttribution.localGain)}
+                                </div>
+                                <div className={styles.kpiSubRow}>
+                                    <span>Realized: <strong>{data.fxAttribution.realizedLocalGain >= 0 ? '+' : ''}{format(data.fxAttribution.realizedLocalGain)}</strong></span>
+                                </div>
+                            </div>
+
+                            <div className={styles.kpiCard}>
+                                <div className={styles.kpiHeader}>
+                                    <span className={styles.kpiLabel}>FX Impact</span>
+                                    <span className={styles.kpiTag}>Currency</span>
+                                </div>
+                                <div className={`${styles.kpiValue} ${data.fxAttribution.fxGain >= 0 ? styles.positiveText : styles.negativeText}`}>
+                                    {data.fxAttribution.fxGain >= 0 ? '+' : ''}{format(data.fxAttribution.fxGain)}
+                                </div>
+                                <div className={styles.kpiSubRow}>
+                                    <span>Realized FX: <strong>{data.fxAttribution.realizedFxGain >= 0 ? '+' : ''}{format(data.fxAttribution.realizedFxGain)}</strong></span>
+                                </div>
+                            </div>
+
+                            <div className={styles.kpiCard}>
+                                <div className={styles.kpiHeader}>
+                                    <span className={styles.kpiLabel}>Total Gain</span>
+                                    <span className={styles.kpiTag}>Price + FX</span>
+                                </div>
+                                <div className={`${styles.kpiValue} ${data.fxAttribution.totalGain >= 0 ? styles.positiveText : styles.negativeText}`}>
+                                    {data.fxAttribution.totalGain >= 0 ? '+' : ''}{format(data.fxAttribution.totalGain)}
+                                </div>
+                                <div className={styles.kpiSubRow}>
+                                    <span>Realized: <strong>{data.fxAttribution.realizedGain >= 0 ? '+' : ''}{format(data.fxAttribution.realizedGain)}</strong></span>
+                                </div>
+                            </div>
+                        </section>
+                    )}
+
+                    {Array.isArray(data.negativeAcbGains) && data.negativeAcbGains.length > 0 && (
+                        <div className={styles.negativeAcbAlert} role="status">
+                            <strong>CRA Subsection 40(3) Notice:</strong>{' '}
+                            {data.negativeAcbGains.length} Return of Capital event(s) pushed ACB below zero, triggering{' '}
+                            {format(data.negativeAcbGains.reduce((s, e) => s + e.excessRocDisplay, 0))} in immediate capital gains.
+                        </div>
+                    )}
+
+                    <section className={styles.tableCard}>
+                        <div className={styles.tableHeaderRow}>
+                            <h2 className={styles.tableHeaderTitle}>Open Tax Lots</h2>
+                            <span className={styles.mutedCell}>
+                                {(data.openLots || []).length} open lot{(data.openLots || []).length === 1 ? '' : 's'}
+                            </span>
+                        </div>
+                        <div className={styles.tableWrap}>
+                            <table className={styles.table}>
+                                <thead>
+                                    <tr>
+                                        <th>Acquired</th>
+                                        <th>Account</th>
+                                        <th>Owner</th>
+                                        <th className={styles.alignRight}>Qty</th>
+                                        <th className={styles.alignRight}>Unit Cost ({data.currency})</th>
+                                        <th className={styles.alignRight}>Trade FX</th>
+                                        <th className={styles.alignRight}>Cost Basis ({data.displayCurrency || selectedCurrency})</th>
+                                        <th className={styles.alignRight}>Market Value</th>
+                                        <th>Term</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {(!data.openLots || data.openLots.length === 0) ? (
+                                        <tr>
+                                            <td colSpan={9} className={styles.emptyState}>
+                                                No open tax lots for this symbol.
+                                            </td>
+                                        </tr>
+                                    ) : (
+                                        data.openLots.map((lot) => {
+                                            const unitPriceDisplay =
+                                                typeof data.fxAttribution?.marketPriceDisplay === 'number' &&
+                                                Number.isFinite(data.fxAttribution.marketPriceDisplay)
+                                                    ? data.fxAttribution.marketPriceDisplay
+                                                    : convert(data.stats.marketPrice, data.currency);
+                                            const currentLotVal = lot.remainingQuantity * unitPriceDisplay;
+                                            const termLabel =
+                                                lot.holdingTerm === 'ACB_POOLED'
+                                                    ? 'ACB Pool'
+                                                    : lot.holdingTerm === 'LONG_TERM'
+                                                      ? `LT (${lot.holdingDays}d)`
+                                                      : `ST (${lot.holdingDays}d)`;
+                                            return (
+                                                <tr key={lot.lotId}>
+                                                    <td>
+                                                        {formatDate(lot.acquiredDate)}
+                                                        {lot.isDrip && <span className={`${styles.badge} ${styles.DRIP}`} style={{ marginLeft: '0.4rem' }}>DRIP</span>}
+                                                    </td>
+                                                    <td className={styles.mutedCell}>{lot.accountLabel}</td>
+                                                    <td className={styles.mutedCell}>{lot.ownerName}</td>
+                                                    <td className={styles.numCell}>{formatQuantity(lot.remainingQuantity)}</td>
+                                                    <td className={styles.numCell}>{lot.unitCostNative.toFixed(2)}</td>
+                                                    <td className={`${styles.numCell} ${styles.mutedCell}`}>{lot.fxRateAtAcquisitionToDisplay.toFixed(4)}</td>
+                                                    <td className={styles.numCell}>{format(lot.totalCostDisplay)}</td>
+                                                    <td className={`${styles.numCell} ${styles.strongCell}`}>{format(currentLotVal)}</td>
+                                                    <td>
+                                                        <span className={`${styles.badge} ${styles[lot.holdingTerm] || ''}`}>
+                                                            {termLabel}
+                                                        </span>
+                                                    </td>
+                                                </tr>
+                                            );
+                                        })
+                                    )}
+                                </tbody>
+                            </table>
+                        </div>
+                    </section>
+
+                    <section className={styles.tableCard}>
+                        <div className={styles.tableHeaderRow}>
+                            <h2 className={styles.tableHeaderTitle}>Realized Disposals</h2>
+                            <span className={styles.mutedCell}>
+                                {(data.realizedDisposals || []).length} event{(data.realizedDisposals || []).length === 1 ? '' : 's'}
+                            </span>
+                        </div>
+                        <div className={styles.tableWrap}>
+                            <table className={styles.table}>
+                                <thead>
+                                    <tr>
+                                        <th>Date</th>
+                                        <th>Account</th>
+                                        <th>Owner</th>
+                                        <th>Method</th>
+                                        <th className={styles.alignRight}>Qty Sold</th>
+                                        <th className={styles.alignRight}>Proceeds</th>
+                                        <th className={styles.alignRight}>Basis Removed</th>
+                                        <th className={styles.alignRight}>Price Gain</th>
+                                        <th className={styles.alignRight}>FX Gain</th>
+                                        <th className={styles.alignRight}>Total Gain</th>
+                                        <th>Term</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {(!data.realizedDisposals || data.realizedDisposals.length === 0) ? (
+                                        <tr>
+                                            <td colSpan={11} className={styles.emptyState}>
+                                                No realized disposals recorded yet.
+                                            </td>
+                                        </tr>
+                                    ) : (
+                                        data.realizedDisposals.map((disp, idx) => (
+                                            <tr key={`${disp.activityId}-${idx}`}>
+                                                <td>{formatDate(disp.date)}</td>
+                                                <td className={styles.mutedCell}>{disp.accountLabel}</td>
+                                                <td className={styles.mutedCell}>{disp.ownerName}</td>
+                                                <td className={styles.mutedCell}>{disp.methodUsed}</td>
+                                                <td className={styles.numCell}>{formatQuantity(disp.quantitySold)}</td>
+                                                <td className={styles.numCell}>{format(disp.proceedsDisplay)}</td>
+                                                <td className={styles.numCell}>{format(disp.costBasisRemovedDisplay)}</td>
+                                                <td className={`${styles.numCell} ${disp.localPriceGainDisplay >= 0 ? styles.positiveText : styles.negativeText}`}>
+                                                    {disp.localPriceGainDisplay >= 0 ? '+' : ''}{format(disp.localPriceGainDisplay)}
+                                                </td>
+                                                <td className={`${styles.numCell} ${disp.fxGainDisplay >= 0 ? styles.positiveText : styles.negativeText}`}>
+                                                    {disp.fxGainDisplay >= 0 ? '+' : ''}{format(disp.fxGainDisplay)}
+                                                </td>
+                                                <td className={`${styles.numCell} ${styles.strongCell} ${disp.totalRealizedGainDisplay >= 0 ? styles.positiveText : styles.negativeText}`}>
+                                                    {disp.totalRealizedGainDisplay >= 0 ? '+' : ''}{format(disp.totalRealizedGainDisplay)}
+                                                </td>
+                                                <td>
+                                                    <span className={`${styles.badge} ${styles[disp.holdingTerm] || ''}`}>
+                                                        {disp.holdingTerm.replace(/_/g, ' ')}
+                                                    </span>
+                                                </td>
+                                            </tr>
+                                        ))
+                                    )}
+                                </tbody>
+                            </table>
+                        </div>
+                    </section>
+
+                    {Array.isArray(data.acbAuditEvents) && data.acbAuditEvents.length > 0 && (
+                        <section className={styles.tableCard}>
+                            <div className={styles.tableHeaderRow}>
+                                <h2 className={styles.tableHeaderTitle}>ACB Audit Trail (ROC, Phantom Dist, Transfers)</h2>
+                                <span className={styles.mutedCell}>{data.acbAuditEvents.length} events</span>
+                            </div>
+                            <div className={styles.tableWrap}>
+                                <table className={styles.table}>
+                                    <thead>
+                                        <tr>
+                                            <th>Date</th>
+                                            <th>Event</th>
+                                            <th>Owner</th>
+                                            <th className={styles.alignRight}>Amount</th>
+                                            <th className={styles.alignRight}>Resulting ACB</th>
+                                            <th>Note</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {data.acbAuditEvents.map((evt, idx) => (
+                                            <tr key={`${evt.activityId}-${evt.type}-${idx}`}>
+                                                <td>{formatDate(evt.date)}</td>
+                                                <td>
+                                                    <span className={`${styles.badge} ${styles[evt.type] || ''}`}>
+                                                        {evt.type.replace(/_/g, ' ')}
+                                                    </span>
+                                                </td>
+                                                <td className={styles.mutedCell}>{evt.ownerName}</td>
+                                                <td className={styles.numCell}>{format(evt.amountDisplay)}</td>
+                                                <td className={styles.numCell}>{format(evt.resultingAcbDisplay)}</td>
+                                                <td className={styles.mutedCell}>{evt.note || '—'}</td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </section>
+                    )}
                 </TabPanelTransition>
             )}
 

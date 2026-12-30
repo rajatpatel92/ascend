@@ -119,6 +119,12 @@ Retrieves official fund fact-sheet allocations (sectors, countries, and up to `M
 ### I. Automated Stock Split Reconciliation (`src/lib/split-detector.ts`)
 Detects corporate stock splits from Yahoo Finance chart events while ignoring `[0.90, 1.10]` phantom ratio noise and future dates.
 
+### J. Wave 1 Tax Lots, Household RBAC, Cash Ledger & Zero-Aggregator Importers (`v1.3.1`–`v1.3.5`)
+* **Schema Extensions (`prisma/schema.prisma`)**: Added `Owner`, `AccountOwnership`, `UserOwnerAccess`, `ImportTemplate`, `IbkrFlexConfig`; extended `Account` (`displayName`, `cashTrackingMode`, `cashAnchorDate`, `cashAnchorBalances`, `costBasisMethodOverride`), `Activity` (nullable `investmentId`, `fxRateToUsd`, `fxRateToAccount`, `fxRateSource`, `lotSelection`, unique `importHash`, `externalRef`, `notes`, `meta`), `User` (`hasUnrestrictedAccess`), and `TargetAllocation` (`scopeKey`, unique `[scopeKey, symbol]`).
+* **Tax-Lot & Historical FX Engines (`src/lib/tax-lots.ts`, `src/lib/fx-historical.ts`)**: Implements `CRA_ACB` (cross-account taxable pooling, `RETURN_OF_CAPITAL`, CRA s.40(3) negative-ACB gains, `PHANTOM_DIST`), US `FIFO`/`HIFO`/`LIFO`/`SPEC_ID` (`>365d` ST/LT clocks), India `INDIA_FIFO` (12-month Demat/Folio clocks), and trade-date FX vs. spot FX return decomposition.
+* **Household Scope & Cash Ledger (`src/lib/household-scope.ts`, `src/lib/cash-ledger.ts`)**: Fail-closed owner access resolution (`resolveAccessibleOwnerScope`, `assertAccountAccess`, `buildAccountOwnerWhere`, `buildActivityOwnerWhere`, `resolveProfileScopeKey`) and opt-in `CASH_TRACKED` balance replay with Paired-Dividend DRIP guard.
+* **Universal Importers & Encrypted IBKR Flex Sync (`src/lib/importers/*`, `src/lib/crypto-secrets.ts`, `src/lib/ibkr-flex-sync.ts`)**: Zero-aggregator local adapters (Wealthsimple, Questrade CSV/XLSX, CA Big-4 banks, IBKR CSV & XXE-safe Flex XML, Schwab, Fidelity, Vanguard, Zerodha CSV/XLSX, India CAMS/KFintech CAS `.AMFI` lookup, Ghostfolio, Portfolio Performance, Custom Column Mapper), SHA-256 `importHash` idempotency, AES-256-GCM HKDF-SHA256 secret encryption, and strict HTTPS host allowlisting (`gdcdyn.interactivebrokers.com` / `ndcdyn.interactivebrokers.com`).
+
 ---
 
 ## ⚡ 4. Market Data Engine, Caching & Cron Scheduling

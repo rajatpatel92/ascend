@@ -6,7 +6,8 @@ import { extractUlipSfinCode, formatUlipSymbol } from '@/lib/ulip';
 import { MarketDataService } from '@/lib/market-data';
 import { requireAuth } from '@/lib/api-auth';
 import { invalidatePortfolioMutationCaches } from '@/lib/cache-invalidation';
-import { normalizeActivityType } from '@/lib/activity-helpers';
+import { normalizeActivityType, PURE_CASH_ACTIVITY_TYPES } from '@/lib/activity-helpers';
+import { assertAccountAccess, resolveAccessibleOwnerScope } from '@/lib/household-scope';
 import { canonicalizeSymbolInput } from '@/lib/symbol-holdings';
 import {
     DEMO_ENTITY_LIMITS,
@@ -19,6 +20,7 @@ import {
 } from '@/lib/demo-mode';
 
 const IMPORT_WRITE_LOCK_ID = 72839107;
+const MAX_PROD_IMPORT_BYTES = 10 * 1024 * 1024; // 10 MB
 
 export async function POST(req: NextRequest) {
     const authResult = await requireAuth(req, ['ADMIN', 'EDITOR'], true);
@@ -33,7 +35,7 @@ export async function POST(req: NextRequest) {
         const demo = isDemoMode();
         const bounded = await readDemoBoundedJson<{ activities?: unknown }>(
             req,
-            DEMO_MAX_BODY_BYTES
+            demo ? DEMO_MAX_BODY_BYTES : MAX_PROD_IMPORT_BYTES
         );
         if (!bounded.ok) return bounded.response;
         const body = bounded.data && typeof bounded.data === 'object' ? bounded.data : {};
@@ -53,10 +55,67 @@ export async function POST(req: NextRequest) {
             );
         }
 
-        // 1. Identify unique symbols and ensure Investments exist
+        // Skip rows explicitly flagged as duplicates by validate step
+        const actionableRows = activities.filter((a: any) => !a?.isDuplicate);
+        if (actionableRows.length === 0) {
+            return NextResponse.json({
+                success: true,
+                count: 0,
+                skippedDuplicates: activities.length,
+            });
+        }
+
+        const scope = await resolveAccessibleOwnerScope(authResult.auth, prisma);
+        if (!scope.unrestricted) {
+            const requestedAccountIds = Array.from(
+                new Set(
+                    actionableRows.map((a: any) =>
+                        typeof a?.accountId === 'string' && a.accountId.trim() ? a.accountId.trim() : null
+                    )
+                )
+            );
+            if (requestedAccountIds.some((id) => !id)) {
+                return NextResponse.json(
+                    { error: 'Forbidden: restricted users must specify a permitted account for every imported row.' },
+                    { status: 403 }
+                );
+            }
+            const validIds = requestedAccountIds.filter((id): id is string => Boolean(id));
+            const targetAccounts = await prisma.account.findMany({
+                where: { id: { in: validIds } },
+                select: {
+                    id: true,
+                    ownerships: { select: { ownerId: true, ownershipPercent: true } },
+                },
+            });
+            if (
+                targetAccounts.length !== validIds.length ||
+                targetAccounts.some((acc) => !assertAccountAccess(acc, scope, 'WRITE'))
+            ) {
+                return NextResponse.json(
+                    { error: 'Forbidden: you do not have manage access to one or more target accounts.' },
+                    { status: 403 }
+                );
+            }
+        }
+
+        // 1. Identify unique symbols (skip pure-cash rows where Symbol is empty/null)
         const uniqueSymbols = new Set<string>();
-        const normalizedActivities = activities.map((a: any) => {
+        const normalizedActivities = actionableRows.map((a: any) => {
+            const normalizedType = normalizeActivityType(String(a?.Type ?? ''));
             const trimmedSymbol = String(a?.Symbol ?? '').trim();
+            const isPureCash = Boolean(a?.isCashEntry) || (!trimmedSymbol && PURE_CASH_ACTIVITY_TYPES.has(normalizedType));
+
+            if (isPureCash) {
+                return {
+                    ...a,
+                    Type: normalizedType,
+                    Symbol: null,
+                    isCashEntry: true,
+                    Currency: a?.Currency ? String(a.Currency).trim().toUpperCase() : 'USD',
+                };
+            }
+
             const amfiCode = trimmedSymbol ? extractAmfiSchemeCode(trimmedSymbol) : null;
             const ulipSfin = !amfiCode && trimmedSymbol ? extractUlipSfinCode(trimmedSymbol) : null;
             const canonicalSymbol = amfiCode
@@ -66,11 +125,15 @@ export async function POST(req: NextRequest) {
                   : canonicalizeSymbolInput(trimmedSymbol) || trimmedSymbol.toUpperCase();
             return {
                 ...a,
+                Type: normalizedType,
                 Symbol: canonicalSymbol,
+                isCashEntry: false,
                 Currency: a?.Currency ? String(a.Currency).trim().toUpperCase() : a?.Currency,
             };
         });
-        normalizedActivities.forEach((a: any) => uniqueSymbols.add(a.Symbol));
+        normalizedActivities.forEach((a: any) => {
+            if (a.Symbol && !a.isCashEntry) uniqueSymbols.add(a.Symbol);
+        });
 
         if (demo) {
             if (uniqueSymbols.size > DEMO_ENTITY_LIMITS.maxImportSymbolsDemo) {
@@ -81,7 +144,7 @@ export async function POST(req: NextRequest) {
             }
             for (const row of normalizedActivities) {
                 if (
-                    !validateMaxStringLength(row.Symbol, 32) ||
+                    (row.Symbol && !validateMaxStringLength(row.Symbol, 32)) ||
                     !validateMaxStringLength(row.Name) ||
                     !validateMaxStringLength(row['Investment Type']) ||
                     !validateMaxStringLength(row.Type) ||
@@ -96,59 +159,57 @@ export async function POST(req: NextRequest) {
             const [activityCount, investmentCount, cachedRows] = await Promise.all([
                 prisma.activity.count(),
                 prisma.investment.count(),
-                prisma.marketDataCache.findMany({
-                    where: { symbol: { in: Array.from(uniqueSymbols) }, price: { gt: 0 } },
-                    select: { symbol: true },
-                }),
+                uniqueSymbols.size > 0
+                    ? prisma.marketDataCache.findMany({
+                          where: { symbol: { in: Array.from(uniqueSymbols) }, price: { gt: 0 } },
+                          select: { symbol: true },
+                      })
+                    : Promise.resolve([]),
             ]);
             if (activityCount + normalizedActivities.length > DEMO_ENTITY_LIMITS.maxActivities) {
                 return demoLimitResponse('activities', DEMO_ENTITY_LIMITS.maxActivities);
             }
-            const cachedSet = new Set(cachedRows.map((c) => c.symbol));
-            const unsupported = Array.from(uniqueSymbols).filter((s) => !cachedSet.has(s));
-            if (unsupported.length > 0) {
-                return NextResponse.json(
-                    {
-                        error: `In demo mode, only pre-loaded catalog symbols can be imported. Unsupported: ${unsupported.slice(0, 5).join(', ')}`,
-                    },
-                    { status: 400 }
-                );
-            }
-            const existingCountForBatch = await prisma.investment.count({
-                where: { symbol: { in: Array.from(uniqueSymbols) } },
-            });
-            const newCount = uniqueSymbols.size - existingCountForBatch;
-            if (investmentCount + newCount > DEMO_ENTITY_LIMITS.maxInvestments) {
-                return demoLimitResponse('investments', DEMO_ENTITY_LIMITS.maxInvestments);
+            if (uniqueSymbols.size > 0) {
+                const cachedSet = new Set(cachedRows.map((c) => c.symbol));
+                const unsupported = Array.from(uniqueSymbols).filter((s) => !cachedSet.has(s));
+                if (unsupported.length > 0) {
+                    return NextResponse.json(
+                        {
+                            error: `In demo mode, only pre-loaded catalog symbols can be imported. Unsupported: ${unsupported.slice(0, 5).join(', ')}`,
+                        },
+                        { status: 400 }
+                    );
+                }
+                const existingCountForBatch = await prisma.investment.count({
+                    where: { symbol: { in: Array.from(uniqueSymbols) } },
+                });
+                const newCount = uniqueSymbols.size - existingCountForBatch;
+                if (investmentCount + newCount > DEMO_ENTITY_LIMITS.maxInvestments) {
+                    return demoLimitResponse('investments', DEMO_ENTITY_LIMITS.maxInvestments);
+                }
             }
         }
 
-        const existingInvestments = await prisma.investment.findMany({
-            where: {
-                symbol: { in: Array.from(uniqueSymbols) }
-            }
-        });
+        const existingInvestments = uniqueSymbols.size > 0
+            ? await prisma.investment.findMany({ where: { symbol: { in: Array.from(uniqueSymbols) } } })
+            : [];
 
-        const existingSymbolMap = new Map(existingInvestments.map(i => [i.symbol, i]));
+        const existingSymbolMap = new Map(existingInvestments.map((i) => [i.symbol, i]));
 
-        // Prepare new investments in parallel
         const newInvestmentPromises = [];
         for (const symbol of uniqueSymbols) {
             if (existingSymbolMap.has(symbol)) continue;
 
             newInvestmentPromises.push((async () => {
-                // Find the first activity with this symbol to get metadata
                 const activity = normalizedActivities.find((a: any) => a.Symbol === symbol);
+                let name = activity?.Name;
+                let type = activity?.['Investment Type'];
+                let currency = activity?.Currency;
 
-                let name = activity.Name;
-                let type = activity['Investment Type'];
-                let currency = activity.Currency;
-
-                // Fetch metadata if missing OR to verify native currency
                 try {
                     if (!name) {
                         const searchResults = await MarketDataService.searchSymbols(symbol);
-                        const match = searchResults.find(r => r.symbol === symbol) || searchResults[0];
+                        const match = searchResults.find((r) => r.symbol === symbol) || searchResults[0];
                         if (match) {
                             name = match.name;
                             type = type || (match.type === 'ETF' || match.type === 'MUTUALFUND' ? 'EQUITY' : (match.type === 'CRYPTOCURRENCY' ? 'CRYPTO' : 'EQUITY'));
@@ -164,17 +225,16 @@ export async function POST(req: NextRequest) {
                 }
 
                 return {
-                    symbol: symbol,
+                    symbol,
                     name: name || symbol,
                     type: type || 'EQUITY',
-                    currencyCode: currency || 'USD'
+                    currencyCode: currency || 'USD',
                 };
             })());
         }
 
         const newInvestments = await Promise.all(newInvestmentPromises);
 
-        // Ensure currencies exist and bulk create missing investments (demo-locked inside tx)
         const txSetup = await prisma.$transaction(async (tx) => {
             if (demo) {
                 try {
@@ -195,63 +255,75 @@ export async function POST(req: NextRequest) {
             }
 
             if (newInvestments.length > 0) {
-                const uniqueCurrencies = Array.from(new Set(newInvestments.map(inv => inv.currencyCode)));
+                const uniqueCurrencies = Array.from(new Set(newInvestments.map((inv) => inv.currencyCode)));
                 await tx.currency.createMany({
-                    data: uniqueCurrencies.map(code => ({
-                        code,
-                        rateToBase: 1.0
-                    })),
-                    skipDuplicates: true
+                    data: uniqueCurrencies.map((code) => ({ code, rateToBase: 1.0 })),
+                    skipDuplicates: true,
                 });
 
                 await tx.investment.createMany({
-                    data: newInvestments.map(inv => ({
+                    data: newInvestments.map((inv) => ({
                         symbol: inv.symbol,
                         name: inv.name,
                         type: inv.type,
-                        currencyCode: inv.currencyCode
+                        currencyCode: inv.currencyCode,
                     })),
-                    skipDuplicates: true
+                    skipDuplicates: true,
                 });
             }
 
-            const allInvestments = await tx.investment.findMany({
-                where: {
-                    symbol: { in: Array.from(uniqueSymbols) }
-                }
-            });
+            const allInvestments = uniqueSymbols.size > 0
+                ? await tx.investment.findMany({ where: { symbol: { in: Array.from(uniqueSymbols) } } })
+                : [];
             return { ok: true as const, allInvestments };
         });
 
         if (!txSetup.ok) return txSetup.response;
-        const investmentMap = new Map(txSetup.allInvestments.map(i => [i.symbol, i]));
+        const investmentMap = new Map(txSetup.allInvestments.map((i) => [i.symbol, i]));
 
-        // 2. Pre-process Activities (Currency Conversion)
-        console.log('Pre-processing activities for currency conversion...');
+        // 2. Pre-process historical FX for trade-date USD attribution
+        for (const activity of normalizedActivities) {
+            const dateObj = new Date(activity.parsedDate || activity.Date);
+            if (Number.isNaN(dateObj.getTime())) {
+                return NextResponse.json({ error: 'One or more imported rows contain an invalid date.' }, { status: 400 });
+            }
+            const qty = Number(activity.parsedQuantity ?? activity.Quantity);
+            const price = Number(activity.parsedPrice ?? activity.Price);
+            const fee = Number(activity.parsedFee ?? activity.Fee ?? 0);
+            if (!Number.isFinite(qty) || qty < 0 || !Number.isFinite(price) || price < 0 || !Number.isFinite(fee) || fee < 0) {
+                return NextResponse.json({ error: 'Imported quantity, price, and fee must be non-negative finite numbers.' }, { status: 400 });
+            }
+        }
 
         const fxRateRequests = new Map<string, { from: string; to: string; date: Date }>();
-
         for (const activity of normalizedActivities) {
-            const investment = investmentMap.get(activity.Symbol);
-            if (!investment) throw new Error(`Investment not found for ${activity.Symbol}`);
+            const actCurrency = String(activity.Currency || 'USD').toUpperCase();
+            const dateObj = new Date(activity.parsedDate || activity.Date);
+            if (Number.isNaN(dateObj.getTime())) continue;
+            const dateKey = dateObj.toISOString().split('T')[0];
 
-            const actCurrency = activity.Currency || investment.currencyCode;
-            if (actCurrency !== investment.currencyCode) {
-                const dateObj = new Date(activity.parsedDate);
-                const dateKey = dateObj.toISOString().split('T')[0];
-                const key = `${actCurrency}_${investment.currencyCode}_${dateKey}`;
-
+            if (!activity.isCashEntry && activity.Symbol) {
+                const investment = investmentMap.get(activity.Symbol);
+                if (investment && actCurrency !== investment.currencyCode) {
+                    const key = `${actCurrency}_${investment.currencyCode}_${dateKey}`;
+                    if (!fxRateRequests.has(key)) {
+                        fxRateRequests.set(key, { from: actCurrency, to: investment.currencyCode, date: dateObj });
+                    }
+                }
+            }
+            if (actCurrency !== 'USD' && !(Number.isFinite(Number(activity.fxRateToUsd)) && Number(activity.fxRateToUsd) > 0)) {
+                const key = `${actCurrency}_USD_${dateKey}`;
                 if (!fxRateRequests.has(key)) {
-                    fxRateRequests.set(key, { from: actCurrency, to: investment.currencyCode, date: dateObj });
+                    fxRateRequests.set(key, { from: actCurrency, to: 'USD', date: dateObj });
                 }
             }
         }
 
         const fxRateMap = new Map<string, number | null>();
         await Promise.all(
-            Array.from(fxRateRequests.entries()).map(async ([key, req]) => {
+            Array.from(fxRateRequests.entries()).map(async ([key, reqItem]) => {
                 try {
-                    const rate = await MarketDataService.getHistoricalExchangeRate(req.from, req.to, req.date);
+                    const rate = await MarketDataService.getHistoricalExchangeRate(reqItem.from, reqItem.to, reqItem.date);
                     fxRateMap.set(key, rate);
                 } catch (e) {
                     console.error(`Error converting currency for ${key}:`, e);
@@ -261,44 +333,69 @@ export async function POST(req: NextRequest) {
         );
 
         const processedActivities = normalizedActivities.map((activity: any) => {
-            const investment = investmentMap.get(activity.Symbol);
-            if (!investment) throw new Error(`Investment not found for ${activity.Symbol}`);
+            const dateObj = new Date(activity.parsedDate || activity.Date);
+            const dateKey = !Number.isNaN(dateObj.getTime()) ? dateObj.toISOString().split('T')[0] : '';
+            const origCurrency = String(activity.Currency || 'USD').toUpperCase();
+            let finalCurrency = origCurrency;
+            let finalPrice = Number(activity.parsedPrice ?? activity.Price) || 0;
+            let finalFee = Number(activity.parsedFee ?? activity.Fee) || 0;
+            const finalQuantity = Number(activity.parsedQuantity ?? activity.Quantity) || 0;
 
-            let finalCurrency = activity.Currency || investment.currencyCode;
-            let finalPrice = activity.parsedPrice;
-            let finalFee = activity.parsedFee;
-            const finalQuantity = activity.parsedQuantity;
+            let investmentId: string | null = null;
+            if (!activity.isCashEntry && activity.Symbol) {
+                const investment = investmentMap.get(activity.Symbol);
+                if (!investment) throw new Error(`Investment not found for ${activity.Symbol}`);
+                investmentId = investment.id;
 
-            if (finalCurrency !== investment.currencyCode) {
-                const dateObj = new Date(activity.parsedDate);
-                const dateKey = dateObj.toISOString().split('T')[0];
-                const key = `${finalCurrency}_${investment.currencyCode}_${dateKey}`;
-                const rate = fxRateMap.get(key);
-
-                if (rate) {
-                    console.log(`Conversion Rate (${finalCurrency}->${investment.currencyCode}) on ${activity.parsedDate}: ${rate}`);
-                    finalPrice = finalPrice * rate;
-                    finalFee = finalFee * rate;
-                    finalCurrency = investment.currencyCode;
-                } else {
-                    console.warn(`Could not find exchange rate for ${finalCurrency}->${investment.currencyCode} on ${activity.parsedDate}. Keeping original currency.`);
+                if (finalCurrency !== investment.currencyCode && dateKey) {
+                    const rate = fxRateMap.get(`${finalCurrency}_${investment.currencyCode}_${dateKey}`);
+                    if (rate && rate > 0) {
+                        finalPrice *= rate;
+                        finalFee *= rate;
+                        finalCurrency = investment.currencyCode;
+                    }
                 }
             }
 
+            const explicitUsdRate = Number(activity.fxRateToUsd);
+            const fxRateToUsd =
+                finalCurrency === 'USD'
+                    ? 1
+                    : Number.isFinite(explicitUsdRate) && explicitUsdRate > 0
+                      ? explicitUsdRate
+                      : dateKey
+                        ? (fxRateMap.get(`${finalCurrency}_USD_${dateKey}`) ?? null)
+                        : null;
+            const explicitAccRate = Number(activity.fxRateToAccount);
+            const fxRateToAccount = Number.isFinite(explicitAccRate) && explicitAccRate > 0 ? explicitAccRate : null;
+            const fxRateSource =
+                typeof activity.fxRateSource === 'string' && ['AUTO', 'MANUAL', 'BROKER'].includes(activity.fxRateSource)
+                    ? activity.fxRateSource
+                    : fxRateToUsd !== null
+                      ? 'AUTO'
+                      : null;
+
             return {
-                date: new Date(activity.parsedDate),
+                date: dateObj,
                 type: normalizeActivityType(activity.Type),
                 quantity: finalQuantity,
                 price: finalPrice,
                 fee: finalFee,
                 currency: finalCurrency,
-                investmentId: investment.id,
+                investmentId,
                 accountId: activity.accountId || null,
-                platformId: activity.platformId || null
+                platformId: activity.platformId || null,
+                fxRateToUsd,
+                fxRateToAccount,
+                fxRateSource,
+                importHash: typeof activity.importHash === 'string' && activity.importHash.trim() ? activity.importHash.trim() : null,
+                externalRef: typeof activity.externalRef === 'string' && activity.externalRef.trim() ? activity.externalRef.trim().slice(0, 128) : null,
+                notes: typeof activity.notes === 'string' && activity.notes.trim() ? activity.notes.trim().slice(0, 500) : null,
+                ...(activity.meta && typeof activity.meta === 'object' && !Array.isArray(activity.meta) ? { meta: activity.meta } : {}),
             };
         });
 
-        // 3. Create Activities atomically with final demo cap check
+        // 3. Create Activities atomically with skipDuplicates: true for SHA-256 importHash idempotency
         const createdResult = await prisma.$transaction(async (tx) => {
             if (demo) {
                 try {
@@ -312,7 +409,8 @@ export async function POST(req: NextRequest) {
                 }
             }
             const res = await tx.activity.createMany({
-                data: processedActivities
+                data: processedActivities,
+                skipDuplicates: true,
             });
             return { ok: true as const, count: res.count };
         });
@@ -320,25 +418,26 @@ export async function POST(req: NextRequest) {
         if (!createdResult.ok) return createdResult.response;
         invalidatePortfolioMutationCaches();
 
-        // 3. Trigger Market Data Refresh (strict no-op in demo mode)
-        try {
-            console.log(`Prefetching market data for ${uniqueSymbols.size} symbols...`);
-            await MarketDataService.refreshMarketData(Array.from(uniqueSymbols));
-
-            console.log(`Checking for missing splits for ${uniqueSymbols.size} symbols...`);
-            const { SplitService } = await import('@/lib/split-detector');
-            await Promise.all(Array.from(uniqueSymbols).map(symbol =>
-                SplitService.detectAndApply(symbol)
-            ));
-        } catch (error) {
-            console.error('Error post-processing import:', error);
+        // 4. Refresh market data & splits (strict no-op in demo mode)
+        if (uniqueSymbols.size > 0) {
+            try {
+                await MarketDataService.refreshMarketData(Array.from(uniqueSymbols));
+                const { SplitService } = await import('@/lib/split-detector');
+                await Promise.all(Array.from(uniqueSymbols).map((symbol) => SplitService.detectAndApply(symbol)));
+            } catch (error) {
+                console.error('Error post-processing import:', error);
+            }
         }
+
+        const skippedDuplicates =
+            (activities.length - actionableRows.length) +
+            Math.max(0, processedActivities.length - createdResult.count);
 
         return NextResponse.json({
             success: true,
-            count: createdResult.count
+            count: createdResult.count,
+            skippedDuplicates,
         });
-
     } catch (error) {
         console.error('Import execution error:', error);
         return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });

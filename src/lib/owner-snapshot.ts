@@ -39,6 +39,16 @@ export interface OwnerSnapshotResponse {
         points: SnapshotPoint[];
     };
     owners: OwnerSnapshotEntry[];
+    fxWarnings?: string[];
+}
+
+export interface OwnershipShareLike {
+    ownerId: string;
+    ownershipPercent: number;
+    owner?: {
+        id?: string;
+        name?: string | null;
+    } | null;
 }
 
 export type OwnerActivityLike = Activity & {
@@ -50,6 +60,7 @@ export type OwnerActivityLike = Activity & {
     account?: {
         id?: string | null;
         name?: string | null;
+        ownerships?: OwnershipShareLike[] | null;
     } | null;
 };
 
@@ -88,6 +99,11 @@ export function resolveOwnerName(
     return userMap.get(raw.toLowerCase()) || raw;
 }
 
+function isSplitType(type: string | null | undefined): boolean {
+    const upper = String(type || '').trim().toUpperCase();
+    return upper === 'SPLIT' || upper === 'STOCK_SPLIT';
+}
+
 export function groupActivitiesByOwner<T extends OwnerActivityLike>(
     activities: T[],
     users: Array<{ username: string; name?: string | null }>
@@ -95,15 +111,44 @@ export function groupActivitiesByOwner<T extends OwnerActivityLike>(
     const userMap = buildUserDisplayMap(users);
     const groups = new Map<string, OwnerGroup<T>>();
 
-    for (const activity of activities) {
-        const name = resolveOwnerName(activity.account?.name, userMap);
-        const ownerKey = name.toLowerCase();
+    const pushToGroup = (ownerKey: string, name: string, act: T) => {
         let group = groups.get(ownerKey);
         if (!group) {
             group = { ownerKey, name, activities: [] };
             groups.set(ownerKey, group);
         }
-        group.activities.push(activity);
+        group.activities.push(act);
+    };
+
+    for (const activity of activities) {
+        const ownerships = (activity.account?.ownerships || []).filter(
+            (o) => o && o.ownerId && Number.isFinite(Number(o.ownershipPercent)) && Number(o.ownershipPercent) > 0
+        );
+
+        if (ownerships.length > 0) {
+            const splitAct = isSplitType(activity.type);
+            for (const o of ownerships) {
+                const ownerName = o.owner?.name?.trim() || resolveOwnerName(activity.account?.name, userMap);
+                const ownerKey = o.ownerId;
+                const factor = Number(o.ownershipPercent) / 100;
+                if (Math.abs(factor - 1) < 1e-6) {
+                    pushToGroup(ownerKey, ownerName, activity);
+                } else {
+                    const scaledQty = splitAct ? activity.quantity : activity.quantity * factor;
+                    const scaledFee = activity.fee != null ? activity.fee * factor : activity.fee;
+                    pushToGroup(ownerKey, ownerName, {
+                        ...activity,
+                        quantity: scaledQty,
+                        fee: scaledFee,
+                    });
+                }
+            }
+            continue;
+        }
+
+        const name = resolveOwnerName(activity.account?.name, userMap);
+        const ownerKey = name.toLowerCase();
+        pushToGroup(ownerKey, name, activity);
     }
 
     return Array.from(groups.values());

@@ -151,3 +151,39 @@ test('formatSnapshotPointLabel formats intraday times and daily dates concisely'
     assert.equal(formatSnapshotPointLabel('2026-06-15', '1W'), 'Jun 15');
     assert.equal(formatSnapshotPointLabel('2026-06-15', 'ALL'), 'Jun 15, 26');
 });
+
+test('groupActivitiesByOwner splits Joint accounts by ownershipPercent without scaling SPLIT ratios', () => {
+    const buy: OwnerActivityLike = {
+        ...makeActivity({ id: 'j-buy', accountId: 'acc-joint', accountName: 'Joint' }),
+        quantity: 100,
+        fee: 10,
+        account: {
+            id: 'acc-joint',
+            name: 'Joint',
+            ownerships: [
+                { ownerId: 'own-a', ownershipPercent: 60, owner: { id: 'own-a', name: 'Alex' } },
+                { ownerId: 'own-b', ownershipPercent: 40, owner: { id: 'own-b', name: 'Sam' } },
+            ],
+        },
+    };
+    const split: OwnerActivityLike = {
+        ...buy,
+        id: 'j-split',
+        type: 'SPLIT',
+        quantity: 2,
+        fee: 0,
+    };
+
+    const grouped = groupActivitiesByOwner([buy, split], []);
+    assert.equal(grouped.length, 2);
+    const alex = grouped.find((g) => g.ownerKey === 'own-a')!;
+    const sam = grouped.find((g) => g.ownerKey === 'own-b')!;
+    assert.equal(alex.name, 'Alex');
+    assert.equal(alex.activities[0].quantity, 60);
+    assert.equal(alex.activities[0].fee, 6);
+    assert.equal(alex.activities[1].quantity, 2); // split ratio NOT scaled
+    assert.equal(sam.name, 'Sam');
+    assert.equal(sam.activities[0].quantity, 40);
+    assert.equal(sam.activities[0].fee, 4);
+    assert.equal(sam.activities[1].quantity, 2); // split ratio NOT scaled
+});

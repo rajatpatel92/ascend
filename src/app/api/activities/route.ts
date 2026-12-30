@@ -3,7 +3,18 @@ import { prisma } from '@/lib/prisma';
 import { MarketDataService } from '@/lib/market-data';
 import { requireAuth } from '@/lib/api-auth';
 import { invalidatePortfolioMutationCaches } from '@/lib/cache-invalidation';
-import { buildBehaviorMap, normalizeActivityType } from '@/lib/activity-helpers';
+import {
+    assertAccountAccess,
+    filterActivitiesByOwnerScope,
+    resolveAccessibleOwnerScope,
+} from '@/lib/household-scope';
+import {
+    buildBehaviorMap,
+    isCashLedgerActivityType,
+    normalizeActivityType,
+    validateActivityMetadataInput,
+} from '@/lib/activity-helpers';
+import { Prisma } from '@prisma/client';
 import {
     canonicalizeSymbolInput,
     computeSymbolHoldings,
@@ -45,6 +56,13 @@ export async function POST(request: Request) {
             currency?: unknown;
             name?: unknown;
             investmentType?: unknown;
+            fxRateToUsd?: unknown;
+            fxRateToAccount?: unknown;
+            fxRateSource?: unknown;
+            lotSelection?: unknown;
+            notes?: unknown;
+            externalRef?: unknown;
+            meta?: unknown;
         }>(request, DEMO_MAX_BODY_BYTES);
         if (!bounded.ok) return bounded.response;
         const body = bounded.data && typeof bounded.data === 'object' ? bounded.data : {};
@@ -52,6 +70,7 @@ export async function POST(request: Request) {
         const canonicalSymbol = canonicalizeSymbolInput(rawSymbol);
 
         const normalizedType = typeof type === 'string' ? normalizeActivityType(type) : '';
+        const isPureCash = !canonicalSymbol && isCashLedgerActivityType(normalizedType);
         const parsedDate = parseStrictActivityDate(date);
         const parsedQty = parseStrictNumber(quantity);
         const parsedPrice = parseStrictNumber(price);
@@ -66,6 +85,12 @@ export async function POST(request: Request) {
         if (accountId !== undefined && accountId !== null && typeof accountId !== 'string') {
             return NextResponse.json({ error: 'Invalid accountId' }, { status: 400 });
         }
+
+        const metaCheck = validateActivityMetadataInput(body as Record<string, unknown>, normalizedType);
+        if (!metaCheck.ok) {
+            return NextResponse.json({ error: metaCheck.error }, { status: 400 });
+        }
+        const metaFields = metaCheck.data;
 
         let providedName: string | undefined;
         if (body.name !== undefined && body.name !== null) {
@@ -97,12 +122,13 @@ export async function POST(request: Request) {
         }
 
         if (
-            !canonicalSymbol ||
-            canonicalSymbol.length > MAX_SYMBOL_LENGTH ||
+            (!isPureCash && (!canonicalSymbol || canonicalSymbol.length > MAX_SYMBOL_LENGTH)) ||
             !normalizedType ||
+            normalizedType.length > 64 ||
             !parsedDate ||
             !trimmedPlatformId ||
             !normalizedCurrency ||
+            normalizedCurrency.length > 16 ||
             parsedQty === null ||
             parsedQty <= 0 ||
             parsedPrice === null ||
@@ -113,16 +139,30 @@ export async function POST(request: Request) {
             return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
         }
 
+        const scope = await resolveAccessibleOwnerScope(authResult.auth, prisma);
+
         // Validate account/platform existence and linkage
         if (normalizedAccountId) {
             const account = await prisma.account.findUnique({
                 where: { id: normalizedAccountId },
-                select: { id: true, platformId: true },
+                select: {
+                    id: true,
+                    platformId: true,
+                    ownerships: {
+                        select: { ownerId: true, ownershipPercent: true },
+                    },
+                },
             });
             if (!account) {
                 return NextResponse.json(
                     { error: 'Selected account does not exist.' },
                     { status: 400 }
+                );
+            }
+            if (!assertAccountAccess(account, scope, 'WRITE')) {
+                return NextResponse.json(
+                    { error: 'Forbidden: you do not have manage access to this account.' },
+                    { status: 403 }
                 );
             }
             if (account.platformId !== trimmedPlatformId) {
@@ -132,6 +172,12 @@ export async function POST(request: Request) {
                 );
             }
         } else {
+            if (!scope.unrestricted) {
+                return NextResponse.json(
+                    { error: 'Forbidden: restricted users must specify a permitted account.' },
+                    { status: 403 }
+                );
+            }
             const platform = await prisma.platform.findUnique({
                 where: { id: trimmedPlatformId },
                 select: { id: true },
@@ -144,12 +190,14 @@ export async function POST(request: Request) {
             }
         }
 
-        const existingInvestment = await prisma.investment.findUnique({
-            where: { symbol: canonicalSymbol },
-            select: { id: true },
-        });
+        const existingInvestment = !isPureCash
+            ? await prisma.investment.findUnique({
+                  where: { symbol: canonicalSymbol },
+                  select: { id: true },
+              })
+            : null;
 
-        if (isDemoMode() && !existingInvestment) {
+        if (!isPureCash && isDemoMode() && !existingInvestment) {
             const cachedSymbol = await prisma.marketDataCache.findUnique({
                 where: { symbol: canonicalSymbol },
                 select: { symbol: true, price: true },
@@ -166,11 +214,45 @@ export async function POST(request: Request) {
 
         // Pre-fetch market data outside the DB transaction only for new investments on non-holding-required types
         const marketData =
-            !existingInvestment && !requiresExistingHolding(normalizedType)
+            !isPureCash && !existingInvestment && !requiresExistingHolding(normalizedType)
                 ? await MarketDataService.getPrice(canonicalSymbol)
                 : null;
 
+        const metadataCreateData = {
+            ...(metaFields.fxRateToUsd !== undefined ? { fxRateToUsd: metaFields.fxRateToUsd } : {}),
+            ...(metaFields.fxRateToAccount !== undefined ? { fxRateToAccount: metaFields.fxRateToAccount } : {}),
+            ...(metaFields.fxRateSource !== undefined ? { fxRateSource: metaFields.fxRateSource } : {}),
+            ...(metaFields.lotSelection !== undefined
+                ? {
+                      lotSelection:
+                          metaFields.lotSelection === null
+                              ? Prisma.DbNull
+                              : (metaFields.lotSelection as unknown as Prisma.InputJsonValue),
+                  }
+                : {}),
+            ...(metaFields.notes !== undefined ? { notes: metaFields.notes } : {}),
+            ...(metaFields.externalRef !== undefined ? { externalRef: metaFields.externalRef } : {}),
+            ...(metaFields.meta !== undefined
+                ? {
+                      meta:
+                          metaFields.meta === null
+                              ? Prisma.DbNull
+                              : (metaFields.meta as unknown as Prisma.InputJsonValue),
+                  }
+                : {}),
+        };
+
         const txResult = await prisma.$transaction(async (tx) => {
+            if (normalizedAccountId && !scope.unrestricted) {
+                const txScope = await resolveAccessibleOwnerScope(authResult.auth, tx);
+                const txAcc = await tx.account.findUnique({
+                    where: { id: normalizedAccountId },
+                    select: { id: true, ownerships: { select: { ownerId: true, ownershipPercent: true } } },
+                });
+                if (!txAcc || !assertAccountAccess(txAcc, txScope, 'WRITE')) {
+                    return { ok: false as const, status: 403, error: 'Forbidden: you do not have manage access to this account.' };
+                }
+            }
             if (isDemoMode()) {
                 try {
                     await tx.$executeRaw`SELECT pg_advisory_xact_lock(72839107)`;
@@ -185,6 +267,24 @@ export async function POST(request: Request) {
                         error: (await demoLimitResponse('activities', DEMO_ENTITY_LIMITS.maxActivities).json()).error as string,
                     };
                 }
+            }
+
+            if (isPureCash) {
+                const activity = await tx.activity.create({
+                    data: {
+                        investmentId: null,
+                        type: normalizedType,
+                        date: parsedDate,
+                        quantity: parsedQty,
+                        price: parsedPrice,
+                        fee: parsedFee,
+                        currency: normalizedCurrency,
+                        platformId: trimmedPlatformId,
+                        accountId: normalizedAccountId,
+                        ...metadataCreateData,
+                    },
+                });
+                return { ok: true as const, activity };
             }
 
             let investment = await tx.investment.findUnique({
@@ -300,6 +400,7 @@ export async function POST(request: Request) {
                     currency: normalizedCurrency,
                     platformId: trimmedPlatformId,
                     accountId: normalizedAccountId,
+                    ...metadataCreateData,
                 },
             });
 
@@ -315,10 +416,12 @@ export async function POST(request: Request) {
 
         invalidatePortfolioMutationCaches();
 
-        // Trigger Async Market Data Refresh (do not await so UI returns immediately)
-        MarketDataService.refreshMarketData(canonicalSymbol).catch((err) =>
-            console.error(`Background refresh failed for ${canonicalSymbol}:`, err)
-        );
+        // Trigger Async Market Data Refresh only for security activities
+        if (!isPureCash && canonicalSymbol) {
+            MarketDataService.refreshMarketData(canonicalSymbol).catch((err) =>
+                console.error(`Background refresh failed for ${canonicalSymbol}:`, err)
+            );
+        }
 
         return NextResponse.json(txResult.activity);
     } catch (error) {
@@ -350,13 +453,33 @@ export async function GET(request: Request) {
         const limit = limitParam ? parseInt(limitParam, 10) : undefined;
         const offset = offsetParam ? parseInt(offsetParam, 10) : undefined;
 
+        const scope = await resolveAccessibleOwnerScope(authResult.auth, prisma);
+        const whereClause = scope.unrestricted
+            ? undefined
+            : {
+                  account: {
+                      ownerships: {
+                          some: {
+                              ownerId: { in: Array.from(scope.allowedOwnerIds || []) },
+                          },
+                      },
+                  },
+              };
+
         const activities = await prisma.activity.findMany({
+            ...(whereClause ? { where: whereClause } : {}),
             take: limit && !isNaN(limit) && limit > 0 ? Math.min(limit, 500) : undefined,
             skip: offset && !isNaN(offset) && offset >= 0 ? offset : undefined,
             include: {
                 investment: true,
                 platform: true,
-                account: true,
+                account: {
+                    include: {
+                        ownerships: {
+                            select: { ownerId: true, ownershipPercent: true },
+                        },
+                    },
+                },
             },
             orderBy: [
                 { date: 'desc' },
@@ -364,7 +487,15 @@ export async function GET(request: Request) {
                 { id: 'desc' }
             ],
         });
-        return NextResponse.json(activities);
+
+        const scopedActivities = filterActivitiesByOwnerScope(activities, scope).map((act) => {
+            if (!act.account || !('ownerships' in act.account)) return act;
+            const accountCopy = { ...(act.account as Record<string, unknown>) };
+            delete accountCopy.ownerships;
+            return { ...act, account: accountCopy };
+        });
+
+        return NextResponse.json(scopedActivities);
     } catch (error) {
         console.error('Error fetching activities:', error);
         return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });

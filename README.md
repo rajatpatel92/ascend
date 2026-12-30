@@ -17,10 +17,18 @@ A comprehensive, self-hosted, multi-currency portfolio management platform desig
   - **Unified Performance & Valuation Chart**: Time-Weighted Return (TWR) NAV curve and monetary evolution across `1D` through `ALL` and custom date ranges.
   - **Portfolio Pulse Grid**: 1D impact-weighted Top Movers, interactive Allocation Snapshot tabs, and Dividend Summary with upcoming ex-dividend dates.
   - **Sidebar Owner Net Worth Snapshot**: Compact per-owner cards (`24H`, `1W`, `1M`, `YTD`, `1Y`, `ALL`) with interactive sparklines and hover scrubbing.
-- **Immutable Ledger & First-Class DRIP Engine**:
-  - Track `BUY`, `SELL`, `DIVIDEND`, `DRIP`, `STOCK_SPLIT`, `DEPOSIT`, `WITHDRAWAL`, `TRANSFER_IN`, and `TRANSFER_OUT` activities across platforms and accounts.
+- **Multi-Jurisdiction Tax Lots, Adjusted Cost Basis & Trade-Date FX (`W1.1`)**:
+  - **Canada-First (`CRA_ACB`)**: Pools identical securities across same-owner `TAXABLE` accounts (respecting Joint `%` ownership and keeping `TFSA`/`RRSP` isolated), supports `RETURN_OF_CAPITAL` (with CRA s.40(3) negative-ACB capital gains), and `PHANTOM_DIST` (reinvested non-cash ETF distributions).
+  - **US (`FIFO`, `HIFO`, `LIFO`, `SPEC_ID`) & India (`INDIA_FIFO`)**: Per-account lot queues with `>365d` ST/LT clocks and per-account Demat/Folio 12-month STCG/LTCG clocks.
+  - **Historical Trade-Date FX Attribution**: Splits unrealized and realized gains into **Local Equity Return** vs. **FX Return** inside `/analysis/[symbol]` (**Tax Lots & ACB** tab).
+- **Household Owners, Joint Splits & Opt-In Cash Ledger (`W1.3`)**:
+  - First-class `Owner` entities (`CA` / `US` / `IN` jurisdiction, default cost-basis method, badge color), **Joint `%` beneficial ownership splits** summing to 100%, and fail-closed `UserOwnerAccess` (`VIEW` / `MANAGE`) RBAC scoping across APIs, caches, and owner-scoped Rebalancer/FIRE profiles.
+  - Opt-in Dual-Mode Cash Ledger (`HOLDINGS_ONLY` default; `CASH_TRACKED` with 1-click **Cash Balance Snapshot** anchors, Paired-Dividend DRIP guard, margin-debt reconciliation, and **"Deploy Idle Account Cash"** quick-fill in the Rebalancer).
+- **Immutable Ledger & Zero-Aggregator Universal Importer (`W1.2`)**:
+  - Track `BUY`, `SELL`, `DIVIDEND`, `DRIP`, `STOCK_SPLIT`, `RETURN_OF_CAPITAL`, `PHANTOM_DIST`, `DEPOSIT`, `WITHDRAWAL`, `INTEREST`, `ACCOUNT_FEE`, `TAX_WITHHELD`, `FX_CONVERSION`, `TRANSFER_IN`, and `TRANSFER_OUT` (with pure-cash rows requiring no ticker).
+  - **Native Local Parsers (100% Free / Zero Aggregators)**: Wealthsimple CSV, Questrade CSV/XLSX, Canadian Big-4 banks (TD, RBC, BMO, CIBC incl. `ROC`), Interactive Brokers CSV & XXE-safe Flex Query XML, Charles Schwab, Fidelity, Vanguard US, Zerodha Tradebook CSV/XLSX (`.NS`/`.BO`), India CAMS/KFintech CAS (`.AMFI` ISIN resolution), Ghostfolio JSON/CSV, Portfolio Performance localized CSV, plus a **Visual Column Mapper** with saved templates and deterministic SHA-256 `importHash` deduplication.
+  - **Direct Free IBKR Flex Auto-Sync**: Optional daily sync directly against Interactive Brokers' official Flex Web Service with AES-256-GCM encrypted tokens, strict HTTPS host allowlist, and hard `DEMO_MODE` zero-egress refusal.
   - **DRIP Migration Scanner**: Automatically scans historical `DIVIDEND` + `BUY` pairs and converts eligible reinvestments to `DRIP` without distorting net investor contributions.
-  - **Smart CSV Import & Bulk Workflows**: Pre-flight ticker/FX validation with automatic brokerage type alias mapping (e.g., `DIV` → `DIVIDEND`, `Reinvestment` → `DRIP`), batch editing, account transfers, and automated stock-split & dividend scanning.
   - **Ledger Filtering**: Filter by Household Owner, Account Type, Platform, Symbol, Activity Type, and Date Range with live `Net Capital Flow` and `Brokerage Fees` KPIs.
 - **Portfolio Rebalancer**:
   - **Full & Buy-Only Modes**: Deploy new cash inflows exclusively into underweight holdings without triggering taxable sales.

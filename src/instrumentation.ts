@@ -75,6 +75,32 @@ export async function register() {
             }
         });
 
+        // 2b. Daily at 05:00: optional free direct IBKR Flex auto-sync (non-demo only)
+        cron.schedule('0 5 * * *', async () => {
+            try {
+                const { prisma } = await import('@/lib/prisma');
+                const { syncIbkrFlexConfig } = await import('@/lib/ibkr-flex-sync');
+                const { invalidatePortfolioMutationCaches } = await import('@/lib/cache-invalidation');
+                const configs = await prisma.ibkrFlexConfig.findMany({
+                    where: { autoSyncEnabled: true },
+                    select: { id: true },
+                });
+                for (const cfg of configs) {
+                    try {
+                        const res = await syncIbkrFlexConfig(cfg.id, {
+                            prisma,
+                            invalidateCaches: invalidatePortfolioMutationCaches,
+                        });
+                        console.log(`[Cron:IBKRFlex] Config ${cfg.id}: inserted=${res.insertedCount}, skipped=${res.skippedDuplicates}`);
+                    } catch (err) {
+                        console.error(`[Cron:IBKRFlex] Sync failed for ${cfg.id}:`, err instanceof Error ? err.message : err);
+                    }
+                }
+            } catch (e) {
+                console.error('[Cron:IBKRFlex] Failed daily IBKR Flex sync:', e);
+            }
+        });
+
         // 3. Startup fast price warm-up (+5s)
         const startupFastTimer = setTimeout(async () => {
             console.log('[Startup] Running initial fast price sync...');

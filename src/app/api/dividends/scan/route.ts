@@ -6,6 +6,11 @@ import { isAmfiSymbol } from '@/lib/amfi';
 import { isKnownUlipYahooSymbol, isUlipSymbol } from '@/lib/ulip';
 import { calculateHoldingsFromActivities } from '@/lib/portfolio-helper';
 import { buildBehaviorMap } from '@/lib/activity-helpers';
+import {
+    buildAccountOwnerWhere,
+    buildActivityOwnerWhere,
+    resolveAccessibleOwnerScope,
+} from '@/lib/household-scope';
 
 export const dynamic = 'force-dynamic';
 
@@ -40,6 +45,13 @@ export async function POST(request: Request) {
     }
 
     try {
+        const scope = await resolveAccessibleOwnerScope(
+            { userId: session.user?.id ?? null, role: userRole, isApiKey: false },
+            prisma
+        );
+        const accountWhere = buildAccountOwnerWhere(scope);
+        const activityWhere = buildActivityOwnerWhere(scope);
+
         const body = await request.json();
         const { symbols: requestedSymbols, startYear } = body;
 
@@ -48,8 +60,9 @@ export async function POST(request: Request) {
         if (requestedSymbols && Array.isArray(requestedSymbols) && requestedSymbols.length > 0) {
             symbolsToScan = requestedSymbols;
         } else {
-            // Default: Get all distinct symbols from Investments
+            // Default: Get all distinct symbols accessible to the caller
             const investments = await prisma.investment.findMany({
+                ...(activityWhere ? { where: { activities: { some: activityWhere } } } : {}),
                 select: { symbol: true },
                 distinct: ['symbol']
             });
@@ -76,14 +89,18 @@ export async function POST(request: Request) {
             hiddenMap.set(key, true);
         });
 
-        // Fetch all accounts for lookup
+        // Fetch accounts accessible to the caller
         const allAccounts = await prisma.account.findMany({
+            ...(accountWhere ? { where: accountWhere } : {}),
             include: { platform: true }
         });
         const accountMap = new Map(allAccounts.map(a => [a.id, a]));
 
-        // Fetch all users for Display Name lookup
-        const allUsers = await prisma.user.findMany();
+        // Fetch users for Display Name lookup (restricted users only resolve their own record)
+        const allUsers = await prisma.user.findMany({
+            ...(scope.unrestricted ? {} : { where: { id: userId } }),
+            select: { username: true, name: true },
+        });
         const userMap = new Map(allUsers.map(u => [u.username, u.name]));
 
         // Calculate date range for scanning
@@ -124,13 +141,14 @@ export async function POST(request: Request) {
                 .map(t => t.name)
         ]));
 
-        // Pre-fetch all activities for these symbols to avoid N+1 queries
+        // Pre-fetch all activities for these symbols (scoped to accessible owners) to avoid N+1 queries
         // 1. Fetch holdings-affecting activities (all time up to end of scan period)
         const holdingsActivities = await prisma.activity.findMany({
             where: {
                 investment: { symbol: { in: symbolsToScan } },
                 type: { in: holdingAffectingTypes },
-                date: { lte: endDate }
+                date: { lte: endDate },
+                ...(activityWhere ? activityWhere : {}),
             },
             include: { investment: { select: { symbol: true } } },
             orderBy: { date: 'asc' }
@@ -146,7 +164,8 @@ export async function POST(request: Request) {
             where: {
                 investment: { symbol: { in: symbolsToScan } },
                 type: 'DIVIDEND',
-                date: { gte: startBuffer, lte: endBuffer }
+                date: { gte: startBuffer, lte: endBuffer },
+                ...(activityWhere ? activityWhere : {}),
             },
             include: { investment: { select: { symbol: true } } }
         });
@@ -154,6 +173,7 @@ export async function POST(request: Request) {
         // Group activities by symbol for efficient lookup
         const holdingsActivitiesMap = new Map<string, typeof holdingsActivities>();
         holdingsActivities.forEach(a => {
+            if (!a.investment) return;
             const sym = a.investment.symbol;
             if (!holdingsActivitiesMap.has(sym)) holdingsActivitiesMap.set(sym, []);
             holdingsActivitiesMap.get(sym)!.push(a);
@@ -161,6 +181,7 @@ export async function POST(request: Request) {
 
         const existingDividendsMap = new Map<string, typeof existingDividends>();
         existingDividends.forEach(a => {
+            if (!a.investment) return;
             const sym = a.investment.symbol;
             if (!existingDividendsMap.has(sym)) existingDividendsMap.set(sym, []);
             existingDividendsMap.get(sym)!.push(a);

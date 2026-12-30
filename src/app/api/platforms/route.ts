@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/api-auth';
 import { invalidatePortfolioMutationCaches } from '@/lib/cache-invalidation';
+import { resolveAccessibleOwnerScope } from '@/lib/household-scope';
 import {
     DEMO_ENTITY_LIMITS,
     DEMO_MAX_BODY_BYTES,
@@ -36,6 +37,10 @@ export async function POST(request: Request) {
     if (rateLimited) return rateLimited;
 
     try {
+        const scope = await resolveAccessibleOwnerScope(authResult.auth, prisma);
+        if (!scope.unrestricted) {
+            return NextResponse.json({ error: 'Only unrestricted users or admins can create global platforms.' }, { status: 403 });
+        }
         const bounded = await readDemoBoundedJson<{ name?: unknown; currency?: unknown }>(
             request,
             DEMO_MAX_BODY_BYTES

@@ -2,7 +2,14 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireAuth } from '@/lib/api-auth';
 import { invalidatePortfolioMutationCaches } from '@/lib/cache-invalidation';
-import { buildBehaviorMap, normalizeActivityType } from '@/lib/activity-helpers';
+import { assertAccountAccess, resolveAccessibleOwnerScope } from '@/lib/household-scope';
+import {
+    buildBehaviorMap,
+    isCashLedgerActivityType,
+    normalizeActivityType,
+    validateActivityMetadataInput,
+} from '@/lib/activity-helpers';
+import { Prisma } from '@prisma/client';
 import {
     computeSymbolHoldings,
     isSellActivityType,
@@ -44,6 +51,13 @@ export async function PUT(
             currency?: unknown;
             platformId?: unknown;
             accountId?: unknown;
+            fxRateToUsd?: unknown;
+            fxRateToAccount?: unknown;
+            fxRateSource?: unknown;
+            lotSelection?: unknown;
+            notes?: unknown;
+            externalRef?: unknown;
+            meta?: unknown;
         }>(request, DEMO_MAX_BODY_BYTES);
         if (!bounded.ok) return bounded.response;
         const body = bounded.data && typeof bounded.data === 'object' ? bounded.data : {};
@@ -65,6 +79,12 @@ export async function PUT(
             return NextResponse.json({ error: 'Invalid accountId' }, { status: 400 });
         }
 
+        const metaCheck = validateActivityMetadataInput(body as Record<string, unknown>, normalizedType);
+        if (!metaCheck.ok) {
+            return NextResponse.json({ error: metaCheck.error }, { status: 400 });
+        }
+        const metaFields = metaCheck.data;
+
         if (
             isDemoMode() &&
             (!validateMaxStringLength(normalizedType) || !validateMaxStringLength(normalizedCurrency, 16))
@@ -78,7 +98,9 @@ export async function PUT(
         if (
             !parsedDate ||
             !normalizedType ||
+            normalizedType.length > 64 ||
             !normalizedCurrency ||
+            normalizedCurrency.length > 16 ||
             !trimmedPlatformId ||
             parsedQty === null ||
             parsedQty <= 0 ||
@@ -90,16 +112,30 @@ export async function PUT(
             return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
         }
 
+        const scope = await resolveAccessibleOwnerScope(authResult.auth, prisma);
+
         // Validate account/platform existence and linkage
         if (normalizedAccountId) {
             const account = await prisma.account.findUnique({
                 where: { id: normalizedAccountId },
-                select: { id: true, platformId: true },
+                select: {
+                    id: true,
+                    platformId: true,
+                    ownerships: {
+                        select: { ownerId: true, ownershipPercent: true },
+                    },
+                },
             });
             if (!account) {
                 return NextResponse.json(
                     { error: 'Selected account does not exist.' },
                     { status: 400 }
+                );
+            }
+            if (!assertAccountAccess(account, scope, 'WRITE')) {
+                return NextResponse.json(
+                    { error: 'Forbidden: you do not have manage access to the destination account.' },
+                    { status: 403 }
                 );
             }
             if (account.platformId !== trimmedPlatformId) {
@@ -109,6 +145,12 @@ export async function PUT(
                 );
             }
         } else {
+            if (!scope.unrestricted) {
+                return NextResponse.json(
+                    { error: 'Forbidden: restricted users must specify a permitted account.' },
+                    { status: 403 }
+                );
+            }
             const platform = await prisma.platform.findUnique({
                 where: { id: trimmedPlatformId },
                 select: { id: true },
@@ -122,9 +164,33 @@ export async function PUT(
         }
 
         const txResult = await prisma.$transaction(async (tx) => {
+            const txScope = await resolveAccessibleOwnerScope(authResult.auth, tx);
+            if (normalizedAccountId && !txScope.unrestricted) {
+                const destAcc = await tx.account.findUnique({
+                    where: { id: normalizedAccountId },
+                    select: { id: true, ownerships: { select: { ownerId: true, ownershipPercent: true } } },
+                });
+                if (!destAcc || !assertAccountAccess(destAcc, txScope, 'WRITE')) {
+                    return {
+                        ok: false as const,
+                        status: 403,
+                        error: 'Forbidden: you do not have manage access to the destination account.',
+                    };
+                }
+            }
+
             const existing = await tx.activity.findUnique({
                 where: { id },
-                include: { investment: true },
+                include: {
+                    investment: true,
+                    account: {
+                        include: {
+                            ownerships: {
+                                select: { ownerId: true, ownershipPercent: true },
+                            },
+                        },
+                    },
+                },
             });
 
             if (!existing) {
@@ -132,6 +198,13 @@ export async function PUT(
                     ok: false as const,
                     status: 404,
                     error: 'Activity not found',
+                };
+            }
+            if (!assertAccountAccess(existing.account, txScope, 'WRITE')) {
+                return {
+                    ok: false as const,
+                    status: 403,
+                    error: 'Forbidden: you do not have manage access to this activity.',
                 };
             }
 
@@ -148,13 +221,34 @@ export async function PUT(
                 requiresExistingHolding(normalizedType) &&
                 (typeChanged || accountChanged || dateChanged);
 
+            if (!existing.investmentId && !isCashLedgerActivityType(normalizedType)) {
+                return {
+                    ok: false as const,
+                    status: 400,
+                    error: `Activity type '${normalizedType}' requires an associated security symbol.`,
+                };
+            }
             if (
-                needsSellValidation ||
-                needsHoldingValidation ||
-                typeChanged ||
-                accountChanged ||
-                qtyChanged ||
-                dateChanged
+                typeChanged &&
+                existing.investmentId &&
+                (normalizedType === 'ACCOUNT_FEE' || normalizedType === 'TAX_WITHHELD' || normalizedType === 'FX_CONVERSION')
+            ) {
+                return {
+                    ok: false as const,
+                    status: 400,
+                    error: `Cannot change a security activity to cash-only type '${normalizedType}'.`,
+                };
+            }
+
+            if (
+                existing.investment &&
+                existing.investmentId &&
+                (needsSellValidation ||
+                    needsHoldingValidation ||
+                    typeChanged ||
+                    accountChanged ||
+                    qtyChanged ||
+                    dateChanged)
             ) {
                 const [siblingActivities, activityTypes] = await Promise.all([
                     tx.activity.findMany({
@@ -258,6 +352,30 @@ export async function PUT(
                 }
             }
 
+            const metadataUpdateData: Record<string, unknown> = {
+                ...(metaFields.fxRateToUsd !== undefined ? { fxRateToUsd: metaFields.fxRateToUsd } : {}),
+                ...(metaFields.fxRateToAccount !== undefined ? { fxRateToAccount: metaFields.fxRateToAccount } : {}),
+                ...(metaFields.fxRateSource !== undefined ? { fxRateSource: metaFields.fxRateSource } : {}),
+                ...(metaFields.lotSelection !== undefined
+                    ? {
+                          lotSelection:
+                              metaFields.lotSelection === null
+                                  ? Prisma.DbNull
+                                  : (metaFields.lotSelection as unknown as Prisma.InputJsonValue),
+                      }
+                    : {}),
+                ...(metaFields.notes !== undefined ? { notes: metaFields.notes } : {}),
+                ...(metaFields.externalRef !== undefined ? { externalRef: metaFields.externalRef } : {}),
+                ...(metaFields.meta !== undefined
+                    ? {
+                          meta:
+                              metaFields.meta === null
+                                  ? Prisma.DbNull
+                                  : (metaFields.meta as unknown as Prisma.InputJsonValue),
+                      }
+                    : {}),
+            };
+
             const activity = await tx.activity.update({
                 where: { id },
                 data: {
@@ -269,6 +387,7 @@ export async function PUT(
                     currency: normalizedCurrency,
                     platformId: trimmedPlatformId,
                     accountId: normalizedAccountId,
+                    ...metadataUpdateData,
                 },
             });
 
@@ -312,14 +431,48 @@ export async function DELETE(
 
     try {
         const { id } = await params;
-        await prisma.activity.delete({
-            where: { id },
+        const txResult = await prisma.$transaction(async (tx) => {
+            const txScope = await resolveAccessibleOwnerScope(authResult.auth, tx);
+            if (!txScope.unrestricted) {
+                const existing = await tx.activity.findUnique({
+                    where: { id },
+                    include: {
+                        account: {
+                            include: {
+                                ownerships: {
+                                    select: { ownerId: true, ownershipPercent: true },
+                                },
+                            },
+                        },
+                    },
+                });
+                if (!existing) {
+                    return { ok: false as const, status: 404, error: 'Activity not found' };
+                }
+                if (!assertAccountAccess(existing.account, txScope, 'WRITE')) {
+                    return {
+                        ok: false as const,
+                        status: 403,
+                        error: 'Forbidden: you do not have manage access to this activity.',
+                    };
+                }
+            }
+            await tx.activity.delete({ where: { id } });
+            return { ok: true as const };
         });
+
+        if (!txResult.ok) {
+            return NextResponse.json({ error: txResult.error }, { status: txResult.status });
+        }
 
         invalidatePortfolioMutationCaches();
 
         return NextResponse.json({ success: true });
     } catch (error) {
+        const prismaCode = (error as { code?: string } | null)?.code;
+        if (prismaCode === 'P2025') {
+            return NextResponse.json({ error: 'Activity not found' }, { status: 404 });
+        }
         console.error('Error deleting activity:', error);
         return NextResponse.json({ error: 'Error deleting activity' }, { status: 500 });
     }
