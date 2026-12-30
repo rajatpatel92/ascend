@@ -176,7 +176,7 @@ export default function TaxAlphaPage() {
                             min={0}
                             max={100}
                             step="0.1"
-                            placeholder="Owner default"
+                            placeholder="Saved rate"
                             value={whatIfRate}
                             onChange={(e) => setWhatIfRate(e.target.value)}
                             className={styles.rateInput}
@@ -349,7 +349,11 @@ export default function TaxAlphaPage() {
                                                                 {c.suggestedProxies[0].proxySymbol}
                                                             </span>
                                                         ) : (
-                                                            <Link href="/settings/tax" className={styles.cardSub}>
+                                                            <Link
+                                                                href="/settings/tax"
+                                                                className={styles.addPairLink}
+                                                                onClick={(e) => e.stopPropagation()}
+                                                            >
                                                                 + Add pair
                                                             </Link>
                                                         )}
@@ -386,6 +390,7 @@ export default function TaxAlphaPage() {
                                     step={5}
                                     value={harvestPct}
                                     onChange={(e) => setHarvestPct(Number(e.target.value))}
+                                    className={styles.rangeSlider}
                                     aria-label="Percentage of position to harvest"
                                 />
 
@@ -417,13 +422,19 @@ export default function TaxAlphaPage() {
                                 )}
 
                                 <div className={styles.checklistBox}>
-                                    {checklistText.split('\n').map((line, i) => (
-                                        <div key={i}>{line}</div>
-                                    ))}
+                                    <div className={styles.checklistTitle}>{checklistText.split('\n')[0]}</div>
+                                    <ol className={styles.checklistSteps}>
+                                        {checklistText
+                                            .split('\n')
+                                            .slice(1)
+                                            .map((line, i) => (
+                                                <li key={i}>{line.replace(/^\d+\.\s*/, '')}</li>
+                                            ))}
+                                    </ol>
                                 </div>
 
                                 <button type="button" className={styles.actionBtn} onClick={() => void handleCopyChecklist()}>
-                                    <MdContentCopy size={14} aria-hidden="true" style={{ marginRight: '0.35rem', verticalAlign: 'text-bottom' }} />
+                                    <MdContentCopy size={14} aria-hidden="true" />
                                     {copiedNotice ? 'Copied Manual Checklist!' : 'Copy Manual Checklist'}
                                 </button>
                             </div>
@@ -431,7 +442,7 @@ export default function TaxAlphaPage() {
                     </aside>
                 </div>
             ) : activeTab === 'radar' ? (
-                <div className={styles.container}>
+                <div className={styles.stackGrid}>
                     <section className={styles.card}>
                         <div>
                             <h2 className={styles.cardTitle}>Active 30-Day Cooldown Windows</h2>
@@ -511,6 +522,39 @@ export default function TaxAlphaPage() {
                                                 </td>
                                                 <td>{cf.conflictScopeLabel}</td>
                                                 <td style={{ fontSize: '0.75rem' }}>{cf.reason}</td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </div>
+                        )}
+                    </section>
+
+                    <section className={styles.card}>
+                        <div>
+                            <h2 className={styles.cardTitle}>Upcoming Automatic DRIP Hazards</h2>
+                            <p className={styles.cardSub}>
+                                Symbols with upcoming ex-dividend dates or recent DRIP reinvestments that can unintentionally trigger a 30-day superficial/wash-sale conflict.
+                            </p>
+                        </div>
+                        {!data || data.dripHazards.length === 0 ? (
+                            <div className={styles.emptyState}>No automatic DRIP hazards detected.</div>
+                        ) : (
+                            <div className={styles.tableWrap}>
+                                <table className={styles.table}>
+                                    <thead>
+                                        <tr>
+                                            <th>Symbol</th>
+                                            <th>Ex-Dividend Date</th>
+                                            <th>Details</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {data.dripHazards.map((hz, i) => (
+                                            <tr key={`${hz.symbol}-${hz.exDividendDate ?? 'none'}-${i}`}>
+                                                <td><strong>{hz.symbol}</strong></td>
+                                                <td style={{ whiteSpace: 'nowrap' }}>{hz.exDividendDate ?? '—'}</td>
+                                                <td>{hz.note}</td>
                                             </tr>
                                         ))}
                                     </tbody>
