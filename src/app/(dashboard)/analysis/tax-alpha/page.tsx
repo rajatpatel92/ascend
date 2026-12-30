@@ -138,10 +138,10 @@ export default function TaxAlphaPage() {
         <div className={styles.container}>
             <header className={styles.header}>
                 <div className={styles.headerTop}>
-                    <div>
+                    <div className={styles.titleGroup}>
                         <h1 className={styles.title}>Tax Alpha Center</h1>
                         <p className={styles.subtitle}>
-                            Harvest taxable losses using your configured tax rates, guard against 30-day household superficial/wash-sale traps, and audit foreign withholding tax (FWT) leaks. Informational only — never executes orders automatically.
+                            Harvest taxable losses, avoid 30-day household superficial/wash-sale traps, and audit foreign withholding tax (FWT) leaks — informational only, no automatic orders.
                         </p>
                     </div>
                     <Link href="/settings/tax" className={styles.linkBtn}>

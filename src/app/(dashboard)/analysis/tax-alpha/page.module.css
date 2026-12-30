@@ -32,6 +32,11 @@
     flex-wrap: wrap;
 }
 
+.titleGroup {
+    flex: 1 1 320px;
+    min-width: 0;
+}
+
 .title {
     margin: 0;
     font-size: 1.875rem;
@@ -45,7 +50,6 @@
     font-size: 0.9375rem;
     color: var(--text-secondary);
     line-height: 1.45;
-    max-width: 78ch;
 }
 
 .toolbar {
@@ -155,6 +159,7 @@
     font-size: 0.8rem;
     font-weight: 600;
     white-space: nowrap;
+    flex-shrink: 0;
     transition: border-color 0.15s ease, background-color 0.15s ease;
 }
 
