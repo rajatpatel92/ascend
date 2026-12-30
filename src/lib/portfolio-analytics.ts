@@ -637,15 +637,37 @@ export class PortfolioAnalytics {
         benchmarkSymbol: string,
         startDate: Date,
         targetCurrency: string = 'CAD',
-        options: { skipBenchmark?: boolean } = {}
+        options: {
+            skipBenchmark?: boolean;
+            benchmarkComponents?: Array<{ symbol: string; weight: number }> | null;
+        } = {}
     ): Promise<{
         portfolio: DailyPerformance[],
         benchmark: { date: string, value: number, normalized: number }[],
         summary: { portfolioReturn: number, benchmarkReturn: number },
         performers: { top: PerformerAttribution[], bottom: PerformerAttribution[] },
+        endHoldingsBySymbol?: Record<string, {
+            quantity: number;
+            marketValueTarget: number;
+            currency: string;
+            periodReturnPct: number;
+            fxReturnPct: number;
+        }>,
+        benchmarkComponentReturnsPct?: Record<string, number>,
         debug: string[]
     }> {
         const skipBenchmark = Boolean(options?.skipBenchmark);
+        const rawBlend = !skipBenchmark && Array.isArray(options?.benchmarkComponents)
+            ? options.benchmarkComponents.filter(
+                (c) => c && typeof c.symbol === 'string' && c.symbol.trim() && Number.isFinite(c.weight) && c.weight > 0
+            )
+            : [];
+        const blendWeightSum = rawBlend.reduce((s, c) => s + c.weight, 0);
+        const activeComponents: Array<{ symbol: string; weight: number }> | null =
+            rawBlend.length >= 2 && blendWeightSum > 0
+                ? rawBlend.map((c) => ({ symbol: c.symbol.trim().toUpperCase(), weight: c.weight / blendWeightSum }))
+                : null;
+
         const sortedActivities = [...activities].sort(
             (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime()
         );
@@ -666,28 +688,60 @@ export class PortfolioAnalytics {
 
         let benchQuoteCurrency: string | null = null;
         let benchLivePrice: number | null = null;
+        const componentCurrencies: Record<string, string> = {};
+        const componentLivePrices: Record<string, number> = {};
+
         if (!skipBenchmark && typeof MarketDataService.getPrice === 'function') {
-            try {
-                const bq = await MarketDataService.getPrice(benchmarkSymbol, { includeHoldings: false });
-                if (bq) {
-                    benchQuoteCurrency = bq.currency || null;
-                    if (bq.price > 0) benchLivePrice = bq.price;
+            if (activeComponents) {
+                await this.batchProcess(activeComponents.map((c) => c.symbol), 4, async (compSym) => {
+                    let quoteCurr: string | null = null;
+                    try {
+                        const bq = await MarketDataService.getPrice(compSym, { includeHoldings: false });
+                        if (bq) {
+                            quoteCurr = bq.currency || null;
+                            if (bq.price > 0) componentLivePrices[compSym] = bq.price;
+                        }
+                    } catch {
+                        // Ignore component quote lookup failures
+                    }
+                    componentCurrencies[compSym] = this.inferBenchmarkCurrency(compSym, quoteCurr);
+                });
+            } else {
+                try {
+                    const bq = await MarketDataService.getPrice(benchmarkSymbol, { includeHoldings: false });
+                    if (bq) {
+                        benchQuoteCurrency = bq.currency || null;
+                        if (bq.price > 0) benchLivePrice = bq.price;
+                    }
+                } catch {
+                    // Ignore benchmark quote lookup failures
                 }
-            } catch {
-                // Ignore benchmark quote lookup failures
+            }
+        } else if (!skipBenchmark && activeComponents) {
+            for (const c of activeComponents) {
+                componentCurrencies[c.symbol] = this.inferBenchmarkCurrency(c.symbol, null);
             }
         }
+
         const benchmarkCurrency = skipBenchmark
             ? targetCurrency
             : this.inferBenchmarkCurrency(benchmarkSymbol, benchQuoteCurrency);
         const relevantCurrencies = Array.from(new Set([
             ...assetCurrencies,
-            ...(skipBenchmark ? [] : [benchmarkCurrency])
+            ...(skipBenchmark
+                ? []
+                : activeComponents
+                    ? activeComponents.map((c) => componentCurrencies[c.symbol] || this.inferBenchmarkCurrency(c.symbol, null))
+                    : [benchmarkCurrency])
         ])).filter(c => c && c !== targetCurrency);
 
         log(`[PortfolioAnalytics] Asset Currencies: ${assetCurrencies.join(', ')}`);
         if (!skipBenchmark) {
-            log(`[PortfolioAnalytics] Benchmark Currency (${benchmarkSymbol}): ${benchmarkCurrency}`);
+            log(
+                activeComponents
+                    ? `[PortfolioAnalytics] Blended Benchmark Components: ${activeComponents.map((c) => `${Math.round(c.weight * 100)}% ${c.symbol}`).join(' + ')}`
+                    : `[PortfolioAnalytics] Benchmark Currency (${benchmarkSymbol}): ${benchmarkCurrency}`
+            );
         }
         log(`[PortfolioAnalytics] Relevant Currencies for FX: ${relevantCurrencies.join(', ')}`);
 
@@ -719,16 +773,30 @@ export class PortfolioAnalytics {
 
         // Fetch Benchmark only when needed
         if (!skipBenchmark) {
-            try {
-                const benchLookback = new Date(lookback);
-                benchLookback.setFullYear(benchLookback.getFullYear() - 5);
-                log(`[PortfolioAnalytics] Fetching Benchmark ${benchmarkSymbol} from ${benchLookback.toISOString()}`);
-                const hist = await MarketDataService.getDailyHistory(benchmarkSymbol, benchLookback);
-                priceMaps[benchmarkSymbol] = { ...hist };
-                log(`[PortfolioAnalytics] Benchmark Points: ${Object.keys(hist).length}`);
-            } catch (e: unknown) {
-                const msg = e instanceof Error ? e.message : String(e);
-                log(`[PortfolioAnalytics] Error fetching Benchmark ${benchmarkSymbol}: ${msg}`);
+            const benchLookback = new Date(lookback);
+            benchLookback.setFullYear(benchLookback.getFullYear() - 5);
+            if (activeComponents) {
+                await this.batchProcess(activeComponents.map((c) => c.symbol), 4, async (compSym) => {
+                    try {
+                        log(`[PortfolioAnalytics] Fetching Blend Component ${compSym} from ${benchLookback.toISOString()}`);
+                        const hist = await MarketDataService.getDailyHistory(compSym, benchLookback);
+                        priceMaps[compSym] = { ...hist };
+                        log(`[PortfolioAnalytics] Blend Component ${compSym} Points: ${Object.keys(hist).length}`);
+                    } catch (e: unknown) {
+                        const msg = e instanceof Error ? e.message : String(e);
+                        log(`[PortfolioAnalytics] Error fetching Blend Component ${compSym}: ${msg}`);
+                    }
+                });
+            } else {
+                try {
+                    log(`[PortfolioAnalytics] Fetching Benchmark ${benchmarkSymbol} from ${benchLookback.toISOString()}`);
+                    const hist = await MarketDataService.getDailyHistory(benchmarkSymbol, benchLookback);
+                    priceMaps[benchmarkSymbol] = { ...hist };
+                    log(`[PortfolioAnalytics] Benchmark Points: ${Object.keys(hist).length}`);
+                } catch (e: unknown) {
+                    const msg = e instanceof Error ? e.message : String(e);
+                    log(`[PortfolioAnalytics] Error fetching Benchmark ${benchmarkSymbol}: ${msg}`);
+                }
             }
         }
 
@@ -790,9 +858,19 @@ export class PortfolioAnalytics {
             }
         });
 
-        if (!skipBenchmark && benchLivePrice && benchLivePrice > 0) {
-            if (!priceMaps[benchmarkSymbol]) priceMaps[benchmarkSymbol] = {};
-            priceMaps[benchmarkSymbol][endIso] = benchLivePrice;
+        if (!skipBenchmark) {
+            if (activeComponents) {
+                for (const c of activeComponents) {
+                    const liveP = componentLivePrices[c.symbol];
+                    if (liveP && liveP > 0) {
+                        if (!priceMaps[c.symbol]) priceMaps[c.symbol] = {};
+                        priceMaps[c.symbol][endIso] = liveP;
+                    }
+                }
+            } else if (benchLivePrice && benchLivePrice > 0) {
+                if (!priceMaps[benchmarkSymbol]) priceMaps[benchmarkSymbol] = {};
+                priceMaps[benchmarkSymbol][endIso] = benchLivePrice;
+            }
         }
 
         if (typeof MarketDataService.getPrice === 'function' && activeEndSymbols.length > 0) {
@@ -1209,57 +1287,148 @@ export class PortfolioAnalytics {
             };
         }
 
-        // Process Benchmark (keep .value as raw index points, convert .normalized & return to targetCurrency)
-        const benchHist = priceMaps[benchmarkSymbol] || {};
-        const benchFxMap = benchmarkCurrency !== targetCurrency ? fxMaps[benchmarkCurrency] : undefined;
-        let lastBenchVal = 0;
-        let lastBenchFx = 1;
-        if (dailyPerf.length > 0) {
-            const firstPerfDate = dailyPerf[0].date;
-            const benchDates = Object.keys(benchHist).filter(isIsoDateKey).sort();
-            for (const d of benchDates) {
-                if (d <= firstPerfDate) {
-                    if (benchHist[d] > 0) lastBenchVal = benchHist[d];
-                } else {
-                    break;
-                }
-            }
-            if (benchFxMap) {
-                const seededBenchFx = this.resolveFxRate(benchFxMap, firstPerfDate);
-                if (seededBenchFx && seededBenchFx > 0) {
-                    lastBenchFx = seededBenchFx;
-                }
-            }
-        }
-
-        const benchmarkPoints = dailyPerf.map(d => {
-            const rawVal = benchHist[d.date];
-            if (rawVal && rawVal > 0) {
-                lastBenchVal = rawVal;
-            }
-            const val = lastBenchVal;
-
-            let fx = 1;
-            if (benchmarkCurrency !== targetCurrency && benchFxMap) {
-                const resolvedFx = this.resolveFxRate(benchFxMap, d.date, lastBenchFx);
-                if (resolvedFx && resolvedFx > 0) {
-                    lastBenchFx = resolvedFx;
-                    fx = resolvedFx;
-                } else {
-                    fx = lastBenchFx;
-                }
-            }
-
-            return {
-                date: d.date,
-                value: val || 0,
-                convertedValue: val > 0 ? val * fx : 0,
-                normalized: 0
-            };
-        });
-
+        // Process Benchmark (single ticker or blended components converted to targetCurrency)
         const portfolioStart = dailyPerf.find(d => d.marketValue > 0) || dailyPerf[0];
         const portfolioEnd = dailyPerf[dailyPerf.length - 1];
+
+        let benchmarkPoints: Array<{ date: string; value: number; convertedValue: number; normalized: number }>;
+        let benchmarkComponentReturnsPct: Record<string, number> | undefined;
+
+        if (activeComponents) {
+            const firstPerfDate = dailyPerf.length > 0 ? dailyPerf[0].date : startIso;
+            const activeStartDate = portfolioStart ? portfolioStart.date : firstPerfDate;
+            benchmarkComponentReturnsPct = {};
+
+            const compSeriesList = activeComponents.map((comp) => {
+                const compHist = priceMaps[comp.symbol] || {};
+                const compCurr = componentCurrencies[comp.symbol] || this.inferBenchmarkCurrency(comp.symbol, null);
+                const compFxMap = compCurr !== targetCurrency ? fxMaps[compCurr] : undefined;
+
+                let lastVal = 0;
+                let lastFx = 1;
+                const compDates = Object.keys(compHist).filter(isIsoDateKey).sort();
+                for (const d of compDates) {
+                    if (d <= firstPerfDate) {
+                        if (compHist[d] > 0) lastVal = compHist[d];
+                    } else {
+                        break;
+                    }
+                }
+                if (compFxMap) {
+                    const seededFx = this.resolveFxRate(compFxMap, firstPerfDate);
+                    if (seededFx && seededFx > 0) lastFx = seededFx;
+                }
+
+                const convertedByDate = dailyPerf.map((d) => {
+                    const rawVal = compHist[d.date];
+                    if (rawVal && rawVal > 0) lastVal = rawVal;
+                    let fx = 1;
+                    if (compCurr !== targetCurrency && compFxMap) {
+                        const resolvedFx = this.resolveFxRate(compFxMap, d.date, lastFx);
+                        if (resolvedFx && resolvedFx > 0) {
+                            lastFx = resolvedFx;
+                            fx = resolvedFx;
+                        } else {
+                            fx = lastFx;
+                        }
+                    }
+                    return { date: d.date, converted: lastVal > 0 ? lastVal * fx : 0 };
+                });
+
+                const startPt =
+                    convertedByDate.find((p) => p.date === activeStartDate && p.converted > 0) ||
+                    convertedByDate.find((p) => p.converted > 0);
+                const baseVal = startPt ? startPt.converted : 0;
+                const normByDate = convertedByDate.map((p) =>
+                    baseVal > 0 && p.converted > 0 ? (p.converted / baseVal) * 100 : null
+                );
+
+                let lastValidNorm: number | null = null;
+                for (let i = normByDate.length - 1; i >= 0; i -= 1) {
+                    if (normByDate[i] !== null && (normByDate[i] as number) > 0) {
+                        lastValidNorm = normByDate[i];
+                        break;
+                    }
+                }
+                if (lastValidNorm !== null && benchmarkComponentReturnsPct) {
+                    benchmarkComponentReturnsPct[comp.symbol] = lastValidNorm - 100;
+                }
+
+                return {
+                    weight: comp.weight,
+                    hasData: baseVal > 0,
+                    normByDate,
+                };
+            });
+
+            benchmarkPoints = dailyPerf.map((d, idx) => {
+                let weightedSum = 0;
+                let validWeight = 0;
+                for (const s of compSeriesList) {
+                    if (!s.hasData) continue;
+                    const normVal = s.normByDate[idx];
+                    if (normVal !== null && normVal > 0) {
+                        weightedSum += s.weight * normVal;
+                        validWeight += s.weight;
+                    }
+                }
+                const blended = validWeight > 0 ? weightedSum / validWeight : 0;
+                return {
+                    date: d.date,
+                    value: blended,
+                    convertedValue: blended,
+                    normalized: 0,
+                };
+            });
+        } else {
+            const benchHist = priceMaps[benchmarkSymbol] || {};
+            const benchFxMap = benchmarkCurrency !== targetCurrency ? fxMaps[benchmarkCurrency] : undefined;
+            let lastBenchVal = 0;
+            let lastBenchFx = 1;
+            if (dailyPerf.length > 0) {
+                const firstPerfDate = dailyPerf[0].date;
+                const benchDates = Object.keys(benchHist).filter(isIsoDateKey).sort();
+                for (const d of benchDates) {
+                    if (d <= firstPerfDate) {
+                        if (benchHist[d] > 0) lastBenchVal = benchHist[d];
+                    } else {
+                        break;
+                    }
+                }
+                if (benchFxMap) {
+                    const seededBenchFx = this.resolveFxRate(benchFxMap, firstPerfDate);
+                    if (seededBenchFx && seededBenchFx > 0) {
+                        lastBenchFx = seededBenchFx;
+                    }
+                }
+            }
+
+            benchmarkPoints = dailyPerf.map(d => {
+                const rawVal = benchHist[d.date];
+                if (rawVal && rawVal > 0) {
+                    lastBenchVal = rawVal;
+                }
+                const val = lastBenchVal;
+
+                let fx = 1;
+                if (benchmarkCurrency !== targetCurrency && benchFxMap) {
+                    const resolvedFx = this.resolveFxRate(benchFxMap, d.date, lastBenchFx);
+                    if (resolvedFx && resolvedFx > 0) {
+                        lastBenchFx = resolvedFx;
+                        fx = resolvedFx;
+                    } else {
+                        fx = lastBenchFx;
+                    }
+                }
+
+                return {
+                    date: d.date,
+                    value: val || 0,
+                    convertedValue: val > 0 ? val * fx : 0,
+                    normalized: 0
+                };
+            });
+        }
 
         // Align benchmark baseline to the portfolio's active start date when valid
         const startAlignedPoint = portfolioStart
@@ -1306,6 +1475,7 @@ export class PortfolioAnalytics {
 
         // Calculate Top/Bottom Performers ranked by Portfolio Impact (Carino-linked return contribution)
         const performanceMap: PerformerAttribution[] = [];
+        const assetReturnBySymbol: Record<string, number> = {};
         const totalRet = portfolioReturn / 100;
         const useCarino = !hasNonPositiveGrowthDay && (1 + totalRet) > 0;
         const totalCarinoK = useCarino
@@ -1324,6 +1494,7 @@ export class PortfolioAnalytics {
             const profit = endValue - startValue - netInflows + totalDividends;
             const investedBasis = startValue + totalBuys;
             const assetReturn = investedBasis > 0.01 ? (profit / investedBasis) * 100 : 0;
+            assetReturnBySymbol[sym] = assetReturn;
 
             const contribution = useCarino
                 ? ((symLinkedContrib[sym] || 0) / totalCarinoK) * 100
@@ -1341,6 +1512,36 @@ export class PortfolioAnalytics {
                     return: contribution
                 });
             }
+        }
+
+        const endHoldingsBySymbol: Record<string, {
+            quantity: number;
+            marketValueTarget: number;
+            currency: string;
+            periodReturnPct: number;
+            fxReturnPct: number;
+        }> = {};
+        const fxStartDate = portfolioStart?.date || startIso;
+        for (const [sym, qty] of Object.entries(holdings)) {
+            if (qty <= 1e-8) continue;
+            const mvTarget = prevSymbolValues[sym] || 0;
+            if (mvTarget <= 0) continue;
+            const symCurr = symbolCurrencyMap[sym] || 'USD';
+            let fxReturnPct = 0;
+            if (symCurr !== targetCurrency && fxMaps[symCurr]) {
+                const startFx = this.resolveFxRate(fxMaps[symCurr], fxStartDate);
+                const endFx = lastKnownFx[symCurr] || this.resolveFxRate(fxMaps[symCurr], endIso);
+                if (startFx && startFx > 0 && endFx && endFx > 0) {
+                    fxReturnPct = ((endFx - startFx) / startFx) * 100;
+                }
+            }
+            endHoldingsBySymbol[sym] = {
+                quantity: qty,
+                marketValueTarget: mvTarget,
+                currency: symCurr,
+                periodReturnPct: Number.isFinite(assetReturnBySymbol[sym]) ? assetReturnBySymbol[sym] : 0,
+                fxReturnPct: Number.isFinite(fxReturnPct) ? fxReturnPct : 0,
+            };
         }
 
         const sortedPerformers = performanceMap.sort((a, b) => b.contribution - a.contribution);
@@ -1368,6 +1569,8 @@ export class PortfolioAnalytics {
                 top: top5,
                 bottom: bottom5
             },
+            endHoldingsBySymbol,
+            ...(benchmarkComponentReturnsPct ? { benchmarkComponentReturnsPct } : {}),
             debug
         };
     }

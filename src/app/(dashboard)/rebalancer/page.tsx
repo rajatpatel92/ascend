@@ -15,6 +15,7 @@ import {
     formatShareCount,
     normalizeTargetsTo100,
     seedTargetsFromHoldings,
+    type PlannedRebalanceRow,
     type RebalanceItem,
     type RebalanceMode,
     type TargetConfig
@@ -30,12 +31,20 @@ import {
     type CategoryTargetConfig,
     type EligibleAccountInfo,
     type FundingSource,
+    type LookThroughTargetEntry,
     type PlannedCategoryRow,
     type RebalanceDimension,
     type RebalanceProfile,
     type RebalanceProfileStore,
     type TaxStatus
 } from '@/lib/rebalance-extensions';
+import {
+    applyConcentrationGuard,
+    evaluateSingleStockConcentration,
+    solveLookThroughRebalance,
+    type LookThroughRebalanceDimension,
+} from '@/lib/look-through-rebalancer';
+import type { UnderlyingHoldingEntry } from '@/lib/issuers/types';
 import {
     buildTaxStatusMap,
     type AccountTypeTaxConfig,
@@ -45,12 +54,16 @@ import {
     computeDriftStripWeight,
     shouldShowDriftStripLabel
 } from '@/lib/rebalance-strip';
-import StrategyCommandBar from './_components/StrategyCommandBar';
+import StrategyCommandBar, { type IdleCashAccountItem } from './_components/StrategyCommandBar';
 import ContributionRoomStrip from './_components/ContributionRoomStrip';
 import RebalancerCharts from './_components/RebalancerCharts';
 import RebalancerConfigPanel from './_components/RebalancerConfigPanel';
 
 type ChecklistFilter = 'ALL' | 'ACTIONABLE' | 'BUY' | 'SELL' | 'HOLD';
+
+function isLookThroughDim(d: RebalanceDimension): d is LookThroughRebalanceDimension {
+    return d === 'LOOKTHROUGH_GEO' || d === 'LOOKTHROUGH_SECTOR' || d === 'UNDERLYING_ASSET_CLASS';
+}
 
 function getTaxTierClassName(status: TaxStatus): string {
     if (status === 'TAX_FREE') return styles.taxTierFree;
@@ -61,6 +74,9 @@ function getTaxTierClassName(status: TaxStatus): string {
 function getFundingBadge(source: FundingSource | undefined, capYear?: number | null) {
     if (source === 'INTERNAL_PROCEEDS') {
         return { label: 'Internal Proceeds', className: styles.fundingInternal };
+    }
+    if (source === 'INTERNAL_CASH') {
+        return { label: 'Idle Cash ($0 Room)', className: styles.fundingInternal };
     }
     if (source === 'MIXED') {
         return { label: capYear ? `Mixed Funding (${capYear})` : 'Mixed Funding', className: styles.fundingOverflow };
@@ -110,6 +126,7 @@ export default function RebalancerPage() {
     const [contributionRoom, setContributionRoom] = useState<OwnerAccountTypeRoomSummary[]>([]);
     const [fxWarnings, setFxWarnings] = useState<string[]>([]);
     const [idleCashDisplay, setIdleCashDisplay] = useState<number>(0);
+    const [idleCashByAccount, setIdleCashByAccount] = useState<IdleCashAccountItem[]>([]);
     const [dataCurrency, setDataCurrency] = useState<string>('');
     const [knownSymbols, setKnownSymbols] = useState<string[]>([]);
     const [configuredInvestmentTypes, setConfiguredInvestmentTypes] = useState<string[]>([]);
@@ -119,7 +136,47 @@ export default function RebalancerPage() {
     const [dimension, setDimension] = useState<RebalanceDimension>('TICKER');
     const [targets, setTargets] = useState<TargetConfig[]>([]);
     const [categoryTargets, setCategoryTargets] = useState<CategoryTargetConfig[]>([]);
+    const [lookThroughTargets, setLookThroughTargets] = useState<Record<string, LookThroughTargetEntry[]>>({});
+    const [candidateTickers, setCandidateTickers] = useState<Record<string, string>>({});
+    const [concentrationCapEnabled, setConcentrationCapEnabled] = useState(false);
+    const [maxSingleStockPercent, setMaxSingleStockPercent] = useState(7.5);
+    const [overriddenCapSymbols, setOverriddenCapSymbols] = useState<Set<string>>(() => new Set());
+    const [cooldownBySymbol, setCooldownBySymbol] = useState<
+        Map<string, { safeRebuyDate: string; daysRemaining: number; proxySymbol: string | null }>
+    >(() => new Map());
+    const [swappedProxyBySymbol, setSwappedProxyBySymbol] = useState<Record<string, string>>({});
     const [bindFiltersToProfile, setBindFiltersToProfile] = useState(false);
+    const [syncTick, setSyncTick] = useState(0);
+
+    useEffect(() => {
+        const controller = new AbortController();
+        const run = async () => {
+            try {
+                const res = await fetch(`/api/analytics/tax-alpha?currency=${encodeURIComponent(currency)}`, {
+                    signal: controller.signal,
+                    cache: 'no-store',
+                });
+                if (!res.ok) return;
+                const payload = await res.json();
+                if (controller.signal.aborted || !Array.isArray(payload?.activeCooldowns)) return;
+                const map = new Map<string, { safeRebuyDate: string; daysRemaining: number; proxySymbol: string | null }>();
+                for (const cd of payload.activeCooldowns) {
+                    const sym = String(cd?.symbol || '').trim().toUpperCase();
+                    if (!sym) continue;
+                    map.set(sym, {
+                        safeRebuyDate: String(cd.safeRebuyDate || ''),
+                        daysRemaining: Number(cd.daysRemaining) || 0,
+                        proxySymbol: cd.suggestedProxies?.[0]?.proxySymbol || null,
+                    });
+                }
+                setCooldownBySymbol(map);
+            } catch {
+                // Fail soft — rebalancer still works without tax-alpha cooldown overlay
+            }
+        };
+        void run();
+        return () => controller.abort();
+    }, [currency, syncTick]);
 
     const [isSaving, setIsSaving] = useState(false);
     const [isApplyingGlide, setIsApplyingGlide] = useState(false);
@@ -131,7 +188,6 @@ export default function RebalancerPage() {
     const [errorBanner, setErrorBanner] = useState<string | null>(null);
     const [successBanner, setSuccessBanner] = useState<string | null>(null);
 
-    const [syncTick, setSyncTick] = useState(0);
     const hasHydratedProfilesRef = useRef(false);
     const loadedViewKeyRef = useRef<string | null>(null);
     const lastProfileUpdatedAtRef = useRef<string | null>(null);
@@ -198,9 +254,18 @@ export default function RebalancerPage() {
     const applyProfileToState = useCallback(
         (profile: RebalanceProfile, items: RebalanceItem[]) => {
             setActiveProfileId(profile.id);
-            setDimension(profile.dimension === 'CATEGORY' ? 'CATEGORY' : 'TICKER');
+            setDimension(profile.dimension || 'TICKER');
             setTargets(enrichTargetTimestamps(profile.tickerTargets || [], items, profile.updatedAt));
             setCategoryTargets(profile.categoryTargets || []);
+            setLookThroughTargets(profile.lookThroughTargets || {});
+            setCandidateTickers(profile.candidateTickers || {});
+            setConcentrationCapEnabled(Boolean(profile.concentrationCapEnabled));
+            setMaxSingleStockPercent(
+                typeof profile.maxSingleStockPercent === 'number' && Number.isFinite(profile.maxSingleStockPercent)
+                    ? profile.maxSingleStockPercent
+                    : 7.5
+            );
+            setOverriddenCapSymbols(new Set());
             lastProfileUpdatedAtRef.current = profile.updatedAt || null;
             setBindFiltersToProfile(
                 Boolean(
@@ -266,6 +331,7 @@ export default function RebalancerPage() {
             setContributionRoom(Array.isArray(dataJson.contributionRoom) ? dataJson.contributionRoom : []);
             setFxWarnings(Array.isArray(dataJson.fxWarnings) ? dataJson.fxWarnings : []);
             setIdleCashDisplay(Number(dataJson.cashSummary?.positiveIdleCashDisplay) || 0);
+            setIdleCashByAccount(Array.isArray(dataJson.idleCashByAccount) ? dataJson.idleCashByAccount : []);
             setErrorBanner(null);
 
             setKnownSymbols((prev) => {
@@ -320,7 +386,10 @@ export default function RebalancerPage() {
     useEffect(() => {
         if (!isFiltersLoaded) return;
         const controller = new AbortController();
-        void fetchData(controller.signal);
+        const run = async () => {
+            await fetchData(controller.signal);
+        };
+        void run();
         return () => controller.abort();
     }, [isFiltersLoaded, fetchData, syncTick]);
 
@@ -354,6 +423,10 @@ export default function RebalancerPage() {
                 dimension,
                 tickerTargets: validTickerTargets,
                 categoryTargets: validCategoryTargets,
+                lookThroughTargets,
+                candidateTickers,
+                concentrationCapEnabled,
+                maxSingleStockPercent,
                 accountTypes: bindFiltersToProfile && globalFilters ? globalFilters.accountTypes : undefined,
                 investmentTypes: bindFiltersToProfile && globalFilters ? globalFilters.investmentTypes : undefined,
                 excludeSymbols: bindFiltersToProfile ? excludeSymbols : undefined,
@@ -671,6 +744,96 @@ export default function RebalancerPage() {
 
     const taxStatusMap = useMemo(() => buildTaxStatusMap(accountTypeConfigs), [accountTypeConfigs]);
 
+    const isLookThroughActive = isLookThroughDim(dimension);
+
+    const handleSeedLookThroughFromCurrent = useCallback(
+        (dim: LookThroughRebalanceDimension) => {
+            if (!rebalanceData || rebalanceData.length === 0) return;
+            const seeded = solveLookThroughRebalance({
+                holdings: rebalanceData.map((r) => ({
+                    symbol: r.symbol,
+                    name: r.name ?? null,
+                    investmentType: r.investmentType || 'ETF',
+                    currentValue: r.currentValue,
+                    priceInTargetCurrency: r.priceInTargetCurrency || r.assetPrice,
+                    assetCurrency: r.assetCurrency,
+                    sector: r.sector,
+                    country: r.country,
+                    sectorAllocations: r.sectorAllocations,
+                    countryAllocations: r.countryAllocations,
+                    topHoldings: r.topHoldings,
+                })),
+                dimension: dim,
+                targetBuckets: [],
+                cashToInvest: 0,
+                mode: 'BUY_ONLY',
+                wholeShares: false,
+            });
+            const nonUnattr = seeded.bucketRows.filter((b) => !b.isUnattributed);
+            const sum = nonUnattr.reduce((s, b) => s + b.currentPct, 0);
+            const nextRows = nonUnattr.map((b) => ({
+                bucket: b.bucket,
+                targetPercentage: sum > 0 ? Math.round((b.currentPct / sum) * 1000) / 10 : 0,
+            }));
+            setLookThroughTargets((prev) => ({ ...prev, [dim]: nextRows }));
+        },
+        [rebalanceData]
+    );
+
+    const lookThroughHoldingsMap = useMemo(() => {
+        const map: Record<string, UnderlyingHoldingEntry[] | null | undefined> = {};
+        for (const item of rebalanceData || []) {
+            if (Array.isArray(item.topHoldings)) {
+                map[item.symbol.toUpperCase()] = item.topHoldings as UnderlyingHoldingEntry[];
+            }
+        }
+        return map;
+    }, [rebalanceData]);
+
+    const concentrationReport = useMemo(() => {
+        if (!concentrationCapEnabled || !rebalanceData || rebalanceData.length === 0) return null;
+        return evaluateSingleStockConcentration(
+            rebalanceData.map((r) => ({
+                symbol: r.symbol,
+                name: r.name || r.symbol,
+                type: r.investmentType || 'ETF',
+                value: r.currentValue,
+                currency: r.assetCurrency,
+                sector: r.sector,
+                country: r.country,
+                topHoldings: Array.isArray(r.topHoldings) ? (r.topHoldings as UnderlyingHoldingEntry[]) : null,
+            })),
+            maxSingleStockPercent
+        );
+    }, [concentrationCapEnabled, rebalanceData, maxSingleStockPercent]);
+
+    const lookThroughPlan = useMemo(() => {
+        if (!isLookThroughDim(dimension) || !rebalanceData || rebalanceData.length === 0) return null;
+        const activeBuckets = lookThroughTargets[dimension] || [];
+        return solveLookThroughRebalance({
+            holdings: rebalanceData.map((r) => ({
+                symbol: r.symbol,
+                name: r.name ?? null,
+                investmentType: r.investmentType || 'ETF',
+                currentValue: r.currentValue,
+                priceInTargetCurrency: r.priceInTargetCurrency || r.assetPrice,
+                assetPrice: r.assetPrice,
+                assetCurrency: r.assetCurrency,
+                sector: r.sector,
+                country: r.country,
+                sectorAllocations: r.sectorAllocations,
+                countryAllocations: r.countryAllocations,
+                topHoldings: r.topHoldings,
+            })),
+            dimension,
+            targetBuckets: activeBuckets,
+            candidateTickers,
+            cashToInvest: rebalanceMode === 'BUY_ONLY' ? newCash : 0,
+            mode: rebalanceMode,
+            wholeShares,
+        });
+    }, [dimension, rebalanceData, lookThroughTargets, candidateTickers, rebalanceMode, newCash, wholeShares]);
+
     const tickerPlan = useMemo(() => {
         return computeRebalancePlan(rebalanceData || [], {
             mode: rebalanceMode,
@@ -689,12 +852,93 @@ export default function RebalancerPage() {
         });
     }, [rebalanceData, categoryTargets, rebalanceMode, newCash, tolerancePercent, wholeShares]);
 
-    const rows = dimension === 'CATEGORY' ? categoryPlan.rows : tickerPlan.rows;
-    const summary = dimension === 'CATEGORY' ? categoryPlan.summary : tickerPlan.summary;
+    const lookThroughRowsAsPlanned = useMemo(() => {
+        if (!lookThroughPlan) return [];
+        const totalPost = Math.max(lookThroughPlan.totalTargetValue, 1);
+        const bySym = new Map((rebalanceData || []).map((r) => [r.symbol.toUpperCase(), r]));
+        return lookThroughPlan.tradeRows.map((tr) => {
+            const base = bySym.get(tr.symbol.toUpperCase());
+            const signedTrade = tr.action === 'BUY' ? tr.tradeValue : tr.action === 'SELL' ? -tr.tradeValue : 0;
+            const postVal = Math.max(0, tr.currentValue + signedTrade);
+            return {
+                symbol: tr.symbol,
+                investmentType: base?.investmentType || 'ETF',
+                currentPercent: lookThroughPlan.totalCurrentValue > 0 ? (tr.currentValue / lookThroughPlan.totalCurrentValue) * 100 : 0,
+                targetPercent: base?.targetPercent ?? 0,
+                glidePathPercent: null,
+                driftPercent: 0,
+                currentValue: tr.currentValue,
+                targetValue: postVal,
+                driftValue: -signedTrade,
+                action: tr.action,
+                actionShares: tr.tradeShares,
+                assetPrice: base?.assetPrice ?? tr.priceInTargetCurrency,
+                assetCurrency: base?.assetCurrency ?? currency,
+                priceInTargetCurrency: tr.priceInTargetCurrency,
+                accounts: base?.accounts,
+                effectiveAction: tr.action,
+                tradeValue: tr.tradeValue,
+                tradeShares: tr.tradeShares,
+                postTradeValue: postVal,
+                postTradePercent: (postVal / totalPost) * 100,
+                postTradeDriftPercent: 0,
+                isOutOfBand: tr.action !== 'HOLD',
+                isUntargeted: false,
+            };
+        });
+    }, [lookThroughPlan, rebalanceData, currency]);
 
-    // Portfolio-wide tax- and contribution-limit-aware account routing (independent of format reference)
+    const rawBaseRows: PlannedRebalanceRow[] =
+        dimension === 'CATEGORY'
+            ? categoryPlan.rows
+            : isLookThroughActive
+              ? lookThroughRowsAsPlanned
+              : tickerPlan.rows;
+
+    const guardedRows = useMemo(() => {
+        if (!concentrationReport || dimension === 'CATEGORY') {
+            return rawBaseRows.map((r) => ({ ...r, concentrationCapped: false, concentrationCapReason: null as string | null }));
+        }
+        return applyConcentrationGuard(rawBaseRows, concentrationReport, lookThroughHoldingsMap, overriddenCapSymbols);
+    }, [rawBaseRows, concentrationReport, dimension, lookThroughHoldingsMap, overriddenCapSymbols]);
+
+    const rows = guardedRows;
+
+    const summary = useMemo(() => {
+        if (dimension === 'CATEGORY') return categoryPlan.summary;
+        if (!isLookThroughActive) return tickerPlan.summary;
+        const buyRows = rows.filter((r) => r.effectiveAction === 'BUY');
+        const sellRows = rows.filter((r) => r.effectiveAction === 'SELL');
+        const totalBuyValue = buyRows.reduce((s, r) => s + r.tradeValue, 0);
+        const totalSellValue = sellRows.reduce((s, r) => s + r.tradeValue, 0);
+        const activeBuckets = isLookThroughDim(dimension) ? lookThroughTargets[dimension] || [] : [];
+        const targetSumPercent = activeBuckets.reduce((s, b) => s + (Number(b.targetPercentage) || 0), 0);
+        const totalValue = lookThroughPlan?.totalCurrentValue ?? 0;
+        const postTradeTotalValue = lookThroughPlan?.totalTargetValue ?? totalValue;
+        const maxAbsDrift = lookThroughPlan
+            ? Math.max(0, ...lookThroughPlan.bucketRows.filter((b) => !b.isUnattributed).map((b) => Math.abs(b.driftPct)))
+            : 0;
+        return {
+            totalValue,
+            postTradeTotalValue,
+            targetSumPercent,
+            totalBuyValue,
+            totalSellValue,
+            portfolioTurnoverPercent: totalValue > 0 ? ((totalBuyValue + totalSellValue) / 2 / totalValue) * 100 : 0,
+            maxAbsDrift,
+            outOfBandCount: lookThroughPlan
+                ? lookThroughPlan.bucketRows.filter((b) => !b.isUnattributed && Math.abs(b.driftPct) > tolerancePercent).length
+                : 0,
+            buyCount: buyRows.length,
+            sellCount: sellRows.length,
+            holdCount: rows.length - buyRows.length - sellRows.length,
+            unallocatedCash: rebalanceMode === 'BUY_ONLY' ? Math.max(0, newCash - totalBuyValue) : 0,
+        };
+    }, [dimension, isLookThroughActive, categoryPlan.summary, tickerPlan.summary, rows, lookThroughPlan, lookThroughTargets, tolerancePercent, rebalanceMode, newCash]);
+
+    // Portfolio-wide tax- and contribution-limit-aware account routing (including INTERNAL_CASH!)
     const planRouting = useMemo(() => {
-        if (dimension !== 'TICKER') {
+        if (dimension === 'CATEGORY') {
             return {
                 guidanceBySymbol: new Map(),
                 postPlanRoomSummaries: contributionRoom,
@@ -703,13 +947,14 @@ export default function RebalancerPage() {
             };
         }
         return allocatePlanAcrossAccounts({
-            rows: tickerPlan.rows,
+            rows,
             eligibleAccounts,
             roomSummaries: contributionRoom,
+            idleCashByAccount: rebalanceMode === 'BUY_ONLY' ? idleCashByAccount : [],
             taxStatusMap,
             wholeShares
         });
-    }, [dimension, tickerPlan.rows, eligibleAccounts, contributionRoom, taxStatusMap, wholeShares]);
+    }, [dimension, rows, eligibleAccounts, contributionRoom, idleCashByAccount, rebalanceMode, taxStatusMap, wholeShares]);
 
     const itemBySymbol = useMemo(() => {
         return new Map((rebalanceData || []).map((item) => [item.symbol, item]));
@@ -900,6 +1145,15 @@ export default function RebalancerPage() {
                 }}
                 targets={targets}
                 categoryTargets={categoryTargets}
+                lookThroughTargets={lookThroughTargets}
+                candidateTickers={candidateTickers}
+                concentrationCapEnabled={concentrationCapEnabled}
+                maxSingleStockPercent={maxSingleStockPercent}
+                onChangeLookThroughTargets={setLookThroughTargets}
+                onChangeCandidateTickers={setCandidateTickers}
+                onChangeConcentrationCapEnabled={setConcentrationCapEnabled}
+                onChangeMaxSingleStockPercent={setMaxSingleStockPercent}
+                onSeedLookThroughFromCurrent={handleSeedLookThroughFromCurrent}
                 portfolioSymbols={portfolioSymbols}
                 availableInvestmentTypes={availableInvestmentTypes}
                 profiles={profiles}
@@ -930,6 +1184,7 @@ export default function RebalancerPage() {
                     newCash={newCash}
                     onChangeNewCash={setNewCash}
                     idleCashDisplay={idleCashDisplay}
+                    idleCashByAccount={idleCashByAccount}
                     currency={currency}
                     dimension={dimension}
                     onChangeDimension={(nextDim) => {
@@ -1119,6 +1374,91 @@ export default function RebalancerPage() {
                                     formatCurrency={format}
                                 />
 
+                                {/* Single-Stock Concentration Guardrail Breach Banner */}
+                                {concentrationReport && concentrationReport.breaches.length > 0 && (
+                                    <section className={styles.warningBanner} aria-label="Single-stock concentration breaches" style={{ flexDirection: 'column', alignItems: 'stretch', gap: '0.5rem' }}>
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+                                            <span>
+                                                <MdWarningAmber size={15} aria-hidden="true" style={{ verticalAlign: 'text-bottom', marginRight: '0.35rem' }} />
+                                                <strong>Single-Stock Concentration Guard ({concentrationReport.limitPct.toFixed(1)}% cap):</strong>{' '}
+                                                {concentrationReport.breaches.length} underlying stock{concentrationReport.breaches.length === 1 ? '' : 's'} exceed your limit. Buys increasing these exposures are capped below.
+                                            </span>
+                                            <button type="button" className={`${styles.secondaryBtn} ${styles.compactBtn}`} onClick={() => setIsConfigOpen(true)}>
+                                                Adjust Cap
+                                            </button>
+                                        </div>
+                                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem', fontSize: '0.78rem' }}>
+                                            {concentrationReport.breaches.map((b) => (
+                                                <span
+                                                    key={b.key}
+                                                    style={{
+                                                        padding: '0.25rem 0.55rem',
+                                                        borderRadius: '6px',
+                                                        background: 'var(--card-bg)',
+                                                        border: '1px solid var(--card-border)',
+                                                    }}
+                                                    title={`Direct: ${format(b.directValue)} · ETF Look-Through: ${format(b.lookThroughValue)}`}
+                                                >
+                                                    <strong>{b.ticker || b.name}</strong> {b.totalPct.toFixed(1)}% (Direct {format(b.directValue, { maximumFractionDigits: 0 })} + ETF {format(b.lookThroughValue, { maximumFractionDigits: 0 })})
+                                                </span>
+                                            ))}
+                                        </div>
+                                    </section>
+                                )}
+
+                                {/* Look-Through Bucket Exposure Comparison Table */}
+                                {isLookThroughActive && lookThroughPlan && (
+                                    <section className={styles.panelCard} aria-label="Look-through bucket exposure comparison">
+                                        <div className={styles.checklistHeader}>
+                                            <div>
+                                                <h2 className={styles.panelHeading}>Look-Through Bucket Exposure</h2>
+                                                <p className={styles.panelSubheading}>
+                                                    Projected exposure after executing the optimized trades below
+                                                    {lookThroughPlan.totalUnattributedPct > 0.1 && (
+                                                        <>
+                                                            {' '}• <strong>{lookThroughPlan.totalUnattributedPct.toFixed(1)}% Unattributed</strong>{' '}
+                                                            (<Link href="/settings/data" className={styles.inlineLinkBtn}>run market sync</Link>)
+                                                        </>
+                                                    )}
+                                                </p>
+                                            </div>
+                                        </div>
+                                        <div className={styles.tableResponsive}>
+                                            <table className={styles.table}>
+                                                <thead>
+                                                    <tr>
+                                                        <th>Bucket</th>
+                                                        <th className={styles.numericCol}>Current</th>
+                                                        <th className={styles.numericCol}>Target</th>
+                                                        <th className={styles.numericCol}>Projected</th>
+                                                        <th className={styles.numericCol}>Drift</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody>
+                                                    {lookThroughPlan.bucketRows.map((b) => (
+                                                        <tr key={b.bucket}>
+                                                            <td>
+                                                                <strong>{b.bucket}</strong>
+                                                                {b.isUnattributed && (
+                                                                    <span className={styles.untargetedBadge} style={{ marginLeft: '0.4rem' }}>
+                                                                        Missing Metadata
+                                                                    </span>
+                                                                )}
+                                                            </td>
+                                                            <td className={styles.numericCol}>{b.currentPct.toFixed(1)}%</td>
+                                                            <td className={styles.numericCol}>{b.isUnattributed ? '—' : `${b.targetPct.toFixed(1)}%`}</td>
+                                                            <td className={styles.numericCol}><strong>{b.projectedPct.toFixed(1)}%</strong></td>
+                                                            <td className={styles.numericCol}>
+                                                                {b.isUnattributed ? '—' : `${b.driftPct > 0 ? '+' : ''}${b.driftPct.toFixed(1)}%`}
+                                                            </td>
+                                                        </tr>
+                                                    ))}
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                    </section>
+                                )}
+
                                 {/* Tier 1 Priority: Execution Checklist Immediately Above the Fold */}
                                 <section className={styles.panelCard} aria-label="Trade execution checklist">
                                     <div className={styles.checklistHeader}>
@@ -1279,9 +1619,9 @@ export default function RebalancerPage() {
                                                         const currBarPct = Math.min(100, (d.currentPercent / maxWeightScale) * 100);
                                                         const tgtMarkerPct = Math.min(100, (d.targetPercent / maxWeightScale) * 100);
 
-                                                        const sourceItem = dimension === 'TICKER' ? itemBySymbol.get(d.symbol) : undefined;
+                                                        const sourceItem = dimension !== 'CATEGORY' ? itemBySymbol.get(d.symbol) : undefined;
                                                         const categoryRow = dimension === 'CATEGORY' ? categoryRowByType.get(d.symbol) : undefined;
-                                                        const accountGuidance = dimension === 'TICKER' ? planRouting.guidanceBySymbol.get(d.symbol) : null;
+                                                        const accountGuidance = dimension !== 'CATEGORY' ? planRouting.guidanceBySymbol.get(d.symbol) : null;
 
                                                         const canExpand = dimension === 'CATEGORY'
                                                             ? Boolean(categoryRow && categoryRow.constituents.length > 0)
@@ -1344,7 +1684,7 @@ export default function RebalancerPage() {
                                                                                     </span>
                                                                                 )}
 
-                                                                                {dimension === 'TICKER' && d.assetPrice > 0 && (
+                                                                                {dimension !== 'CATEGORY' && d.assetPrice > 0 && (
                                                                                     <span className={styles.subValue}>
                                                                                         {d.assetCurrency} {d.assetPrice.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                                                                         {sourceItem?.investmentType ? ` • ${sourceItem.investmentType}` : ''}
@@ -1406,20 +1746,91 @@ export default function RebalancerPage() {
                                                                                 </span>
                                                                             )}
 
-                                                                            {dimension === 'TICKER' && accountGuidance?.primaryVenueLabel && (
+                                                                            {d.effectiveAction === 'BUY' && (() => {
+                                                                                const upperSym = d.symbol.toUpperCase();
+                                                                                const cd = cooldownBySymbol.get(upperSym);
+                                                                                if (!cd) return null;
+                                                                                const swappedTo = swappedProxyBySymbol[upperSym];
+                                                                                return (
+                                                                                    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.35rem' }}>
+                                                                                        <span
+                                                                                            className={styles.taxWarningTag}
+                                                                                            title={`Sold at a loss within the last 30 days. Safe re-buy date: ${cd.safeRebuyDate}.`}
+                                                                                        >
+                                                                                            <MdWarningAmber size={13} aria-hidden="true" />
+                                                                                            {swappedTo
+                                                                                                ? `30-Day Shield: Swapped to ${swappedTo}`
+                                                                                                : `30-Day Shield (${cd.daysRemaining}d left)`}
+                                                                                        </span>
+                                                                                        {cd.proxySymbol && !swappedTo && (
+                                                                                            <button
+                                                                                                type="button"
+                                                                                                className={styles.inlineLinkBtn}
+                                                                                                onClick={() =>
+                                                                                                    setSwappedProxyBySymbol((prev) => ({
+                                                                                                        ...prev,
+                                                                                                        [upperSym]: cd.proxySymbol!,
+                                                                                                    }))
+                                                                                                }
+                                                                                            >
+                                                                                                Swap to Proxy ({cd.proxySymbol})
+                                                                                            </button>
+                                                                                        )}
+                                                                                        {swappedTo && (
+                                                                                            <button
+                                                                                                type="button"
+                                                                                                className={styles.inlineLinkBtn}
+                                                                                                onClick={() =>
+                                                                                                    setSwappedProxyBySymbol((prev) => {
+                                                                                                        const next = { ...prev };
+                                                                                                        delete next[upperSym];
+                                                                                                        return next;
+                                                                                                    })
+                                                                                                }
+                                                                                            >
+                                                                                                Undo
+                                                                                            </button>
+                                                                                        )}
+                                                                                    </div>
+                                                                                );
+                                                                            })()}
+
+                                                                            {d.concentrationCapped && (
+                                                                                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.35rem' }}>
+                                                                                    <span className={styles.taxWarningTag} title={d.concentrationCapReason || undefined}>
+                                                                                        <MdWarningAmber size={13} aria-hidden="true" />
+                                                                                        Capped by Concentration Guard
+                                                                                    </span>
+                                                                                    <button
+                                                                                        type="button"
+                                                                                        className={styles.inlineLinkBtn}
+                                                                                        onClick={() => {
+                                                                                            setOverriddenCapSymbols((prev) => {
+                                                                                                const next = new Set(prev);
+                                                                                                next.add(d.symbol.toUpperCase());
+                                                                                                return next;
+                                                                                            });
+                                                                                        }}
+                                                                                    >
+                                                                                        Override Cap
+                                                                                    </button>
+                                                                                </div>
+                                                                            )}
+
+                                                                            {dimension !== 'CATEGORY' && accountGuidance?.primaryVenueLabel && (
                                                                                 <span className={styles.venueTag}>
                                                                                     {accountGuidance.primaryVenueLabel}
                                                                                 </span>
                                                                             )}
 
-                                                                            {dimension === 'TICKER' && accountGuidance?.hasTaxableSellWarning && (
+                                                                            {dimension !== 'CATEGORY' && accountGuidance?.hasTaxableSellWarning && (
                                                                                 <span className={styles.taxWarningTag}>
                                                                                     <MdWarningAmber size={13} aria-hidden="true" />
                                                                                     Taxable Sale — Capital Gains May Apply
                                                                                 </span>
                                                                             )}
 
-                                                                            {dimension === 'TICKER' && accountGuidance?.hasContributionCapSpill && (
+                                                                            {dimension !== 'CATEGORY' && accountGuidance?.hasContributionCapSpill && (
                                                                                 <span className={styles.capSpillTag}>
                                                                                     <MdWarningAmber size={13} aria-hidden="true" />
                                                                                     {accountGuidance.hitCapAccounts?.length
@@ -1443,7 +1854,7 @@ export default function RebalancerPage() {
                                                                     </td>
                                                                 </tr>
 
-                                                                {isExpanded && dimension === 'TICKER' && accountGuidance && accountGuidance.allocations.length > 0 && (
+                                                                {isExpanded && dimension !== 'CATEGORY' && accountGuidance && accountGuidance.allocations.length > 0 && (
                                                                     <tr className={styles.detailRow}>
                                                                         <td colSpan={8}>
                                                                             <div className={styles.detailBox}>

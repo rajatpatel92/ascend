@@ -1604,3 +1604,136 @@
         grid-template-columns: 1fr;
     }
 }
+
+/* Settings Overhaul: Directory Tiles & Tabbed Sub-Navigation */
+.settingsDirectoryGrid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.85rem;
+}
+
+.directoryTile {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    padding: 1rem 1.1rem;
+    border-radius: 0.75rem;
+    border: 1px solid var(--card-border);
+    background: var(--background);
+    text-decoration: none;
+    color: var(--text-primary);
+    transition: border-color 0.16s ease, transform 0.16s ease, background-color 0.16s ease;
+    min-width: 0;
+}
+
+.directoryTile:hover {
+    border-color: var(--primary);
+    background: var(--hover-bg);
+    transform: translateY(-1px);
+}
+
+.directoryTileTop {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+}
+
+.directoryGroupTag {
+    font-size: 0.68rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--primary-text);
+}
+
+.directoryArrow {
+    color: var(--text-tertiary);
+    transition: transform 0.15s ease, color 0.15s ease;
+}
+
+.directoryTile:hover .directoryArrow {
+    transform: translateX(2px);
+    color: var(--primary-text);
+}
+
+.directoryTitle {
+    font-size: 0.95rem;
+    font-weight: 700;
+    color: var(--text-primary);
+}
+
+.directoryDesc {
+    font-size: 0.78rem;
+    color: var(--text-secondary);
+    line-height: 1.4;
+}
+
+.subTabBar {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.3rem;
+    border-radius: 0.75rem;
+    border: 1px solid var(--card-border);
+    background: var(--card-bg);
+    width: fit-content;
+    max-width: 100%;
+    overflow-x: auto;
+    white-space: nowrap;
+}
+
+.subTabBtn {
+    min-height: 36px;
+    padding: 0.4rem 0.95rem;
+    border-radius: 0.55rem;
+    border: none;
+    background: transparent;
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    transition: background-color 0.15s ease, color 0.15s ease;
+    flex-shrink: 0;
+}
+
+.subTabBtn:hover {
+    color: var(--text-primary);
+    background: var(--hover-bg);
+}
+
+.subTabBtnActive {
+    background: var(--primary);
+    color: var(--on-primary, #ffffff);
+}
+
+.subTabBtnActive:hover {
+    background: var(--primary);
+    color: var(--on-primary, #ffffff);
+}
+
+.issuerBadgeGrid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+}
+
+@media (max-width: 1024px) {
+    .settingsDirectoryGrid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 640px) {
+    .settingsDirectoryGrid {
+        grid-template-columns: 1fr;
+    }
+
+    .subTabBar {
+        width: 100%;
+    }
+}

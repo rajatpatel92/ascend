@@ -1,17 +1,29 @@
 'use client';
 
 import Link from 'next/link';
+import { useSession } from 'next-auth/react';
 import styles from './page.module.css';
 import { useTheme } from '@/context/ThemeContext';
 import { useDate, type DateFormat } from '@/context/DateContext';
 import { useCurrency } from '@/context/CurrencyContext';
 import { SUPPORTED_CURRENCIES } from '@/lib/currencies';
 import { getAppVersionInfo } from '@/lib/app-version';
-import { MdDarkMode, MdLightMode, MdPalette, MdSettingsBrightness } from 'react-icons/md';
+import { getVisibleSettingsSections } from '@/lib/settings-nav';
+import {
+    MdArrowForward,
+    MdDarkMode,
+    MdLightMode,
+    MdPalette,
+    MdSettingsBrightness,
+} from 'react-icons/md';
 
-import BenchmarkSettings from '@/components/settings/BenchmarkSettings';
+interface SessionUser {
+    role?: string;
+}
 
 export default function SettingsHubPage() {
+    const { data: session } = useSession();
+    const role = (session?.user as SessionUser | undefined)?.role || 'VIEWER';
     const { theme, mode, resolvedThemeName, setMode } = useTheme();
     const { dateFormat, setDateFormat, formatDate } = useDate();
     const { currency, setCurrency, format } = useCurrency();
@@ -19,9 +31,10 @@ export default function SettingsHubPage() {
     const sampleDatePreview = formatDate(new Date());
     const sampleCurrencyPreview = format(12345.67);
     const appVersion = getAppVersionInfo();
+    const directoryItems = getVisibleSettingsSections(role).filter((s) => s.id !== 'general');
 
     return (
-        <div className={styles.generalGrid}>
+        <div className={styles.stack}>
             <section className={styles.rowListCard} aria-label="General preferences">
                 <div className={styles.rowListCardHeader}>
                     <div className={styles.cardTitleGroup}>
@@ -148,7 +161,28 @@ export default function SettingsHubPage() {
                 </div>
             </section>
 
-            <BenchmarkSettings />
+            <section className={styles.card} aria-label="Settings directory">
+                <div className={styles.cardHeader}>
+                    <div className={styles.cardTitleGroup}>
+                        <h2 className={styles.cardTitle}>Configuration Directory</h2>
+                        <p className={styles.cardSubheading}>
+                            Organized by Workspace, Portfolio &amp; Tax, and Administration for faster navigation.
+                        </p>
+                    </div>
+                </div>
+                <div className={styles.settingsDirectoryGrid}>
+                    {directoryItems.map((item) => (
+                        <Link key={item.id} href={item.href} className={styles.directoryTile}>
+                            <div className={styles.directoryTileTop}>
+                                <span className={styles.directoryGroupTag}>{item.groupLabel}</span>
+                                <MdArrowForward size={15} className={styles.directoryArrow} aria-hidden="true" />
+                            </div>
+                            <span className={styles.directoryTitle}>{item.name}</span>
+                            <span className={styles.directoryDesc}>{item.description}</span>
+                        </Link>
+                    ))}
+                </div>
+            </section>
         </div>
     );
 }

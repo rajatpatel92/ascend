@@ -47,7 +47,7 @@ import {
 
 const AMFI_SCHEME_OR_ISIN_QUERY_REGEX = /^(?:INF[A-Z0-9]{9}|\d{4,7}|\d{4,7}\.AMFI)$/i;
 const INDIAN_MF_QUERY_HINT_REGEX = /\b(uti|aditya|birla|absl|hdfc|sbi|icici|nippon|kotak|axis|mirae|parag|parikh|ppfas|mosl|dsp|motilal|oswal|quant|tata|canara|edelweiss|franklin|direct|idcw|mutual|fund|flexi|nifty|elss|midcap|smallcap|largecap)\b/i;
-const AMFI_SUPPORTED_ISSUER_HINT_REGEX = /\b(uti|aditya\s+birla|birla\s+sun\s+life|absl)\b/i;
+const AMFI_SUPPORTED_ISSUER_HINT_REGEX = /\b(uti|aditya\s+birla|birla\s+sun\s+life|absl|hdfc|icici(?:\s+pru(?:dential)?)?|sbi|nippon(?:\s+india)?|ppfas|parag\s+parikh)\b/i;
 
 function canonicalizeMarketSymbol(symbol: string): string {
     const amfiCode = extractAmfiSchemeCode(symbol);
@@ -256,7 +256,7 @@ export class Throttler {
                     this.publishStatus();
                     this.process();
                 }, this.delayMs);
-                if (typeof timer.unref === 'function') {
+                if (this.queue.length === 0 && typeof timer.unref === 'function') {
                     timer.unref();
                 }
             });
@@ -409,6 +409,11 @@ function mapCachedRowToMarketData(cached: any, includeHoldings = true): MarketDa
         dividendYield: cached.dividendYield || undefined,
         exDividendDate: cached.exDividendDate || undefined,
         estNextDividendAmount: cached.estNextDividendAmount || undefined,
+        expenseRatio:
+            typeof cached.expenseRatio === 'number' && Number.isFinite(cached.expenseRatio)
+                ? cached.expenseRatio
+                : null,
+        fundDomicile: typeof cached.fundDomicile === 'string' ? cached.fundDomicile : null,
     };
 }
 
@@ -516,6 +521,8 @@ export interface MarketData {
     dividendYield?: number;
     exDividendDate?: Date;
     estNextDividendAmount?: number;
+    expenseRatio?: number | null;
+    fundDomicile?: string | null;
     name?: string;
 }
 
@@ -716,6 +723,8 @@ export class MarketDataService {
                     dividendYield: true,
                     exDividendDate: true,
                     estNextDividendAmount: true,
+                    expenseRatio: true,
+                    fundDomicile: true,
                     marketTime: true,
                     lastUpdated: true,
                 },
@@ -1016,7 +1025,7 @@ export class MarketDataService {
                         try {
                             quoteSummary = await apiThrottler.add(() => yahooFinance.quoteSummary(
                                 fetchSymbol,
-                                { modules: ['price', 'summaryProfile', 'summaryDetail', 'topHoldings', 'calendarEvents', 'defaultKeyStatistics'] },
+                                { modules: ['price', 'summaryProfile', 'summaryDetail', 'topHoldings', 'calendarEvents', 'defaultKeyStatistics', 'fundProfile'] },
                                 { validateResult: false }
                             )) as any;
                         } catch (e: any) {
@@ -1054,6 +1063,7 @@ export class MarketDataService {
                     const holdings: any = quoteSummary?.topHoldings || {};
                     const calendar: any = quoteSummary?.calendarEvents || {};
                     const keyStats: any = quoteSummary?.defaultKeyStatistics || {};
+                    const fundProfile: any = quoteSummary?.fundProfile || {};
 
                     let dividendRate = firstPositive(
                         detail.dividendRate,
@@ -1253,6 +1263,32 @@ export class MarketDataService {
                         (!supportsMetadata || !shouldEstimateDividends(symbol, quoteType))
                     );
 
+                    const rawExpRatio =
+                        typeof fundProfile?.feesExpensesInvestment?.annualReportExpenseRatio === 'number'
+                            ? fundProfile.feesExpensesInvestment.annualReportExpenseRatio
+                            : typeof fundProfile?.feesExpensesInvestment?.netExpRatio === 'number'
+                              ? fundProfile.feesExpensesInvestment.netExpRatio
+                              : typeof detail?.annualReportExpenseRatio === 'number'
+                                ? detail.annualReportExpenseRatio
+                                : null;
+                    const normalizedExpenseRatio =
+                        rawExpRatio !== null && Number.isFinite(rawExpRatio) && rawExpRatio >= 0 && rawExpRatio <= 0.25
+                            ? rawExpRatio
+                            : cached?.expenseRatio ?? null;
+                    const upperSym = fetchSymbol.toUpperCase();
+                    const inferredDomicile =
+                        (typeof fundProfile?.domicile === 'string' && fundProfile.domicile.trim().length > 0
+                            ? fundProfile.domicile.trim().toUpperCase().slice(0, 8)
+                            : null) ??
+                        (upperSym.endsWith('.TO') || upperSym.endsWith('.V') || upperSym.endsWith('.NE') || upperSym.endsWith('.CN')
+                            ? 'CA'
+                            : upperSym.endsWith('.NS') || upperSym.endsWith('.BO') || upperSym.endsWith('.AMFI') || upperSym.endsWith('.ULIP')
+                              ? 'IN'
+                              : isFundLike
+                                ? 'US'
+                                : null);
+                    const resolvedFundDomicile = inferredDomicile ?? cached?.fundDomicile ?? null;
+
                     const updatePayload: Record<string, any> = {
                         price: data.price,
                         change: data.regularMarketChange,
@@ -1262,6 +1298,8 @@ export class MarketDataService {
                         dividendYield: data.dividendYield,
                         exDividendDate: data.exDividendDate,
                         estNextDividendAmount: data.estNextDividendAmount,
+                        ...(normalizedExpenseRatio !== null ? { expenseRatio: normalizedExpenseRatio } : {}),
+                        ...(resolvedFundDomicile ? { fundDomicile: resolvedFundDomicile } : {}),
                         marketTime: data.regularMarketTime,
                         lastUpdated: now,
                     };
@@ -1409,6 +1447,8 @@ export class MarketDataService {
                         dividendYield: true,
                         exDividendDate: true,
                         estNextDividendAmount: true,
+                        expenseRatio: true,
+                        fundDomicile: true,
                         marketTime: true,
                         lastUpdated: true,
                         history: true,

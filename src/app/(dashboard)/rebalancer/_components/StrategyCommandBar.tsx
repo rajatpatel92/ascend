@@ -10,12 +10,31 @@ import styles from '../page.module.css';
 const TOLERANCE_PRESETS = [0, 0.5, 1, 2, 5];
 const CASH_PRESETS = [500, 1000, 2500, 5000];
 
+export interface IdleCashAccountItem {
+    accountId: string;
+    accountName: string;
+    accountType: string;
+    platformName: string;
+    taxStatus: 'TAX_FREE' | 'TAX_DEFERRED' | 'TAXABLE';
+    cashDisplay: number;
+    nativeBalances: Record<string, number>;
+}
+
+const SCOPE_OPTIONS: ReadonlyArray<{ id: RebalanceDimension; label: string; title: string }> = [
+    { id: 'TICKER', label: 'Ticker', title: 'Rebalance individual ticker weights' },
+    { id: 'CATEGORY', label: 'Asset Type', title: 'Rebalance by asset class / investment type' },
+    { id: 'LOOKTHROUGH_GEO', label: 'Geo (X-Ray)', title: 'Look-through geographic rebalancing' },
+    { id: 'LOOKTHROUGH_SECTOR', label: 'Sector (X-Ray)', title: 'Look-through sector rebalancing' },
+    { id: 'UNDERLYING_ASSET_CLASS', label: 'Asset Class', title: 'Look-through Equity / Fixed Income / Cash rebalancing' },
+];
+
 interface StrategyCommandBarProps {
     rebalanceMode: RebalanceMode;
     onChangeMode: (mode: RebalanceMode) => void;
     newCash: number;
     onChangeNewCash: (amount: number) => void;
     idleCashDisplay?: number;
+    idleCashByAccount?: IdleCashAccountItem[];
     currency: string;
     dimension: RebalanceDimension;
     onChangeDimension: (dimension: RebalanceDimension) => void;
@@ -37,6 +56,7 @@ export default function StrategyCommandBar({
     newCash,
     onChangeNewCash,
     idleCashDisplay = 0,
+    idleCashByAccount = [],
     currency,
     dimension,
     onChangeDimension,
@@ -52,14 +72,34 @@ export default function StrategyCommandBar({
     formatCurrency
 }: StrategyCommandBarProps) {
     const [isExcludeOpen, setIsExcludeOpen] = useState(false);
+    const [isCashOpen, setIsCashOpen] = useState(false);
     const [cashDraft, setCashDraft] = useState<string>(String(newCash));
     const excludeContainerRef = useRef<HTMLDivElement>(null);
     const excludeBtnRef = useRef<HTMLButtonElement>(null);
     const excludeInputRef = useRef<HTMLInputElement>(null);
+    const cashContainerRef = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
         setCashDraft(String(newCash));
     }, [newCash]);
+
+    useEffect(() => {
+        if (!isCashOpen) return;
+        const handleOutside = (e: MouseEvent) => {
+            if (cashContainerRef.current && !cashContainerRef.current.contains(e.target as Node)) {
+                setIsCashOpen(false);
+            }
+        };
+        const handleEsc = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') setIsCashOpen(false);
+        };
+        document.addEventListener('mousedown', handleOutside);
+        document.addEventListener('keydown', handleEsc);
+        return () => {
+            document.removeEventListener('mousedown', handleOutside);
+            document.removeEventListener('keydown', handleEsc);
+        };
+    }, [isCashOpen]);
 
     useEffect(() => {
         if (!isExcludeOpen) return;
@@ -149,15 +189,68 @@ export default function StrategyCommandBar({
                     />
                     <div className={styles.cmdChipRow} role="group" aria-label="Quick cash presets">
                         {idleCashDisplay > 0.01 && (
-                            <button
-                                type="button"
-                                className={styles.cmdChip}
-                                aria-pressed={Math.abs(newCash - Math.round(idleCashDisplay * 100) / 100) < 0.01}
-                                onClick={() => onChangeNewCash(Math.round(idleCashDisplay * 100) / 100)}
-                                title="Fill with positive cash from CASH_TRACKED accounts"
-                            >
-                                Deploy Idle Account Cash ({formatCurrency(idleCashDisplay, { maximumFractionDigits: 2 })})
-                            </button>
+                            <div className={styles.cmdExcludeWrap} ref={cashContainerRef}>
+                                <button
+                                    type="button"
+                                    className={`${styles.cmdChip} ${styles.cmdExcludeBtnActive}`}
+                                    aria-expanded={isCashOpen}
+                                    onClick={() => {
+                                        onChangeNewCash(Math.round(idleCashDisplay * 100) / 100);
+                                        setIsCashOpen((prev) => !prev);
+                                    }}
+                                    title="Fill with positive cash from CASH_TRACKED accounts & inspect per-account breakdown"
+                                >
+                                    Using Tracked Idle Cash ({formatCurrency(idleCashDisplay, { maximumFractionDigits: 0 })})
+                                </button>
+                                {isCashOpen && idleCashByAccount.length > 0 && (
+                                    <div
+                                        role="dialog"
+                                        aria-label="Tracked idle cash breakdown by account"
+                                        className={styles.excludePopover}
+                                        style={{ minWidth: '280px' }}
+                                    >
+                                        <div className={styles.excludePopoverHeader}>
+                                            <span className={styles.cmdLabel}>Tracked Idle Cash ($0 Room)</span>
+                                            <button
+                                                type="button"
+                                                className={styles.iconDeleteBtn}
+                                                onClick={() => setIsCashOpen(false)}
+                                                aria-label="Close idle cash breakdown"
+                                            >
+                                                <MdClose size={16} aria-hidden="true" />
+                                            </button>
+                                        </div>
+                                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+                                            {idleCashByAccount.map((acc) => (
+                                                <div
+                                                    key={acc.accountId}
+                                                    style={{
+                                                        display: 'flex',
+                                                        justifyContent: 'space-between',
+                                                        alignItems: 'center',
+                                                        fontSize: '0.78rem',
+                                                        padding: '0.35rem 0.5rem',
+                                                        borderRadius: '6px',
+                                                        border: '1px solid var(--card-border)',
+                                                        background: 'var(--background)',
+                                                    }}
+                                                >
+                                                    <div>
+                                                        <strong>{acc.accountName}</strong> {acc.accountType}
+                                                        <div style={{ fontSize: '0.68rem', color: 'var(--text-secondary)' }}>
+                                                            {acc.platformName}
+                                                        </div>
+                                                    </div>
+                                                    <strong>{formatCurrency(acc.cashDisplay, { maximumFractionDigits: 2 })}</strong>
+                                                </div>
+                                            ))}
+                                        </div>
+                                        <p className={styles.fieldHint}>
+                                            Buys inside these accounts draw from already-deposited cash first and deduct $0 from annual contribution limits.
+                                        </p>
+                                    </div>
+                                )}
+                            </div>
                         )}
                         {CASH_PRESETS.map((amt) => (
                             <button
@@ -179,29 +272,22 @@ export default function StrategyCommandBar({
             {/* Scope / Dimension */}
             <div className={styles.cmdGroup}>
                 <span className={styles.cmdLabel}>Scope</span>
-                <div className={styles.cmdToggle} role="group" aria-label="Rebalance dimension">
-                    <button
-                        type="button"
-                        className={`${styles.cmdToggleBtn} ${styles.modeBtnGliding}`}
-                        aria-pressed={dimension === 'TICKER'}
-                        onClick={() => onChangeDimension('TICKER')}
-                    >
-                        {dimension === 'TICKER' && (
-                            <SlidingIndicator layoutId="rebalancer-dimension-toggle" className={styles.modePillBg} />
-                        )}
-                        <span className={styles.pillLabel}>Ticker</span>
-                    </button>
-                    <button
-                        type="button"
-                        className={`${styles.cmdToggleBtn} ${styles.modeBtnGliding}`}
-                        aria-pressed={dimension === 'CATEGORY'}
-                        onClick={() => onChangeDimension('CATEGORY')}
-                    >
-                        {dimension === 'CATEGORY' && (
-                            <SlidingIndicator layoutId="rebalancer-dimension-toggle" className={styles.modePillBg} />
-                        )}
-                        <span className={styles.pillLabel}>Asset Type</span>
-                    </button>
+                <div className={styles.cmdToggle} role="group" aria-label="Rebalance dimension" style={{ flexWrap: 'wrap' }}>
+                    {SCOPE_OPTIONS.map((opt) => (
+                        <button
+                            key={opt.id}
+                            type="button"
+                            className={`${styles.cmdToggleBtn} ${styles.modeBtnGliding}`}
+                            aria-pressed={dimension === opt.id}
+                            title={opt.title}
+                            onClick={() => onChangeDimension(opt.id)}
+                        >
+                            {dimension === opt.id && (
+                                <SlidingIndicator layoutId="rebalancer-dimension-toggle" className={styles.modePillBg} />
+                            )}
+                            <span className={styles.pillLabel}>{opt.label}</span>
+                        </button>
+                    ))}
                 </div>
             </div>
 

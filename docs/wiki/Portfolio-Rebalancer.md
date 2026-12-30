@@ -81,3 +81,12 @@ For target-date or age-based allocation policies (such as shifting `-1.0%` per y
 
 * **Filter by Investment Types & Account Types**: Rebalance inside a single tax wrapper (e.g., `TFSA` + `RRSP`) or asset class without affecting other accounts.
 * **Exclude Symbols**: Exclude concentrated legacy positions or cash equivalents from target calculations (can be toggled directly per row or saved with a profile under `rebalancer_exclude_symbols`).
+
+---
+
+## 🧠 7. Wave 2 Enhancements (`W2.1` & `W2.2`)
+
+* **Look-Through Target Scopes (`LOOKTHROUGH_GEO`, `LOOKTHROUGH_SECTOR`, `UNDERLYING_ASSET_CLASS`)**: Implemented in `src/lib/look-through-rebalancer.ts` using deterministic projected coordinate descent to align ETF + stock portfolios to underlying geographic, GICS sector, or equity/bond/cash sleeves using candidate execution tickers, isolating unattributed funds explicitly.
+* **Single-Stock Concentration Guard**: Per-profile `concentrationCapEnabled` and `maxSingleStockPercent` (`2–50%`) detect combined direct + indirect ETF exposures (preserving dual-class shares separately), render breach banners, cap offending `BUY` trades, and allow per-row overrides.
+* **Tracked Idle-Cash Attribution (`INTERNAL_CASH`)**: `GET /api/rebalancer` emits `idleCashByAccount` so `BUY_ONLY` deployments from already-funded `CASH_TRACKED` accounts receive an **`INTERNAL_CASH`** badge and deduct **`$0`** from annual contribution room.
+* **30-Day Superficial / Wash-Sale Shield**: Queries active cooldowns from `/api/analytics/tax-alpha`, tags affected `BUY` tickets with a **`30-Day Shield`** badge, and provides a 1-click **`Swap to Proxy`** preview using user-customizable `TaxProxyPair` mappings.

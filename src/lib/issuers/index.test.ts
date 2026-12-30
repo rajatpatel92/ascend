@@ -144,10 +144,26 @@ describe('REGISTERED_ISSUER_ADAPTERS multi-issuer integration', () => {
         resetAbslCacheForTests();
     });
 
-    test('exports all seven issuer adapters and dispatches Vanguard, BMO, TD, CIBC, UTI, and ABSL into look-through and world map', async () => {
+    test('exports all fifteen issuer adapters and dispatches Vanguard, BMO, TD, CIBC, UTI, and ABSL into look-through and world map', async () => {
         assert.deepStrictEqual(
             REGISTERED_ISSUER_ADAPTERS.map((a) => a.id),
-            ['ishares', 'vanguard', 'bmo', 'td', 'cibc', 'uti', 'absl']
+            [
+                'ishares',
+                'vanguard',
+                'bmo',
+                'td',
+                'cibc',
+                'uti',
+                'absl',
+                'spdr',
+                'invesco',
+                'schwab',
+                'hdfc',
+                'icici',
+                'sbi',
+                'nippon',
+                'ppfas',
+            ]
         );
 
         const mockZea = buildMinimalXlsx([

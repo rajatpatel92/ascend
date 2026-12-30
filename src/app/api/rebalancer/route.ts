@@ -51,7 +51,7 @@ interface ActivityWithRelations {
     date: Date;
     meta?: unknown;
     accountId: string | null;
-    investment: { symbol: string; type: string; currencyCode?: string; currency?: string } | null;
+    investment: { symbol: string; name?: string | null; type: string; currencyCode?: string; currency?: string } | null;
     account: {
         id?: string;
         name: string;
@@ -210,6 +210,7 @@ export async function GET(request: NextRequest) {
                 investment: {
                     select: {
                         symbol: true,
+                        name: true,
                         type: true,
                         currencyCode: true
                     }
@@ -325,7 +326,7 @@ export async function GET(request: NextRequest) {
                         id: a.accountId,
                         name: a.account.name,
                         type: a.account.type,
-                        currency: (a.account.currency || 'USD').toUpperCase(),
+                        currency: (a.account.currency || targetCurrency).toUpperCase(),
                         isActive: a.account.isActive !== false,
                         platform: a.platform ?? null,
                         ownerships: a.account.ownerships ?? null,
@@ -353,8 +354,9 @@ export async function GET(request: NextRequest) {
 
         const holdings = PortfolioAnalytics.computeHoldingsState(activities as never);
 
-        // Compute per-account holdings breakdown & symbol -> investmentType map chronologically
+        // Compute per-account holdings breakdown & symbol -> investmentType/name maps chronologically
         const symbolTypeMap = new Map<string, string>();
+        const symbolNameMap = new Map<string, string>();
         const perAccountMap = new Map<string, Map<string, {
             accountId: string | null;
             accountName: string;
@@ -369,6 +371,9 @@ export async function GET(request: NextRequest) {
             const sym = a.investment.symbol;
             if (a.investment.type && !symbolTypeMap.has(sym)) {
                 symbolTypeMap.set(sym, a.investment.type);
+            }
+            if (a.investment.name && !symbolNameMap.has(sym)) {
+                symbolNameMap.set(sym, a.investment.name);
             }
 
             let symAccounts = perAccountMap.get(sym);
@@ -436,14 +441,17 @@ export async function GET(request: NextRequest) {
             }
         }
 
-        // Fill investment types for target-only symbols not currently in filtered activities
-        const missingTypeSymbols = targets.map(t => t.symbol).filter(s => !symbolTypeMap.has(s));
+        // Fill investment types & names for target-only symbols not currently in filtered activities
+        const missingTypeSymbols = targets.map(t => t.symbol).filter(s => !symbolTypeMap.has(s) || !symbolNameMap.has(s));
         if (missingTypeSymbols.length > 0 && prisma.investment?.findMany) {
             const invRecords = await prisma.investment.findMany({
                 where: { symbol: { in: missingTypeSymbols } },
-                select: { symbol: true, type: true }
+                select: { symbol: true, name: true, type: true }
             });
-            invRecords.forEach(inv => symbolTypeMap.set(inv.symbol, inv.type));
+            invRecords.forEach(inv => {
+                if (inv.type && !symbolTypeMap.has(inv.symbol)) symbolTypeMap.set(inv.symbol, inv.type);
+                if (inv.name && !symbolNameMap.has(inv.symbol)) symbolNameMap.set(inv.symbol, inv.name);
+            });
         }
 
         // 3. Fetch Prices & FX Rates (including currencies from accounts, account types, and activities)
@@ -458,9 +466,31 @@ export async function GET(request: NextRequest) {
         const prices = await Promise.all(allSymbols.map(async sym => {
             try {
                 const marketData = await MarketDataService.getPrice(sym, { includeHoldings: false });
-                return { symbol: sym, price: marketData?.price || 0, currency: (marketData?.currency || 'USD').toUpperCase() };
+                return {
+                    symbol: sym,
+                    resolvedSymbol: marketData?.symbol || sym,
+                    price: marketData?.price || 0,
+                    currency: (marketData?.currency || 'USD').toUpperCase(),
+                    sector: marketData?.sector ?? null,
+                    country: marketData?.country ?? null,
+                    sectorAllocations: marketData?.sectorAllocations ?? null,
+                    countryAllocations: marketData?.countryAllocations ?? null,
+                    expenseRatio: typeof marketData?.expenseRatio === 'number' ? marketData.expenseRatio : null,
+                    fundDomicile: marketData?.fundDomicile ?? null,
+                };
             } catch {
-                return { symbol: sym, price: 0, currency: 'USD' };
+                return {
+                    symbol: sym,
+                    resolvedSymbol: sym,
+                    price: 0,
+                    currency: 'USD',
+                    sector: null,
+                    country: null,
+                    sectorAllocations: null,
+                    countryAllocations: null,
+                    expenseRatio: null,
+                    fundDomicile: null,
+                };
             }
         }));
 
@@ -566,12 +596,63 @@ export async function GET(request: NextRequest) {
 
             holdingDetails.push({
                 symbol: pd.symbol,
+                resolvedSymbol: pd.resolvedSymbol,
                 quantity: qty,
                 price: pd.price,
                 assetCurrency: pd.currency,
                 priceInTargetCurrency,
-                currentValue
+                currentValue,
+                sector: pd.sector,
+                country: pd.country,
+                sectorAllocations: pd.sectorAllocations,
+                countryAllocations: pd.countryAllocations,
+                expenseRatio: pd.expenseRatio,
+                fundDomicile: pd.fundDomicile,
             });
+        }
+
+        // Batch-fetch look-through & fee metadata in a single query (zero N+1)
+        const lookupSymbols = Array.from(
+            new Set(
+                [...allSymbols, ...prices.map((p) => p.resolvedSymbol)].filter(Boolean)
+            )
+        );
+        const metadataBySymbol = new Map<string, {
+            sector: string | null;
+            country: string | null;
+            sectorAllocations: unknown;
+            countryAllocations: unknown;
+            topHoldings: unknown;
+            expenseRatio: number | null;
+            fundDomicile: string | null;
+        }>();
+        if (lookupSymbols.length > 0 && typeof prisma.marketDataCache?.findMany === 'function') {
+            const metaRows = await prisma.marketDataCache.findMany({
+                where: { symbol: { in: lookupSymbols } },
+                select: {
+                    symbol: true,
+                    sector: true,
+                    country: true,
+                    sectorAllocations: true,
+                    countryAllocations: true,
+                    topHoldings: true,
+                    expenseRatio: true,
+                    fundDomicile: true,
+                },
+            });
+            for (const row of metaRows) {
+                const entry = {
+                    sector: row.sector ?? null,
+                    country: row.country ?? null,
+                    sectorAllocations: row.sectorAllocations ?? null,
+                    countryAllocations: row.countryAllocations ?? null,
+                    topHoldings: row.topHoldings ?? null,
+                    expenseRatio: typeof row.expenseRatio === 'number' ? row.expenseRatio : null,
+                    fundDomicile: row.fundDomicile ?? null,
+                };
+                metadataBySymbol.set(row.symbol, entry);
+                metadataBySymbol.set(row.symbol.toUpperCase(), entry);
+            }
         }
 
         // 4. Calculate Drift & Account Breakdown (with DB-resolved taxStatus)
@@ -620,8 +701,22 @@ export async function GET(request: NextRequest) {
                     .sort((a, b) => b.value - a.value)
                 : [];
 
+            const meta =
+                metadataBySymbol.get(h.resolvedSymbol) ??
+                metadataBySymbol.get(h.symbol) ??
+                metadataBySymbol.get(h.symbol.toUpperCase());
+            const hasNonEmptyAlloc = (val: unknown): boolean =>
+                Array.isArray(val) ? val.length > 0 : Boolean(val && typeof val === 'object' && Object.keys(val as Record<string, unknown>).length > 0);
+            const sectorAllocations = hasNonEmptyAlloc(h.sectorAllocations)
+                ? h.sectorAllocations
+                : (meta?.sectorAllocations ?? null);
+            const countryAllocations = hasNonEmptyAlloc(h.countryAllocations)
+                ? h.countryAllocations
+                : (meta?.countryAllocations ?? null);
+
             return {
                 symbol: h.symbol,
+                name: symbolNameMap.get(h.symbol) ?? null,
                 investmentType: symbolTypeMap.get(h.symbol) || 'Uncategorized',
                 currentPercent,
                 targetPercent,
@@ -637,7 +732,14 @@ export async function GET(request: NextRequest) {
                 assetPrice: h.price,
                 assetCurrency: h.assetCurrency,
                 priceInTargetCurrency,
-                accounts
+                accounts,
+                sector: h.sector ?? meta?.sector ?? null,
+                country: h.country ?? meta?.country ?? null,
+                sectorAllocations,
+                countryAllocations,
+                topHoldings: meta?.topHoldings ?? null,
+                expenseRatio: h.expenseRatio ?? meta?.expenseRatio ?? null,
+                fundDomicile: h.fundDomicile ?? meta?.fundDomicile ?? null,
             };
         });
 
@@ -680,6 +782,33 @@ export async function GET(request: NextRequest) {
             (amount, fromCur) => convertCurrency(amount, fromCur, normalizedTargetCurrency)
         );
 
+        const idleCashByAccount = eligibleAccountsPayload
+            .map((acc) => {
+                const entry = cashMap.get(acc.id);
+                if (!entry || !entry.tracked) return null;
+                const nativeBalances: Record<string, number> = {};
+                let cashDisplay = 0;
+                for (const [cur, amt] of Object.entries(entry.balancesByCurrency)) {
+                    const num = Number(amt) || 0;
+                    if (Math.abs(num) > 0.0001) {
+                        nativeBalances[cur.toUpperCase()] = Math.round(num * 100) / 100;
+                        cashDisplay += convertCurrency(num, cur, normalizedTargetCurrency);
+                    }
+                }
+                if (cashDisplay <= 0.01) return null;
+                return {
+                    accountId: acc.id,
+                    accountName: acc.name,
+                    accountType: acc.type,
+                    platformName: acc.platformName,
+                    taxStatus: acc.taxStatus,
+                    cashDisplay: Math.round(cashDisplay * 100) / 100,
+                    nativeBalances,
+                };
+            })
+            .filter((item): item is NonNullable<typeof item> => item !== null)
+            .sort((a, b) => b.cashDisplay - a.cashDisplay);
+
         return NextResponse.json({
             totalValue,
             currency: normalizedTargetCurrency,
@@ -688,6 +817,7 @@ export async function GET(request: NextRequest) {
             eligibleAccounts: eligibleAccountsPayload,
             contributionRoom,
             cashSummary,
+            idleCashByAccount,
             fxWarnings
         });
     } catch (error: unknown) {

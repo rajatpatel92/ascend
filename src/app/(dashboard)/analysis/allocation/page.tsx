@@ -32,7 +32,7 @@ import {
 } from '@/lib/holdings-look-through';
 import type { UnderlyingHoldingEntry } from '@/lib/issuers/types';
 import { buildHoldingsScope } from '@/lib/allocation-scope';
-import { PieChart, Globe, Layers, Landmark, Wallet, Building2 } from 'lucide-react';
+import { PieChart, Globe, Layers, Landmark, Wallet, Building2, Scale } from 'lucide-react';
 
 const WorldAllocationMap = dynamic(() => import('@/components/WorldAllocationMap'), {
     ssr: false,
@@ -48,6 +48,15 @@ const PortfolioHoldingsXRay = dynamic(() => import('@/components/PortfolioHoldin
     loading: () => (
         <div className={styles.tabLoadingFallback} role="status" aria-label="Loading holdings X-Ray">
             <Skeleton variant="rect" width="100%" height={280} />
+        </div>
+    ),
+});
+
+const EtfOverlapFeesTab = dynamic(() => import('@/components/EtfOverlapFeesTab'), {
+    ssr: false,
+    loading: () => (
+        <div className={styles.tabLoadingFallback} role="status" aria-label="Loading ETF overlap and fee analysis">
+            <Skeleton variant="rect" width="100%" height={320} />
         </div>
     ),
 });
@@ -74,7 +83,7 @@ interface PortfolioSummary {
     syncStatus?: SyncStatusInfo;
 }
 
-type ActiveDimension = 'sector' | 'country' | 'holdings' | 'type' | 'accountType' | 'account';
+type ActiveDimension = 'sector' | 'country' | 'holdings' | 'overlap' | 'type' | 'accountType' | 'account';
 
 interface InteractiveFilters {
     investmentType: string | null;
@@ -187,6 +196,16 @@ const DIMENSIONS: ReadonlyArray<{
         itemLabel: { singular: 'Holding', plural: 'Holdings' },
         filterKey: 'stockKey',
         icon: Building2
+    },
+    {
+        id: 'overlap',
+        label: 'Overlap & Fees',
+        title: 'ETF Overlap & Fees',
+        subtitle: 'Pairwise fund holdings overlap heatmap, blended portfolio MER, and 10-year fee drag.',
+        badgeText: 'Fee Consolidator',
+        itemLabel: { singular: 'Fund', plural: 'Funds' },
+        filterKey: 'investmentType',
+        icon: Scale
     },
     {
         id: 'type',
@@ -414,7 +433,7 @@ export default function AnalysisPage() {
     }, [summary, fundSymbols, holdingsReloadSalt]);
 
     const needsHoldingsLookThrough =
-        activeDimension === 'holdings' || Boolean(interactiveFilters.stockKey);
+        activeDimension === 'holdings' || activeDimension === 'overlap' || Boolean(interactiveFilters.stockKey);
 
     useEffect(() => {
         if (!holdingsCacheKey || fundSymbols.length === 0) return;
@@ -851,7 +870,7 @@ export default function AnalysisPage() {
     const holdingsScope = useMemo(
         () =>
             buildHoldingsScope({
-                activeDimension,
+                activeDimension: activeDimension === 'overlap' ? 'holdings' : activeDimension,
                 filters: interactiveFilters,
                 filteredConstituents: finalConstituents,
                 totalPortfolioValue: chartAllocations.totalValue,
@@ -899,6 +918,7 @@ export default function AnalysisPage() {
         sector: chartAllocations.allocationBySector,
         country: chartAllocations.allocationByCountry,
         holdings: [],
+        overlap: [],
         type: chartAllocations.allocationByType,
         accountType: chartAllocations.allocationByAccountType,
         account: chartAllocations.allocationByAccount
@@ -1072,6 +1092,16 @@ export default function AnalysisPage() {
                                     format={format}
                                 />
                             )
+                        ) : activeDimension === 'overlap' ? (
+                            <EtfOverlapFeesTab
+                                constituents={finalConstituents}
+                                holdingsBySymbol={holdingsBySymbol || {}}
+                                isLoadingHoldings={isLoadingHoldings}
+                                onMerUpdated={() => {
+                                    ClientCache.clearPortfolioCaches();
+                                    setSyncTick((t) => t + 1);
+                                }}
+                            />
                         ) : (
                             <AllocationChart
                                 key={activeDimension}

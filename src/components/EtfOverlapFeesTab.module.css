@@ -1,0 +1,399 @@
+.wrapper {
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+    width: 100%;
+    min-width: 0;
+}
+
+.kpiGrid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.9rem;
+}
+
+.kpiCard {
+    background: var(--card-bg);
+    border: 1px solid var(--card-border);
+    border-radius: var(--radius-card, 14px);
+    padding: 1rem 1.15rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+    min-width: 0;
+}
+
+.kpiLabelRow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.4rem;
+    font-size: 0.72rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-secondary);
+}
+
+.kpiValue {
+    font-size: 1.45rem;
+    font-weight: 700;
+    color: var(--text-primary);
+    font-variant-numeric: tabular-nums;
+}
+
+.kpiSub {
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+    line-height: 1.35;
+}
+
+.returnPillRow {
+    display: inline-flex;
+    gap: 0.25rem;
+    align-items: center;
+}
+
+.returnPill {
+    font: inherit;
+    font-size: 0.68rem;
+    font-weight: 600;
+    padding: 0.14rem 0.42rem;
+    border-radius: 999px;
+    border: 1px solid var(--card-border);
+    background: transparent;
+    color: var(--text-secondary);
+    cursor: pointer;
+}
+
+.returnPillActive {
+    background: var(--primary);
+    border-color: var(--primary);
+    color: var(--on-primary, #fff);
+}
+
+.card {
+    background: var(--card-bg);
+    border: 1px solid var(--card-border);
+    border-radius: var(--radius-card, 14px);
+    padding: 1.15rem 1.25rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.9rem;
+    min-width: 0;
+}
+
+.cardHeader {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+}
+
+.cardTitle {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 700;
+    color: var(--text-primary);
+}
+
+.cardSub {
+    margin: 0.15rem 0 0;
+    font-size: 0.8rem;
+    color: var(--text-secondary);
+    line-height: 1.4;
+}
+
+.hintGrid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 0.75rem;
+}
+
+.hintCard {
+    border: 1px solid rgba(245, 158, 11, 0.35);
+    background: rgba(245, 158, 11, 0.08);
+    border-radius: 10px;
+    padding: 0.85rem 0.95rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+}
+
+.hintTitle {
+    font-size: 0.85rem;
+    font-weight: 700;
+    color: var(--text-primary);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.4rem;
+}
+
+.hintSavings {
+    font-size: 0.75rem;
+    font-weight: 700;
+    color: #059669;
+}
+
+:global([data-theme='dark']) .hintSavings {
+    color: #34d399;
+}
+
+.hintBody {
+    font-size: 0.76rem;
+    color: var(--text-secondary);
+    line-height: 1.4;
+}
+
+.matrixLayout {
+    display: grid;
+    grid-template-columns: minmax(0, 1.4fr) minmax(260px, 1fr);
+    gap: 1rem;
+    align-items: start;
+}
+
+.tableWrap {
+    overflow-x: auto;
+    width: 100%;
+}
+
+.matrixTable {
+    border-collapse: separate;
+    border-spacing: 4px;
+    width: max-content;
+    min-width: 100%;
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.matrixTh {
+    padding: 0.35rem 0.5rem;
+    font-weight: 700;
+    color: var(--text-secondary);
+    text-align: center;
+    white-space: nowrap;
+}
+
+.matrixRowHeader {
+    padding: 0.35rem 0.6rem;
+    font-weight: 700;
+    color: var(--text-primary);
+    text-align: left;
+    white-space: nowrap;
+}
+
+.matrixCellBtn {
+    width: 100%;
+    min-width: 58px;
+    min-height: 40px;
+    padding: 0.35rem 0.45rem;
+    border-radius: 8px;
+    border: 1px solid transparent;
+    font: inherit;
+    font-weight: 700;
+    font-size: 0.75rem;
+    cursor: pointer;
+    transition: transform 0.12s ease, border-color 0.12s ease;
+    color: var(--text-primary);
+}
+
+.matrixCellBtn:hover:not(:disabled) {
+    transform: translateY(-1px);
+    border-color: var(--primary);
+}
+
+.matrixCellBtn:disabled {
+    cursor: default;
+    opacity: 0.6;
+}
+
+.matrixCellSelected {
+    border-color: var(--primary) !important;
+    box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.25);
+}
+
+.inspectorPanel {
+    background: var(--background);
+    border: 1px solid var(--card-border);
+    border-radius: 10px;
+    padding: 0.9rem 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+}
+
+.inspectorTitle {
+    font-size: 0.9rem;
+    font-weight: 700;
+    color: var(--text-primary);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+}
+
+.sharedList {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    max-height: 240px;
+    overflow-y: auto;
+}
+
+.sharedRow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    font-size: 0.76rem;
+    padding: 0.35rem 0.5rem;
+    border-radius: 6px;
+    background: var(--card-bg);
+    border: 1px solid var(--card-border);
+    font-variant-numeric: tabular-nums;
+}
+
+.auditTable {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.8rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.auditTable th {
+    text-align: left;
+    font-size: 0.7rem;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-secondary);
+    padding: 0.55rem 0.65rem;
+    border-bottom: 1px solid var(--card-border);
+    white-space: nowrap;
+}
+
+.auditTable td {
+    padding: 0.6rem 0.65rem;
+    border-bottom: 1px solid var(--card-border);
+    color: var(--text-primary);
+    vertical-align: middle;
+}
+
+.numRight {
+    text-align: right !important;
+}
+
+.badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.14rem 0.48rem;
+    border-radius: 999px;
+    font-size: 0.68rem;
+    font-weight: 700;
+    border: 1px solid var(--card-border);
+    color: var(--text-secondary);
+}
+
+.badgeOverride {
+    background: rgba(99, 102, 241, 0.12);
+    border-color: rgba(99, 102, 241, 0.3);
+    color: var(--primary-text);
+}
+
+.badgeAuto {
+    background: rgba(16, 185, 129, 0.1);
+    border-color: rgba(16, 185, 129, 0.3);
+    color: #047857;
+}
+
+:global([data-theme='dark']) .badgeAuto {
+    color: #34d399;
+}
+
+.inlineEditBtn {
+    font: inherit;
+    font-size: 0.72rem;
+    font-weight: 600;
+    padding: 0.22rem 0.55rem;
+    border-radius: 6px;
+    border: 1px solid var(--card-border);
+    background: var(--background);
+    color: var(--text-primary);
+    cursor: pointer;
+}
+
+.inlineEditBtn:hover {
+    border-color: var(--primary);
+}
+
+.merEditRow {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+}
+
+.merInput {
+    width: 68px;
+    padding: 0.2rem 0.4rem;
+    border-radius: 6px;
+    border: 1px solid var(--primary);
+    background: var(--input-bg);
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 0.76rem;
+    text-align: right;
+}
+
+.saveSmallBtn {
+    font: inherit;
+    font-size: 0.7rem;
+    font-weight: 700;
+    padding: 0.22rem 0.5rem;
+    border-radius: 6px;
+    border: none;
+    background: var(--primary);
+    color: var(--on-primary, #fff);
+    cursor: pointer;
+}
+
+.emptyState {
+    padding: 1.5rem;
+    text-align: center;
+    color: var(--text-secondary);
+    font-size: 0.85rem;
+    border: 1px dashed var(--card-border);
+    border-radius: 10px;
+}
+
+.errorBanner {
+    padding: 0.65rem 0.85rem;
+    border-radius: 8px;
+    background: rgba(239, 68, 68, 0.12);
+    border: 1px solid rgba(239, 68, 68, 0.3);
+    color: #b91c1c;
+    font-size: 0.8rem;
+}
+
+:global([data-theme='dark']) .errorBanner {
+    color: #f87171;
+}
+
+@media (max-width: 1024px) {
+    .kpiGrid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .matrixLayout {
+        grid-template-columns: 1fr;
+    }
+}
+
+@media (max-width: 560px) {
+    .kpiGrid {
+        grid-template-columns: 1fr;
+    }
+}

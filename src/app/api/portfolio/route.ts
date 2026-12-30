@@ -85,6 +85,7 @@ export async function GET(request: NextRequest) {
         const accountOwnerWhere = buildAccountOwnerWhere(scope);
         const prismaAnyInit = prisma as unknown as {
             accountType?: { findMany?: () => Promise<Array<{ name: string; currency?: string; taxStatus?: string | null }>> };
+            systemSetting?: { findUnique?: (args: { where: { key: string }; select: { value: true } }) => Promise<{ value: string } | null> };
             account?: {
                 findMany?: (args: unknown) => Promise<
                     Array<
@@ -97,7 +98,7 @@ export async function GET(request: NextRequest) {
                 >;
             };
         };
-        const [rawAllActivities, activityTypes, users, configuredAccountTypes, rawAllAccounts] = await Promise.all([
+        const [rawAllActivities, activityTypes, users, configuredAccountTypes, rawAllAccounts, merOverrideSetting] = await Promise.all([
             prisma.activity.findMany({
                 ...(activityOwnerWhere ? { where: activityOwnerWhere as any } : {}),
                 include: {
@@ -129,7 +130,34 @@ export async function GET(request: NextRequest) {
                       },
                   })
                 : Promise.resolve([]),
+            typeof prismaAnyInit.systemSetting?.findUnique === 'function'
+                ? prismaAnyInit.systemSetting.findUnique({
+                      where: { key: 'mer_overrides_v1' },
+                      select: { value: true },
+                  }).catch(() => null)
+                : Promise.resolve(null),
         ]);
+        const merOverridesMap: Record<string, number> = {};
+        if (merOverrideSetting?.value) {
+            try {
+                const parsed = JSON.parse(merOverrideSetting.value);
+                if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                    for (const [k, v] of Object.entries(parsed)) {
+                        const sym = k.trim().toUpperCase();
+                        const num = Number(v);
+                        if (sym && Number.isFinite(num) && num >= 0 && num <= 0.25) {
+                            merOverridesMap[sym] = num;
+                        }
+                    }
+                }
+            } catch {
+                // Ignore malformed setting JSON
+            }
+        }
+        const merKeyPart = Object.entries(merOverridesMap)
+            .sort(([a], [b]) => a.localeCompare(b))
+            .map(([k, v]) => `${k}:${v}`)
+            .join(',');
         const allActivities = filterActivitiesByOwnerScope(rawAllActivities, scope);
         const scopedCashAccounts = (Array.isArray(rawAllAccounts) ? rawAllAccounts : []).filter(
             (acc) =>
@@ -166,7 +194,7 @@ export async function GET(request: NextRequest) {
             return t > max ? t : max;
         }, 0);
 
-        const summaryCacheKey = `${scope.scopeKey}|${targetCurrency}|${investmentTypes.slice().sort().join(',')}|${accountTypes.slice().sort().join(',')}|${includeHoldings}|v${versions.marketDataVersion}_${versions.portfolioMutationVersion}|${allActivities.length}|${latestActTs}|${cashKeyPart}`;
+        const summaryCacheKey = `${scope.scopeKey}|${targetCurrency}|${investmentTypes.slice().sort().join(',')}|${accountTypes.slice().sort().join(',')}|${includeHoldings}|v${versions.marketDataVersion}_${versions.portfolioMutationVersion}|${allActivities.length}|${latestActTs}|${cashKeyPart}|${merKeyPart}`;
         if (hasBatchMarketLookup) {
             const cache = getPortfolioSummaryCache();
             const cachedEntry = cache.get(summaryCacheKey);
@@ -682,6 +710,19 @@ export async function GET(request: NextRequest) {
                         sectorAllocations: marketData?.sectorAllocations || null,
                         countryAllocations: marketData?.countryAllocations || null,
                         topHoldings: includeHoldings ? (marketData?.topHoldings || null) : undefined,
+                        expenseRatio:
+                            Object.prototype.hasOwnProperty.call(merOverridesMap, symbol.toUpperCase())
+                                ? merOverridesMap[symbol.toUpperCase()]
+                                : typeof marketData?.expenseRatio === 'number'
+                                  ? marketData.expenseRatio
+                                  : null,
+                        expenseRatioSource:
+                            Object.prototype.hasOwnProperty.call(merOverridesMap, symbol.toUpperCase())
+                                ? 'OVERRIDE'
+                                : typeof marketData?.expenseRatio === 'number'
+                                  ? 'AUTO'
+                                  : null,
+                        fundDomicile: marketData?.fundDomicile || null,
                         dayChange: {
                             absolute: dayChange,
                             percent: regularMarketChangePercent
