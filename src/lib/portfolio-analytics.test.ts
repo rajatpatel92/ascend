@@ -1257,6 +1257,59 @@ test('PortfolioAnalytics.calculateFlows & out-of-pocket principal', async (t) =>
             MarketDataService.getDailyHistory = originalGetDailyHistory;
         }
     });
+
+    await t.test('computes blended benchmark with multi-currency FX and forward-filled holiday dates', async () => {
+        const originalGetDailyHistory = MarketDataService.getDailyHistory;
+        const originalGetPrice = MarketDataService.getPrice;
+        const originalGetExchangeRate = MarketDataService.getExchangeRate;
+        try {
+            MarketDataService.getPrice = (async (sym: string) => {
+                if (sym === 'USDCAD=X') return { price: 1.4, currency: 'CAD' };
+                return null;
+            }) as unknown as typeof MarketDataService.getPrice;
+            MarketDataService.getExchangeRate = (async () => 1.4) as unknown as typeof MarketDataService.getExchangeRate;
+            MarketDataService.getDailyHistory = (async (sym: string) => {
+                if (sym === 'TESTP') return { '2026-01-02': 100, '2026-01-05': 105 };
+                if (sym === '^GSPC') return { '2026-01-02': 100, '2026-01-05': 110 }; // +10% USD
+                // Intentionally omit 2026-01-05? No, test holiday gap on 2026-01-03/04
+                if (sym === '^GSPTSE') return { '2026-01-02': 200, '2026-01-05': 240 }; // +20% CAD
+                if (sym === 'CAD=X') return { '2026-01-02': 1.4, '2026-01-05': 1.4 };
+                if (sym === 'USD=X') return { '2026-01-02': 0.7143, '2026-01-05': 0.7143 };
+                return {};
+            }) as unknown as typeof MarketDataService.getDailyHistory;
+
+            const activities = [
+                {
+                    type: 'BUY',
+                    quantity: 1,
+                    price: 100,
+                    fee: 0,
+                    date: new Date('2026-01-02T00:00:00.000Z'),
+                    accountId: 'acc-1',
+                    investment: { symbol: 'TESTP', currency: 'CAD' },
+                },
+            ] as unknown as Parameters<typeof PortfolioAnalytics.calculateComparisonHistory>[0];
+
+            const res = await PortfolioAnalytics.calculateComparisonHistory(
+                activities,
+                'BLEND:TEST',
+                new Date('2026-01-02T00:00:00.000Z'),
+                'CAD',
+                {
+                    benchmarkComponents: [
+                        { symbol: '^GSPC', weight: 50 },
+                        { symbol: '^GSPTSE', weight: 50 },
+                    ],
+                }
+            );
+            // 50% * +10% + 50% * +20% = +15%
+            assert.ok(Math.abs(res.summary.benchmarkReturn - 15) < 0.25, `Expected ~15%, got ${res.summary.benchmarkReturn}`);
+            assert.ok(res.endHoldingsBySymbol?.TESTP);
+            assert.equal(res.endHoldingsBySymbol?.TESTP.currency, 'CAD');
+        } finally {
+            MarketDataService.getDailyHistory = originalGetDailyHistory;
+            MarketDataService.getPrice = originalGetPrice;
+            MarketDataService.getExchangeRate = originalGetExchangeRate;
+        }
+    });
 });
-
-

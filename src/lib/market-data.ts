@@ -47,7 +47,7 @@ import {
 
 const AMFI_SCHEME_OR_ISIN_QUERY_REGEX = /^(?:INF[A-Z0-9]{9}|\d{4,7}|\d{4,7}\.AMFI)$/i;
 const INDIAN_MF_QUERY_HINT_REGEX = /\b(uti|aditya|birla|absl|hdfc|sbi|icici|nippon|kotak|axis|mirae|parag|parikh|ppfas|mosl|dsp|motilal|oswal|quant|tata|canara|edelweiss|franklin|direct|idcw|mutual|fund|flexi|nifty|elss|midcap|smallcap|largecap)\b/i;
-const AMFI_SUPPORTED_ISSUER_HINT_REGEX = /\b(uti|aditya\s+birla|birla\s+sun\s+life|absl)\b/i;
+const AMFI_SUPPORTED_ISSUER_HINT_REGEX = /\b(uti|aditya\s+birla|birla\s+sun\s+life|absl|hdfc|icici(?:\s+pru(?:dential)?)?|sbi|nippon(?:\s+india)?|ppfas|parag\s+parikh)\b/i;
 
 function canonicalizeMarketSymbol(symbol: string): string {
     const amfiCode = extractAmfiSchemeCode(symbol);

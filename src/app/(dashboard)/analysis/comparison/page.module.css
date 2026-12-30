@@ -991,3 +991,525 @@
         height: 290px;
     }
 }
+
+/* Wave 2.3: Risk-Free Rate Toolbar & Blend Button */
+.blendTriggerBtn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    height: 38px;
+    padding: 0 0.85rem;
+    border-radius: 0.625rem;
+    border: 1px solid var(--card-border);
+    background: var(--card-bg);
+    color: var(--text-primary);
+    font-size: 0.8125rem;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.blendTriggerBtn:hover {
+    background: var(--hover-bg);
+    border-color: var(--primary);
+}
+
+.riskToolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+}
+
+.riskToolbarTitle {
+    font-size: 0.8125rem;
+    font-weight: 700;
+    color: var(--text-secondary);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
+
+.rfControls {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+}
+
+.rfPill {
+    padding: 0.3rem 0.65rem;
+    border-radius: 9999px;
+    border: 1px solid var(--card-border);
+    background: var(--card-bg);
+    color: var(--text-secondary);
+    font-size: 0.75rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s ease;
+}
+
+.rfPill:hover {
+    color: var(--text-primary);
+    background: var(--hover-bg);
+}
+
+.rfPillActive {
+    border-color: var(--primary);
+    background: var(--primary-soft, rgba(16, 185, 129, 0.12));
+    color: var(--primary-text, var(--primary));
+}
+
+.rfCustomInput {
+    width: 68px;
+    height: 28px;
+    padding: 0 0.45rem;
+    border-radius: 0.45rem;
+    border: 1px solid var(--card-border);
+    background: var(--card-bg);
+    color: var(--text-primary);
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+}
+
+/* Tier 1.5: 6-Tile Institutional Risk Ribbon */
+.riskRibbon {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 0.75rem;
+}
+
+.riskTile {
+    background: var(--card-bg);
+    border: 1px solid var(--card-border);
+    border-radius: 0.875rem;
+    padding: 0.85rem 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+    min-width: 0;
+}
+
+.riskTileHead {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.4rem;
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+}
+
+.helpBtn {
+    width: 18px;
+    height: 18px;
+    border-radius: 9999px;
+    border: 1px solid var(--card-border);
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 0.68rem;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+.helpBtn:hover,
+.helpBtnActive {
+    border-color: var(--primary);
+    color: var(--primary-text, var(--primary));
+}
+
+.riskTileValue {
+    font-size: 1.2rem;
+    font-weight: 700;
+    color: var(--text-primary);
+    font-variant-numeric: tabular-nums;
+    line-height: 1.2;
+}
+
+.riskTileSub {
+    font-size: 0.72rem;
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+}
+
+.helpCallout {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.65rem 0.9rem;
+    border-radius: 0.625rem;
+    border: 1px solid var(--primary);
+    background: var(--card-bg);
+    color: var(--text-primary);
+    font-size: 0.8rem;
+    line-height: 1.45;
+}
+
+.helpDismissBtn {
+    border: none;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 0.75rem;
+    font-weight: 600;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+/* Underwater Drawdown Summary Strip */
+.drawdownSummaryStrip {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.65rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--card-border);
+}
+
+.drawdownSummaryCell {
+    background: var(--background, var(--hover-bg));
+    border: 1px solid var(--card-border);
+    border-radius: 0.625rem;
+    padding: 0.6rem 0.8rem;
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+}
+
+.drawdownSummaryCell strong {
+    color: var(--text-primary);
+    margin-left: 0.25rem;
+}
+
+/* Tier 3: Brinson-Fachler Return Attribution Card */
+.brinsonCard {
+    background: var(--card-bg);
+    border: 1px solid var(--card-border);
+    border-radius: 1.125rem;
+    padding: 1.35rem 1.5rem;
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    min-width: 0;
+    box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.04);
+}
+
+.brinsonHeader {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    padding-bottom: 0.85rem;
+    border-bottom: 1px solid var(--card-border);
+}
+
+.brinsonTitle {
+    font-size: 1.05rem;
+    font-weight: 700;
+    color: var(--text-primary);
+    margin: 0;
+}
+
+.brinsonSubtitle {
+    margin: 0.25rem 0 0;
+    font-size: 0.78rem;
+    color: var(--text-secondary);
+    line-height: 1.4;
+}
+
+.proxyCode {
+    display: inline-block;
+    padding: 0.08rem 0.4rem;
+    border-radius: 0.35rem;
+    border: 1px solid var(--card-border);
+    background: var(--hover-bg);
+    font-size: 0.74rem;
+    color: var(--text-primary);
+}
+
+.brinsonToggle {
+    display: inline-flex;
+    padding: 0.2rem;
+    border-radius: 0.6rem;
+    border: 1px solid var(--card-border);
+    background: var(--hover-bg);
+    gap: 0.15rem;
+}
+
+.brinsonToggleBtn {
+    border: none;
+    border-radius: 0.45rem;
+    background: transparent;
+    color: var(--text-secondary);
+    padding: 0.35rem 0.7rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.brinsonToggleBtnActive {
+    background: var(--card-bg);
+    color: var(--text-primary);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.plainEnglishDetails {
+    font-size: 0.78rem;
+    color: var(--text-secondary);
+}
+
+.plainEnglishDetails summary {
+    cursor: pointer;
+    font-weight: 600;
+    color: var(--text-secondary);
+    list-style: revert;
+    padding: 0.15rem 0;
+}
+
+.plainEnglishBody {
+    margin-top: 0.45rem;
+    padding: 0.7rem 0.9rem;
+    border-radius: 0.625rem;
+    border: 1px solid var(--card-border);
+    background: var(--hover-bg);
+    line-height: 1.5;
+}
+
+.waterfallGrid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.75rem;
+}
+
+.waterfallStep {
+    border: 1px solid var(--card-border);
+    border-radius: 0.75rem;
+    padding: 0.75rem 0.9rem;
+    background: var(--hover-bg);
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+}
+
+.waterfallStepTotal {
+    border-color: var(--primary);
+    background: var(--card-bg);
+}
+
+.waterfallLabel {
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+}
+
+.waterfallVal {
+    font-size: 1.15rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.waterfallMeta {
+    font-size: 0.72rem;
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+}
+
+.brinsonTableWrap {
+    overflow-x: auto;
+}
+
+.brinsonTable {
+    width: 100%;
+    border-collapse: collapse;
+    min-width: 700px;
+    font-size: 0.8125rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.brinsonTable th {
+    text-align: left;
+    padding: 0.6rem 0.7rem;
+    font-size: 0.7rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-secondary);
+    border-bottom: 1px solid var(--card-border);
+    background: var(--hover-bg);
+}
+
+.brinsonTable td {
+    padding: 0.6rem 0.7rem;
+    border-bottom: 1px solid var(--card-border);
+    color: var(--text-primary);
+}
+
+.sortThBtn {
+    border: none;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    cursor: pointer;
+    padding: 0;
+}
+
+.numCell {
+    text-align: right;
+}
+
+/* Custom Blended Benchmark Modal */
+.modalBackdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 80;
+    background: rgba(0, 0, 0, 0.5);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1rem;
+}
+
+.modalDialog {
+    width: 100%;
+    max-width: 480px;
+    background: var(--card-bg);
+    border: 1px solid var(--card-border);
+    border-radius: 1rem;
+    padding: 1.25rem;
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.28);
+}
+
+.modalHeader {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-bottom: 0.75rem;
+    border-bottom: 1px solid var(--card-border);
+}
+
+.modalTitle {
+    font-size: 1rem;
+    font-weight: 700;
+    margin: 0;
+    color: var(--text-primary);
+}
+
+.presetRow {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+}
+
+.blendFormRows {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+
+.blendCompRow {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 92px 32px;
+    gap: 0.5rem;
+    align-items: center;
+}
+
+.modalInput {
+    height: 36px;
+    padding: 0 0.65rem;
+    border-radius: 0.5rem;
+    border: 1px solid var(--card-border);
+    background: var(--background, var(--card-bg));
+    color: var(--text-primary);
+    font-size: 0.8125rem;
+}
+
+.modalLabel {
+    display: block;
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+    margin-bottom: 0.25rem;
+}
+
+.modalFooter {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.5rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--card-border);
+}
+
+.primaryModalBtn {
+    height: 36px;
+    padding: 0 1rem;
+    border-radius: 0.5rem;
+    border: none;
+    background: var(--primary);
+    color: var(--on-primary, #ffffff);
+    font-size: 0.8125rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.primaryModalBtn:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+
+.iconRemoveBtn {
+    height: 32px;
+    width: 32px;
+    border-radius: 0.45rem;
+    border: 1px solid var(--card-border);
+    background: transparent;
+    color: var(--text-secondary);
+    cursor: pointer;
+}
+
+.iconRemoveBtn:hover {
+    color: #ef4444;
+    border-color: #ef4444;
+}
+
+@media (max-width: 1200px) {
+    .riskRibbon {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 900px) {
+    .waterfallGrid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .drawdownSummaryStrip {
+        grid-template-columns: 1fr;
+    }
+}
+
+@media (max-width: 640px) {
+    .riskRibbon {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .blendTriggerBtn {
+        padding: 0 0.6rem;
+        font-size: 0.75rem;
+    }
+}

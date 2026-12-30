@@ -12,6 +12,7 @@ import {
     type IssuerAllocationResult,
     type UnderlyingHoldingEntry,
 } from './types.ts';
+import type { XlsxWorkbook } from './xlsx.ts';
 
 export interface RawIndianMfHolding {
     name: string;
@@ -1029,3 +1030,188 @@ export function buildIndianMfAllocationResult(params: {
 
     return result;
 }
+
+export interface ParsedIndianWorkbookScheme {
+    sheetName: string;
+    schemeName: string;
+    asOfDate?: string;
+    holdings: RawIndianMfHolding[];
+    declaredTotalWeight?: number;
+}
+
+const SEBI_SECTION_EQUITY_REGEX =
+    /^(?:EQUITY\s+(?:AND|&)\s+EQUITY\s+RELATED|FOREIGN\s+(?:SECURITIES|EQUIT(?:Y|IES))|OVERSEAS\s+(?:SECURITIES|EQUIT(?:Y|IES))|INTERNATIONAL\s+(?:SECURITIES|EQUIT(?:Y|IES))|REITs?\s*(?:\/|&|AND)\s*INVITs?|REITs?(?!\s*-)|INVITs?(?!\s*-)|REAL\s+ESTATE\s+INVESTMENT\s+TRUSTS?|INFRASTRUCTURE\s+INVESTMENT\s+TRUSTS?)/i;
+const SEBI_SECTION_BOND_REGEX =
+    /^(?:DEBT\s+INSTRUMENTS|SECURITISED\s+DEBT|MONEY\s+MARKET|GOVERNMENT\s+SECURITIES|TREASURY\s+BILLS?|COMMERCIAL\s+PAPERS?|CERTIFICATES?\s+OF\s+DEPOSITS?)/i;
+const SEBI_SECTION_IGNORE_REGEX =
+    /^(?:NET\s+(?:CURRENT|RECEIVABLES?)|OTHER\s+CURRENT\s+ASSETS|CASH\s+AND\s+CASH\s+EQUIVALENTS|SHORT\s+TERM\s+DEPOSITS?|FIXED\s+DEPOSITS?|TERM\s+DEPOSITS?|MARGIN\b|REVERSE\s+REPO|TREPS|EQUITY\s+DERIVATIVES?|DERIVATIVES?|FUTURES\b|HEDGING\b|CORPORATE\s+DEBT\s+MARKET\s+DEVELOPMENT)/i;
+const SEBI_AS_OF_REGEX = /\bAS\s+(?:OF|ON)\s+([A-Za-z0-9,\/-\s]{6,25})/i;
+const SEBI_SUBSECTION_REGEX = /^\([a-z0-9]+\)\s+/i;
+
+/**
+ * Parses a SEBI-format Indian mutual fund XLSX workbook (multi-sheet with optional Index tab,
+ * or single-sheet disclosure) into normalized scheme holding payloads ready for `buildIndianMfAllocationResult`.
+ */
+export function parseSebiWorkbookSchemes(
+    workbook: XlsxWorkbook,
+    options?: { defaultSchemeName?: string }
+): ParsedIndianWorkbookScheme[] {
+    const sheetNames = workbook.sheetNames;
+    if (sheetNames.length === 0) return [];
+
+    // Optional Index sheet mapping short sheet code -> full scheme name
+    const indexMap = new Map<string, string>();
+    const indexSheetName = sheetNames.find((s) => /^index$/i.test(s.trim()));
+    if (indexSheetName) {
+        const indexRows = workbook.parseSheet(indexSheetName) || [];
+        let codeIdx = -1;
+        let nameIdx = -1;
+        for (let i = 0; i < Math.min(indexRows.length, 15); i += 1) {
+            const lower = indexRows[i].map((c) => c.trim().toLowerCase());
+            const nIdx = lower.findIndex((h) => h.includes('scheme name') || h === 'name');
+            const cIdx = lower.findIndex(
+                (h) => h.includes('short code') || h.includes('sheet') || h.includes('scheme code')
+            );
+            if (nIdx >= 0 && cIdx >= 0) {
+                nameIdx = nIdx;
+                codeIdx = cIdx;
+                for (let r = i + 1; r < indexRows.length; r += 1) {
+                    const code = (indexRows[r][codeIdx] || '').trim();
+                    const full = (indexRows[r][nameIdx] || '').trim();
+                    if (code && full) indexMap.set(code.toLowerCase(), full);
+                }
+                break;
+            }
+        }
+    }
+
+    const schemes: ParsedIndianWorkbookScheme[] = [];
+
+    for (const sheetName of sheetNames) {
+        if (/^(?:index|summary|contents|disclaimer|notes|risk-?o-?meter)$/i.test(sheetName.trim())) {
+            continue;
+        }
+        const rows = workbook.parseSheet(sheetName);
+        if (!rows || rows.length < 3) continue;
+
+        let schemeName =
+            indexMap.get(sheetName.trim().toLowerCase()) ||
+            options?.defaultSchemeName ||
+            sheetName;
+        let asOfDate: string | undefined;
+        let headerIdx = -1;
+        let nameIdx = -1;
+        let isinIdx = -1;
+        let industryIdx = -1;
+        let weightIdx = -1;
+
+        for (let i = 0; i < Math.min(rows.length, 30); i += 1) {
+            const joined = rows[i].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
+            if (!asOfDate) {
+                const dateMatch = SEBI_AS_OF_REGEX.exec(joined);
+                if (dateMatch?.[1]) asOfDate = dateMatch[1].trim();
+            }
+            if (
+                i <= 5 &&
+                !indexMap.has(sheetName.trim().toLowerCase()) &&
+                /fund|scheme/i.test(joined) &&
+                !/portfolio\s+statement|name\s+of\s+the\s+instrument/i.test(joined)
+            ) {
+                const cleanedTitle = joined.replace(/^scheme\s*:\s*/i, '').trim();
+                if (cleanedTitle.length >= 6 && cleanedTitle.length <= 160) {
+                    schemeName = cleanedTitle;
+                }
+            }
+
+            const lower = rows[i].map((c) => c.trim().toLowerCase());
+            const nIdx = lower.findIndex(
+                (h) =>
+                    h.includes('name of the instrument') ||
+                    h.includes('instrument') ||
+                    h.includes('company') ||
+                    h.includes('security')
+            );
+            const wIdx = lower.findIndex(
+                (h) =>
+                    h.includes('% to net assets') ||
+                    h.includes('% of net assets') ||
+                    h.includes('% to nav') ||
+                    h.includes('% to aum') ||
+                    h.includes('weight')
+            );
+            if (nIdx >= 0 && wIdx >= 0) {
+                headerIdx = i;
+                nameIdx = nIdx;
+                weightIdx = wIdx;
+                isinIdx = lower.findIndex((h) => h.includes('isin'));
+                industryIdx = lower.findIndex(
+                    (h) => h.includes('industry') || h.includes('rating') || h.includes('sector')
+                );
+                break;
+            }
+        }
+
+        if (headerIdx < 0 || nameIdx < 0 || weightIdx < 0) continue;
+
+        let currentSection: 'EQUITY' | 'BOND' | 'IGNORE' = 'EQUITY';
+        const holdings: RawIndianMfHolding[] = [];
+        let declaredTotalWeight: number | undefined;
+
+        for (let r = headerIdx + 1; r < rows.length; r += 1) {
+            const row = rows[r];
+            const rawName = (row[nameIdx] || '').replace(/\s+/g, ' ').trim();
+            const firstNonEmpty = row.find((c) => c && c.trim())?.trim() || '';
+            const probe = (rawName || firstNonEmpty).replace(SEBI_SUBSECTION_REGEX, '').trim();
+            if (!probe) continue;
+
+            if (/^(?:grand\s*total|total\s*\(?aum\)?|total\s+net\s+assets)/i.test(probe)) {
+                const totVal = parseNumericCell(row[weightIdx]);
+                if (totVal !== null && totVal > 0) declaredTotalWeight = totVal;
+                continue;
+            }
+
+            const isin = isinIdx >= 0 ? (row[isinIdx] || '').trim().toUpperCase() : '';
+            const rawWeight = parseNumericCell(row[weightIdx]);
+
+            // Section banner row (no ISIN and no weight)
+            if (!isin && rawWeight === null) {
+                if (SEBI_SECTION_IGNORE_REGEX.test(probe)) {
+                    currentSection = 'IGNORE';
+                } else if (SEBI_SECTION_BOND_REGEX.test(probe)) {
+                    currentSection = 'BOND';
+                } else if (SEBI_SECTION_EQUITY_REGEX.test(probe)) {
+                    currentSection = 'EQUITY';
+                }
+                continue;
+            }
+
+            if (currentSection === 'IGNORE' || !rawName || rawWeight === null || rawWeight <= 0) {
+                continue;
+            }
+            if (isIgnoredSummaryOrCashRow(rawName)) {
+                continue;
+            }
+
+            holdings.push({
+                name: rawName,
+                isin: isin && ISIN_REGEX.test(isin) ? isin : undefined,
+                industryOrRating: industryIdx >= 0 ? (row[industryIdx] || '').trim() : undefined,
+                rawWeight,
+                assetClass: currentSection,
+            });
+        }
+
+        if (holdings.length > 0) {
+            schemes.push({
+                sheetName,
+                schemeName,
+                asOfDate,
+                holdings,
+                declaredTotalWeight,
+            });
+        }
+    }
+
+    return schemes;
+}
+

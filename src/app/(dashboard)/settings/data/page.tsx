@@ -18,6 +18,7 @@ import {
     MdSync
 } from 'react-icons/md';
 import IbkrFlexCard from '../accounts/_components/IbkrFlexCard';
+import IssuerCoverageCard from '@/components/settings/IssuerCoverageCard';
 
 interface InvestmentTypeRecord {
     id: string;
@@ -628,7 +629,8 @@ export default function MasterDataSettingsPage() {
             </nav>
 
             {activeDataTab === 'sync' && (
-            /* Market Data Sync Console Card */
+            <>
+            {/* Market Data Sync Console Card */}
             <section className={styles.card} aria-label="Market data synchronization">
                 <div className={styles.cardHeader}>
                     <div className={styles.cardTitleGroup}>
@@ -824,6 +826,8 @@ export default function MasterDataSettingsPage() {
                     </div>
                 )}
             </section>
+            <IssuerCoverageCard />
+            </>
             )}
 
             {activeDataTab === 'types' && (

@@ -27,7 +27,7 @@ export async function GET() {
             orderBy: { name: 'asc' }
         });
         return NextResponse.json(benchmarks);
-    } catch (error) {
+    } catch {
         return NextResponse.json({ error: 'Failed to fetch benchmarks' }, { status: 500 });
     }
 }
