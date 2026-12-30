@@ -9,7 +9,7 @@ export async function resolve(specifier, context, nextResolve) {
   if (specifier === "@prisma/client") {
     return {
       shortCircuit: true,
-      url: "data:text/javascript," + encodeURIComponent("export class PrismaClient { constructor() { this.marketDataCache = { findUnique: async () => null, findMany: async () => [], upsert: async () => {}, updateMany: async () => {} }; this.investment = { findMany: async () => [] }; this.activityType = { findUnique: async () => null }; this.$transaction = async () => {}; } }")
+      url: "data:text/javascript," + encodeURIComponent("export const Activity = {}; export class PrismaClient { constructor() { this.marketDataCache = { findUnique: async () => null, findMany: async () => [], upsert: async () => {}, updateMany: async () => {} }; this.investment = { findMany: async () => [] }; this.activityType = { findUnique: async () => null }; this.$transaction = async () => {}; } }")
     };
   }
   if (specifier === "yahoo-finance2") {
@@ -17,6 +17,9 @@ export async function resolve(specifier, context, nextResolve) {
       shortCircuit: true,
       url: "data:text/javascript," + encodeURIComponent("export default class YahooFinance { constructor() {} async quote() { throw new Error('EGRESS_BLOCKED:quote'); } async quoteSummary() { throw new Error('EGRESS_BLOCKED:quoteSummary'); } async chart() { throw new Error('EGRESS_BLOCKED:chart'); } async search() { throw new Error('EGRESS_BLOCKED:search'); } async historical() { throw new Error('EGRESS_BLOCKED:historical'); } }")
     };
+  }
+  if (specifier === "./market-data" && context.parentURL?.endsWith("/portfolio-analytics.ts")) {
+    return nextResolve("./market-data.ts", context);
   }
   return nextResolve(specifier, context);
 }
@@ -189,6 +192,126 @@ test('Zero-egress DEMO_MODE guarantees', async (t) => {
         assert.equal(parsed.format, 'WEALTHSIMPLE_CSV');
         assert.equal(parsed.drafts.length, 1);
 
+        assert.equal(fetchCalls, 0);
+    });
+
+    await t.test('Wave 2 engines, ^IRX fallback, and blended benchmarks make zero network calls in demo mode', async () => {
+        const { solveLookThroughRebalance } = await import('./look-through-rebalancer.ts');
+        const { analyzeEtfOverlapAndFees } = await import('./etf-overlap.ts');
+        const {
+            scanTaxLossCandidates,
+            scanHouseholdWashAndSuperficialEvents,
+            auditAssetLocationAndFwt,
+        } = await import('./tax-alpha.ts');
+        const { calculateRiskAnalytics } = await import('./risk-analytics.ts');
+        const { computeBrinsonFachlerAttribution } = await import('./brinson-attribution.ts');
+        const { PortfolioAnalytics } = await import('./portfolio-analytics.ts');
+
+        const ltPlan = solveLookThroughRebalance({
+            dimension: 'LOOKTHROUGH_GEO',
+            holdings: [
+                {
+                    symbol: 'VFV.TO',
+                    currentValue: 1000,
+                    price: 100,
+                    type: 'ETF',
+                    countryAllocations: [{ 'United States': 1 }],
+                },
+            ],
+            targetBuckets: [{ bucket: 'United States', targetPercentage: 100 }],
+            mode: 'BUY_ONLY',
+            cashToInvest: 500,
+            wholeShares: false,
+        });
+        assert.ok(ltPlan);
+
+        const overlap = analyzeEtfOverlapAndFees(
+            [
+                {
+                    symbol: 'VFV.TO',
+                    name: 'Vanguard S&P 500',
+                    type: 'ETF',
+                    value: 5000,
+                    expenseRatio: 0.0009,
+                    topHoldings: [{ name: 'Apple Inc.', ticker: 'AAPL', weight: 0.07 }],
+                },
+                {
+                    symbol: 'ZSP.TO',
+                    name: 'BMO S&P 500',
+                    type: 'ETF',
+                    value: 5000,
+                    expenseRatio: 0.0009,
+                    topHoldings: [{ name: 'Apple Inc.', ticker: 'AAPL', weight: 0.07 }],
+                },
+            ],
+            { expectedReturnPct: 7 }
+        );
+        assert.ok(overlap);
+
+        assert.deepEqual(
+            scanTaxLossCandidates({
+                openLots: [],
+                ownersById: new Map(),
+                quotesBySymbol: new Map(),
+                proxyPairs: [],
+                historicalDripSymbols: new Set(),
+            }),
+            []
+        );
+        assert.deepEqual(
+            scanHouseholdWashAndSuperficialEvents({
+                realizedDisposals: [],
+                allHouseholdActivities: [],
+                accountTaxStatusById: new Map(),
+                accessibleAccountIds: null,
+                quotesBySymbol: new Map(),
+                proxyPairs: [],
+                historicalDripSymbols: new Set(),
+            }).conflicts,
+            []
+        );
+        assert.equal(auditAssetLocationAndFwt([]).efficiencyScore, 100);
+
+        const risk = calculateRiskAnalytics(
+            [
+                { date: '2026-01-05', nav: 100 },
+                { date: '2026-01-06', nav: 101 },
+                { date: '2026-01-07', nav: 100.5 },
+            ],
+            [
+                { date: '2026-01-05', normalized: 100 },
+                { date: '2026-01-06', normalized: 100.8 },
+                { date: '2026-01-07', normalized: 100.2 },
+            ],
+            4.25
+        );
+        assert.ok(risk.metrics.observations >= 1);
+
+        const brinson = computeBrinsonFachlerAttribution({
+            buckets: [],
+            portfolioTotalReturnPct: 0,
+            benchmarkTotalReturnPct: 0,
+        });
+        assert.equal(brinson.rows.length, 0);
+
+        // ^IRX lookup in DEMO_MODE must stay cache-only with zero egress
+        const irx = await MarketDataService.getPrice('^IRX', { includeHoldings: false });
+        assert.equal(irx, null);
+
+        // Blended benchmark history in DEMO_MODE must make zero fetch calls
+        const comp = await PortfolioAnalytics.calculateComparisonHistory(
+            [],
+            'BLEND:6040',
+            new Date('2026-12-01T00:00:00.000Z'),
+            'CAD',
+            {
+                benchmarkComponents: [
+                    { symbol: '^GSPC', weight: 60 },
+                    { symbol: 'AGG', weight: 40 },
+                ],
+            }
+        );
+        assert.ok(Array.isArray(comp.benchmark));
         assert.equal(fetchCalls, 0);
     });
 });

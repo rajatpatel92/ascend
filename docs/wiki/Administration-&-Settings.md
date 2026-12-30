@@ -120,5 +120,14 @@ MANUAL_REFRESH_COOLDOWN_MS=15000
 INCREMENTAL_SYNC_BATCH_SIZE=20
 ```
 
-* **External Direct-Issuer Cron (`scripts/push-issuer-allocations.ts`)**: Runs direct-issuer ETF adapters (**iShares**, **Vanguard**, **BMO**, **TD**, **CIBC Asset Management**) from an external scheduled job and pushes gzip-batched fund exposures & underlying holdings to `/api/cron/issuer-allocations` using `ASCEND_URL` and `CRON_SECRET`.
+* **External Direct-Issuer Cron (`scripts/push-issuer-allocations.ts`)**: Runs all **15 direct-issuer ETF & mutual fund adapters** (**iShares**, **Vanguard**, **BMO**, **TD**, **CIBC**, **UTI MF**, **ABSL MF**, **SPDR**, **Invesco**, **Schwab**, **HDFC MF**, **ICICI Pru**, **SBI MF**, **Nippon India**, and **Parag Parikh / PPFAS**) from an external scheduled job and pushes gzip-batched fund exposures & underlying holdings to `/api/cron/issuer-allocations` using `ASCEND_URL` and `CRON_SECRET`.
 * **Timing-Safe Validation**: `MCP_API_KEY` and `CRON_SECRET` are verified with `crypto.timingSafeEqual` (`src/lib/api-auth.ts`) to prevent timing side-channel leaks.
+
+---
+
+## 🗂️ 7. Wave 2 Settings IA Overhaul & `/settings/tax`
+
+Settings navigation is grouped into three scalable sections inside `src/lib/settings-nav.ts`:
+* **Workspace**: *Preferences & Directory* (`/settings`) and *Currency & FX* (`/settings/currency`).
+* **Portfolio & Tax**: *Accounts & Owners* (`/settings/accounts` — 2 tabs: *Accounts & Platforms* and *Owners & Account Types*, now including editable per-owner **Marginal Tax Rate** and **Capital Gains Inclusion**) and *Tax & Benchmarks* (`/settings/tax` — 3 tabs: *TLH Proxy Pairs* with `Restore Common Pairs`, *Benchmarks & Blends*, and *Fund MER Overrides*).
+* **Administration (`ADMIN`)**: *Data & Integrations* (`/settings/data` — 3 tabs: *Market Sync & Issuers* with the live **Direct-Issuer Look-Through Coverage** card backed by `GET /api/settings/issuer-coverage`, *Integrations* incl. IBKR Flex, and *Asset & Activity Types*) and *Users & Access* (`/settings/users`).

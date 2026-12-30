@@ -98,6 +98,11 @@ Tracks daily unitized NAV ($NAV_0 = 100$) isolating asset strategy returns from 
 * `allocateTradeAcrossAccounts` & `classifyAccountTaxStatus`: Prioritizes `TAX_FREE` and `TAX_DEFERRED` accounts ahead of `TAXABLE` accounts on sells.
 * `computeCategoryRebalancePlan` & `simulateGlideStep`: Supports Asset-Type target rebalancing and `+1Y` glide-path simulation.
 
+### D.2 Wave 2 Domain Engines & Additive Schema (`20261230120000_wave2_overlap_tax_alpha_benchmarks`)
+* **Schema Extensions**: `Owner.marginalTaxRate` / `Owner.capitalGainsInclusion`, `MarketDataCache.expenseRatio` / `MarketDataCache.fundDomicile`, `Benchmark.components` (`Json?` for blended benchmarks), and `TaxProxyPair` (`@@unique([ownerId, sourceSymbol, proxySymbol])`).
+* **Pure Modules**: `src/lib/look-through-rebalancer.ts` (projected coordinate descent solver + concentration guard), `src/lib/etf-overlap.ts` (union-find pairwise overlap + 10-yr MER drag), `src/lib/tax-alpha.ts` (TLH scanner, RBAC-anonymized 30-day wash/superficial radar with `visibleSymbols` guard, FWT auditor), `src/lib/risk-analytics.ts` (weekend-filtered Sharpe/Sortino/Vol/Beta/Alpha/Calmar/Drawdown), and `src/lib/brinson-attribution.ts` (Brinson-Fachler decomposition + benchmark proxy maps).
+* **15 Direct-Issuer Adapters (`src/lib/issuers/`)**: Added `spdr.ts`, `invesco.ts`, `schwab.ts`, `hdfc.ts`, `icici.ts`, `sbi.ts`, `nippon.ts`, and `ppfas.ts` alongside the reusable `parseSebiWorkbookSchemes()` helper in `indian-mf.ts` and `ISSUER_ADAPTER_METADATA` in `index.ts`.
+
 ### E. Owner Net Worth Snapshot (`src/lib/owner-snapshot.ts`)
 Groups portfolio history and intraday valuation points by account owner (`1D` / `24H`, `1W`, `1M`, `YTD`, `1Y`, `ALL`) for the sidebar `SidebarOwnerSnapshot` sparkline cards.
 

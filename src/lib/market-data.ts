@@ -256,7 +256,7 @@ export class Throttler {
                     this.publishStatus();
                     this.process();
                 }, this.delayMs);
-                if (typeof timer.unref === 'function') {
+                if (this.queue.length === 0 && typeof timer.unref === 'function') {
                     timer.unref();
                 }
             });

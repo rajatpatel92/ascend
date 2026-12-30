@@ -5,7 +5,7 @@ import { invalidatePortfolioMutationCaches } from '@/lib/cache-invalidation';
 import { DEMO_MAX_BODY_BYTES, checkDemoRateLimit, readDemoBoundedJson } from '@/lib/demo-mode';
 
 export const dynamic = 'force-dynamic';
-export const MER_OVERRIDES_SETTING_KEY = 'mer_overrides_v1';
+const MER_OVERRIDES_SETTING_KEY = 'mer_overrides_v1';
 
 function parseMerOverridesMap(rawValue: string | null | undefined): Record<string, number> {
     if (!rawValue) return {};

@@ -85,3 +85,30 @@ Located at `/analysis/evolution`:
 1. **Portfolio NAV Evolution Chart**: Nominal monetary portfolio valuation curve over time, aligned strictly with Dashboard live Net Worth on the terminal point and scoped by active Report Filters.
 2. **Contribution Flow Chart (`ContributionChart`)**: Plots net additions vs. withdrawals across **Weekly**, **Monthly**, and **Yearly** intervals. First-class `DRIP` entries are cleanly excluded from fresh investor out-of-pocket contributions so savings rate calculations stay exact.
 3. **Dividend Growth Chart (`DividendChart`)**: Tracks **Monthly** and **Yearly** passive distributions, distinguishing **Cash Dividends** from **`DRIP` Reinvested Dividends**.
+
+---
+
+## 🧩 5. ETF Overlap Matrix & Fee Consolidator (`W2.1`)
+
+Located on the **`Overlap & Fees`** tab inside `/analysis/allocation` (`src/lib/etf-overlap.ts`, `src/components/EtfOverlapFeesTab.tsx`):
+* **Pairwise Overlap Heatmap**: Uses dual-class-preserving identity clustering (`clusterBySecurityIdentity`) to compute $\sum \min(w_{A,i}, w_{B,i}) \times 100\%$ across every pair of held funds.
+* **MER & 10-Year Fee Drag**: Computes weighted **Fund MER**, **Blended Portfolio MER**, annual dollar drag, and 10-year compounded drag, flagging consolidation candidates (`overlap >= 40%` and `|MER_A - MER_B| >= 0.08%`). Supports inline user overrides stored in `mer_overrides_v1` (also editable in **Settings > Tax & Benchmarks**).
+
+---
+
+## 🛡️ 6. Tax Alpha Center (`/analysis/tax-alpha`, `W2.2`)
+
+Dedicated Analytics workspace with 3 focused tabs (`src/lib/tax-alpha.ts`, `/api/analytics/tax-alpha`):
+1. **TLH Scanner & Swap Simulator**: Scans `TAXABLE` open lots using per-owner capital gains rates (`Owner.marginalTaxRate` / `Owner.capitalGainsInclusion`), splits **Local Price vs. FX** P&L, supports a `10–100%` harvest slider, copyable 2-step manual checklists, and customizable proxy ETF pairs (`TaxProxyPair`).
+2. **Household 30-Day Radar**: Flags `[-30, +30]` day wash-sale and CRA superficial-loss conflicts across all household accounts (anonymizing restricted spouse accounts and preventing unauthorized ticker enumeration), permanent registered-account denials, and upcoming ex-dividend `DRIP` hazards. Also powers non-blocking pre-trade alerts in `AddActivityForm`.
+3. **Asset Location & FWT Leak Auditor**: Scores `(holding × account wrapper)` efficiency (`0–100`) and ranks annual Foreign Withholding Tax fixes across Canada (Treaty XXI `RRSP` vs. `TFSA` 15% IRS leak, Level-1 wrappers), US (Foreign Tax Credit placement), and India (debt slab & NRE/NRO awareness).
+
+---
+
+## 📊 7. Institutional Risk Ratios, Blended Benchmarks & Brinson Attribution (`W2.3`)
+
+Enhanced inside `/analysis/comparison` (`src/lib/risk-analytics.ts`, `src/lib/brinson-attribution.ts`, `POST /api/analytics/benchmark`):
+* **Risk-Free Rate & 6-Tile Risk Ribbon**: Select `^IRX Auto` (cache/fallback `4.25%` in `DEMO_MODE` with zero egress), `BoC 3.25%`, or custom `%`. Displays **Sharpe**, **Sortino**, **Volatility (σ)** (flat weekends filtered), **Beta (β)**, **Jensen's Alpha**, and **Calmar Ratio** (plus Up/Down Capture) with plain-English `?` tooltips.
+* **Underwater Drawdown Tab**: 4th chart tab plotting inverted portfolio vs. benchmark drawdown curves with Peak → Trough, weekday recovery time, and current drawdown summary.
+* **Blended Custom Benchmarks**: Create 2–8 component weighted blends (e.g., `30% ^GSPTSE + 50% ^GSPC + 20% XBB.TO`) via the **`+ Custom Blend`** modal (`ADMIN`/`EDITOR`).
+* **Brinson-Fachler Return Attribution**: Decomposes active return (`Allocation` + `Selection` + `FX Effect`) across **Sector** and **Geography** using transparent ETF look-through proxies (`^GSPC → SPY`, `^GSPTSE → XIC.TO`, `^IXIC → QQQ`, `^NSEI → NIFTYBEES.NS`).
