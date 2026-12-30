@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.4.0](https://github.com/rajatpatel92/ascend/compare/v1.3.0...v1.4.0) (2026-12-30)
+
+
+### Features
+
+* **household:** add owners, joint splits, owner RBAC scoping, and opt-in cash ledger (v1.3.3) ([b6a1967](https://github.com/rajatpatel92/ascend/commit/b6a196794bc17a18d1941eeba8f6f84e938a125e))
+* **importers:** add zero-aggregator universal parsers, SHA-256 dedup, and direct IBKR Flex sync (v1.3.4) ([3088ea4](https://github.com/rajatpatel92/ascend/commit/3088ea426ff3239345e9c65919ae3737497dc867))
+* **wave1:** Phase 1 schema, migration, seed, and nullable investmentId guards (v1.3.1) ([11ddd56](https://github.com/rajatpatel92/ascend/commit/11ddd56462143eb6a6ce153a89ae062d0daba977))
+* **wave1:** Phase 2 historical FX, multi-jurisdiction tax-lots, and ACB UI (v1.3.2) ([3b15fc6](https://github.com/rajatpatel92/ascend/commit/3b15fc601921e1279451346a748ae116e443d348))
+
+
+### Bug Fixes
+
+* **ui:** add clear divider below Add Owner form and soften collapsed guide toggle ([5c54fd0](https://github.com/rajatpatel92/ascend/commit/5c54fd0cda72947ff3e33b723a4c10c36cf2690c))
+* **ui:** remove color picker from Add Owner form and auto-assign palette colors ([3861e54](https://github.com/rajatpatel92/ascend/commit/3861e54a31c60643ab5afc26ce08098a1f555a76))
+* **ui:** reorganize settings layout, add cost-basis help text, and swap symbol tabs ([e18bec0](https://github.com/rajatpatel92/ascend/commit/e18bec08078cb11160498a3b090b71a8cf09f6e3))
+* **ui:** stack Accounts form sections vertically and align IBKR Flex form grid ([d28d702](https://github.com/rajatpatel92/ascend/commit/d28d702f25a786cd855058cc11a01e631a71c894))
+
 ## [1.3.0](https://github.com/rajatpatel92/ascend/compare/v1.2.3...v1.3.0) (2026-12-26)
 
 
