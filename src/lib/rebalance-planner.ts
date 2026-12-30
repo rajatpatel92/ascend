@@ -11,6 +11,7 @@ export interface AccountHoldingBreakdown {
 
 export interface RebalanceItem {
     symbol: string;
+    name?: string | null;
     investmentType?: string;
     currentPercent: number;
     targetPercent: number;

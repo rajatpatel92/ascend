@@ -333,3 +333,45 @@ test('auditAssetLocationAndFwt detects CA TFSA 15% IRS leak and marks RRSP Treat
     assert.equal(audit.playbook.length, 1);
     assert.equal(audit.playbook[0].ruleCode, 'CA_TFSA_US_FWT_LEAK');
 });
+
+test('auditAssetLocationAndFwt parses canonical AllocationWeightEntry[] countryAllocations for CA wrappers', () => {
+    const audit = auditAssetLocationAndFwt([
+        {
+            symbol: 'TEC.TO',
+            investmentType: 'ETF',
+            accountId: 'rrsp-1',
+            accountLabel: 'Alex RRSP',
+            accountType: 'RRSP',
+            taxStatus: 'TAX_DEFERRED',
+            ownerJurisdiction: 'CA',
+            valueDisplay: 50_000,
+            dividendYield: 0.01,
+            countryAllocations: [{ 'United States': 0.8946 }, { Japan: 0.04 }],
+        },
+        {
+            symbol: 'ZEA.TO',
+            investmentType: 'ETF',
+            accountId: 'tfsa-1',
+            accountLabel: 'Alex TFSA',
+            accountType: 'TFSA',
+            taxStatus: 'TAX_FREE',
+            ownerJurisdiction: 'CA',
+            valueDisplay: 50_000,
+            dividendYield: 0.03,
+            countryAllocations: [
+                { Japan: 0.22 },
+                { 'United Kingdom': 0.14 },
+                { France: 0.11 },
+                { Switzerland: 0.09 },
+            ],
+        },
+    ]);
+
+    assert.ok(audit.efficiencyScore < 100, `Expected efficiencyScore < 100, got ${audit.efficiencyScore}`);
+    assert.ok(audit.totalAnnualLeakDisplay > 0, `Expected non-zero FWT leak, got ${audit.totalAnnualLeakDisplay}`);
+    const tec = audit.items.find((i) => i.symbol === 'TEC.TO');
+    const zea = audit.items.find((i) => i.symbol === 'ZEA.TO');
+    assert.equal(tec?.ruleCode, 'CA_WRAPPER_IN_RRSP_L1_FWT');
+    assert.equal(zea?.ruleCode, 'CA_TWO_TIER_INTL_FWT');
+});
+

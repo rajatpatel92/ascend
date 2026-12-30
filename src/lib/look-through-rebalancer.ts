@@ -3,7 +3,11 @@ import {
     type HoldingsLookThroughConstituent,
     type PortfolioHoldingStock,
 } from './holdings-look-through.ts';
-import { normalizeSectorName } from './look-through.ts';
+import {
+    inferSingleCountryFromFundName,
+    normalizeCountryName,
+    normalizeSectorName,
+} from './look-through.ts';
 import { parseSecurityIdentity, sanitizeStoredHoldings } from './issuers/holdings.ts';
 import type { UnderlyingHoldingEntry } from './issuers/types.ts';
 
@@ -163,41 +167,86 @@ export interface SingleStockConcentrationReport {
     topStocks: PortfolioHoldingStock[];
 }
 
+const NON_GEOGRAPHIC_LABELS = new Set([
+    'unspecified',
+    'unknown',
+    'other',
+    'global / other',
+    'global',
+    'unclassified',
+    'unattributed',
+    'other / unclassified',
+    'cash & reserves',
+]);
+
 const EMERGING_COUNTRY_PATTERN =
-    /\b(india|china|taiwan|south\s+korea|korea|brazil|mexico|south\s+africa|indonesia|thailand|malaysia|philippines|vietnam|chile|colombia|peru|poland|turkey|saudi|uae|qatar|emerging|asia\s*-\s*emerging|latin\s*america)\b/i;
+    /\b(india|china|taiwan|south\s+korea|korea|brazil|mexico|south\s+africa|indonesia|thailand|malaysia|philippines|vietnam|chile|colombia|peru|poland|turkey|turkiye|türkiye|saudi|uae|united\s+arab\s+emirates|qatar|czech(?:\s+republic|ia)|hungary|greece|kuwait|egypt|argentina|pakistan|morocco|nigeria|kenya|oman|bahrain|jordan|bangladesh|sri\s+lanka|kazakhstan|romania|bulgaria|croatia|macau|macao|middle\s+east|africa|eastern\s+europe|emerging|asia\s*-\s*emerging|latin\s*america)\b/i;
 const US_COUNTRY_PATTERN = /\b(united\s+states|u\.s\.a?\.?|usa|us)\b/i;
 const CANADA_COUNTRY_PATTERN = /\b(canada|ca)\b/i;
 const DEVELOPED_INTL_PATTERN =
-    /\b(united\s+kingdom|uk|great\s+britain|japan|germany|france|switzerland|netherlands|australia|sweden|denmark|norway|finland|italy|spain|belgium|austria|ireland|singapore|hong\s+kong|israel|new\s+zealand|portugal|europe|developed|eafe|international)\b/i;
+    /\b(united\s+kingdom|uk|great\s+britain|japan|germany|france|switzerland|netherlands|australia|sweden|denmark|norway|finland|italy|spain|belgium|austria|ireland|singapore|hong\s+kong|israel|new\s+zealand|portugal|luxembourg|iceland|malta|cyprus|liechtenstein|monaco|estonia|latvia|lithuania|slovenia|slovakia|pacific|nordic|eurozone|europe|developed|eafe|international)\b/i;
+
+const DIRECT_EQUITY_CURRENCY_COUNTRY: Record<string, string> = {
+    USD: 'United States',
+    CAD: 'Canada',
+    INR: 'India & Emerging',
+    GBP: 'International Developed',
+    EUR: 'International Developed',
+};
 
 export function mapCountryToGeoBucket(rawCountry: string | null | undefined): string {
     const trimmed = String(rawCountry || '').trim();
     if (!trimmed) return UNATTRIBUTED_BUCKET;
-    if (US_COUNTRY_PATTERN.test(trimmed)) return 'United States';
-    if (CANADA_COUNTRY_PATTERN.test(trimmed)) return 'Canada';
-    if (EMERGING_COUNTRY_PATTERN.test(trimmed)) return 'India & Emerging';
-    if (DEVELOPED_INTL_PATTERN.test(trimmed)) return 'International Developed';
+    const normalized = normalizeCountryName(trimmed);
+    const candidate = normalized && normalized !== 'Unspecified' ? normalized : trimmed;
+    if (NON_GEOGRAPHIC_LABELS.has(candidate.trim().toLowerCase())) return UNATTRIBUTED_BUCKET;
+    if (US_COUNTRY_PATTERN.test(candidate)) return 'United States';
+    if (CANADA_COUNTRY_PATTERN.test(candidate)) return 'Canada';
+    if (EMERGING_COUNTRY_PATTERN.test(candidate)) return 'India & Emerging';
+    if (DEVELOPED_INTL_PATTERN.test(candidate)) return 'International Developed';
     return UNATTRIBUTED_BUCKET;
 }
 
 function parseAllocationEntries(raw: unknown): Array<{ name: string; weight: number }> {
-    if (!Array.isArray(raw)) return [];
     const out: Array<{ name: string; weight: number }> = [];
-    for (const item of raw) {
-        if (!item || typeof item !== 'object') continue;
-        const obj = item as Record<string, unknown>;
-        const name = String(obj.name ?? obj.sector ?? obj.country ?? obj.label ?? '').trim();
-        const rawW = Number(obj.weight ?? obj.percentage ?? obj.value ?? 0);
-        if (!name || !Number.isFinite(rawW) || rawW <= 0) continue;
-        out.push({ name, weight: rawW });
+    const pushFromObject = (obj: Record<string, unknown>) => {
+        const rawName = obj.name ?? obj.sector ?? obj.country ?? obj.label;
+        const rawWeight = obj.weight ?? obj.percentage ?? obj.value;
+        if (rawName !== undefined && rawWeight !== undefined) {
+            const name = String(rawName).trim();
+            const w = Number(rawWeight);
+            if (name && Number.isFinite(w) && w > 0) {
+                out.push({ name, weight: w });
+            }
+            return;
+        }
+        // Canonical Ascend AllocationWeightEntry shape: { "United States": 0.4584 }
+        for (const [k, v] of Object.entries(obj)) {
+            const name = k.trim();
+            const w = Number(v);
+            if (name && Number.isFinite(w) && w > 0) {
+                out.push({ name, weight: w });
+            }
+        }
+    };
+
+    if (Array.isArray(raw)) {
+        for (const item of raw) {
+            if (!item || typeof item !== 'object') continue;
+            pushFromObject(item as Record<string, unknown>);
+        }
+    } else if (raw && typeof raw === 'object') {
+        pushFromObject(raw as Record<string, unknown>);
     }
+
     if (out.length === 0) return [];
     const sum = out.reduce((s, e) => s + e.weight, 0);
     // Normalize percentage inputs (> 1.5) to fractional weights (0..1)
     const scale = sum > 1.5 ? 100 : 1;
     const normalized = out.map((e) => ({ name: e.name, weight: e.weight / scale }));
     const normSum = normalized.reduce((s, e) => s + e.weight, 0);
-    if (normSum > 1.0001) {
+    // Renormalize minor rounding drift (>= 0.99) or sums > 1.0 to match look-through.ts
+    if (normSum >= 0.99) {
         return normalized.map((e) => ({ name: e.name, weight: e.weight / normSum }));
     }
     return normalized;
@@ -237,6 +286,27 @@ export function extractTickerExposureVector(
             const bucket = mapCountryToGeoBucket(item.country);
             vec[bucket] = 1;
             return vec;
+        }
+        if (upperType === 'CRYPTO') {
+            vec[UNATTRIBUTED_BUCKET] = 1;
+            return vec;
+        }
+        if (item.name) {
+            const inferred = inferSingleCountryFromFundName(item.name);
+            if (inferred) {
+                const bucket = mapCountryToGeoBucket(inferred);
+                if (bucket !== UNATTRIBUTED_BUCKET) {
+                    vec[bucket] = 1;
+                    return vec;
+                }
+            }
+        }
+        if ((upperType === 'EQUITY' || upperType === 'STOCK') && item.assetCurrency) {
+            const currBucket = DIRECT_EQUITY_CURRENCY_COUNTRY[item.assetCurrency.trim().toUpperCase()];
+            if (currBucket) {
+                vec[currBucket] = 1;
+                return vec;
+            }
         }
         vec[UNATTRIBUTED_BUCKET] = 1;
         return vec;
@@ -310,6 +380,25 @@ export function extractTickerExposureVector(
             vec['Cash & Other'] = remainder;
         }
         return vec;
+    }
+
+    const sectorEntries = parseAllocationEntries(item.sectorAllocations);
+    if (sectorEntries.length > 0) {
+        let eqSum = 0;
+        for (const e of sectorEntries) {
+            const canonical = normalizeSectorName(e.name);
+            if (canonical && (LOOK_THROUGH_SECTOR_BUCKETS as readonly string[]).includes(canonical)) {
+                eqSum += e.weight;
+            }
+        }
+        if (eqSum >= 0.9) {
+            const cappedEq = Math.min(1, eqSum);
+            vec['Equity'] = cappedEq;
+            if (cappedEq < 0.995) {
+                vec[UNATTRIBUTED_BUCKET] = 1 - cappedEq;
+            }
+            return vec;
+        }
     }
 
     vec[UNATTRIBUTED_BUCKET] = 1;
@@ -435,7 +524,7 @@ export function solveLookThroughRebalance(params: {
             return hasAttributedWeight && isTradable && (combined[j].input.priceInTargetCurrency > 0 || !wholeShares);
         });
 
-    if (tradableCols.length > 0 && totalTargetValue > 0.01) {
+    if (rawTargetSum > 0 && tradableCols.length > 0 && totalTargetValue > 0.01) {
         // Feasible initialization: in BUY_ONLY with cash > 0, place cash equally across tradable columns
         if (cashToInvest > 0.01) {
             const share = cashToInvest / tradableCols.length;
@@ -555,7 +644,7 @@ export function solveLookThroughRebalance(params: {
             targetPct,
             projectedValue: proj,
             projectedPct,
-            driftPct: currentPct - targetPct,
+            driftPct: isUnattributed || rawTargetSum <= 0 ? 0 : currentPct - targetPct,
             isUnattributed,
         };
     });

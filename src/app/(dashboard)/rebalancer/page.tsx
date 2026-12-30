@@ -386,7 +386,10 @@ export default function RebalancerPage() {
     useEffect(() => {
         if (!isFiltersLoaded) return;
         const controller = new AbortController();
-        void fetchData(controller.signal);
+        const run = async () => {
+            await fetchData(controller.signal);
+        };
+        void run();
         return () => controller.abort();
     }, [isFiltersLoaded, fetchData, syncTick]);
 
@@ -749,9 +752,11 @@ export default function RebalancerPage() {
             const seeded = solveLookThroughRebalance({
                 holdings: rebalanceData.map((r) => ({
                     symbol: r.symbol,
+                    name: r.name ?? null,
                     investmentType: r.investmentType || 'ETF',
                     currentValue: r.currentValue,
                     priceInTargetCurrency: r.priceInTargetCurrency || r.assetPrice,
+                    assetCurrency: r.assetCurrency,
                     sector: r.sector,
                     country: r.country,
                     sectorAllocations: r.sectorAllocations,
@@ -790,7 +795,7 @@ export default function RebalancerPage() {
         return evaluateSingleStockConcentration(
             rebalanceData.map((r) => ({
                 symbol: r.symbol,
-                name: r.symbol,
+                name: r.name || r.symbol,
                 type: r.investmentType || 'ETF',
                 value: r.currentValue,
                 currency: r.assetCurrency,
@@ -808,6 +813,7 @@ export default function RebalancerPage() {
         return solveLookThroughRebalance({
             holdings: rebalanceData.map((r) => ({
                 symbol: r.symbol,
+                name: r.name ?? null,
                 investmentType: r.investmentType || 'ETF',
                 currentValue: r.currentValue,
                 priceInTargetCurrency: r.priceInTargetCurrency || r.assetPrice,

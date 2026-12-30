@@ -718,18 +718,52 @@ function isUsEquityDomiciled(h: AssetLocationHoldingInput): boolean {
 }
 
 function holdsSignificantUsOrIntl(h: AssetLocationHoldingInput): { usPct: number; intlPct: number } {
-    let usPct = 0;
-    let intlPct = 0;
+    const entries: Array<{ name: string; weight: number }> = [];
+    const pushObjEntries = (obj: Record<string, unknown>) => {
+        const rawName = obj.name ?? obj.country;
+        const rawWeight = obj.weight ?? obj.percentage;
+        if (rawName !== undefined && rawWeight !== undefined) {
+            const name = String(rawName).trim().toLowerCase();
+            const w = Number(rawWeight);
+            if (name && Number.isFinite(w) && w > 0) {
+                entries.push({ name, weight: w });
+            }
+            return;
+        }
+        for (const [k, v] of Object.entries(obj)) {
+            const name = k.trim().toLowerCase();
+            const w = Number(v);
+            if (name && Number.isFinite(w) && w > 0) {
+                entries.push({ name, weight: w });
+            }
+        }
+    };
+
     if (Array.isArray(h.countryAllocations)) {
         for (const item of h.countryAllocations) {
             if (!item || typeof item !== 'object') continue;
-            const obj = item as Record<string, unknown>;
-            const name = String(obj.name ?? obj.country ?? '').toLowerCase();
-            const rawW = Number(obj.weight ?? obj.percentage ?? 0);
-            if (!Number.isFinite(rawW) || rawW <= 0) continue;
-            const pct = rawW <= 1.5 ? rawW * 100 : rawW;
-            if (/\b(united states|usa|us)\b/.test(name)) usPct += pct;
-            else if (!/\bcanada\b/.test(name)) intlPct += pct;
+            pushObjEntries(item as Record<string, unknown>);
+        }
+    } else if (h.countryAllocations && typeof h.countryAllocations === 'object') {
+        pushObjEntries(h.countryAllocations as Record<string, unknown>);
+    }
+
+    if (entries.length === 0) return { usPct: 0, intlPct: 0 };
+
+    const totalSum = entries.reduce((s, e) => s + e.weight, 0);
+    const scale = totalSum > 1.5 ? 1 : 100;
+
+    let usPct = 0;
+    let intlPct = 0;
+    for (const e of entries) {
+        const pct = e.weight * scale;
+        if (/\b(united states|u\.s\.a?\.?|usa|us)\b/.test(e.name)) {
+            usPct += pct;
+        } else if (
+            !/\b(canada|ca)\b/.test(e.name) &&
+            !/\b(unspecified|unknown|other|cash)\b/.test(e.name)
+        ) {
+            intlPct += pct;
         }
     }
     return { usPct, intlPct };
