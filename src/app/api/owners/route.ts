@@ -81,6 +81,8 @@ export async function POST(request: Request) {
             name?: unknown;
             taxJurisdiction?: unknown;
             costBasisMethod?: unknown;
+            marginalTaxRate?: unknown;
+            capitalGainsInclusion?: unknown;
             color?: unknown;
             isDefault?: unknown;
         }>(request, DEMO_MAX_BODY_BYTES);
@@ -98,6 +100,24 @@ export async function POST(request: Request) {
               : taxJurisdiction === 'US'
                 ? 'FIFO'
                 : 'CRA_ACB';
+
+        let marginalTaxRate: number | null = null;
+        if (body.marginalTaxRate !== undefined && body.marginalTaxRate !== null && body.marginalTaxRate !== '') {
+            const parsed = Number(body.marginalTaxRate);
+            if (!Number.isFinite(parsed) || parsed < 0 || parsed > 100) {
+                return NextResponse.json({ error: 'marginalTaxRate must be between 0 and 100.' }, { status: 400 });
+            }
+            marginalTaxRate = Math.round(parsed * 100) / 100;
+        }
+
+        let capitalGainsInclusion: number | null = null;
+        if (body.capitalGainsInclusion !== undefined && body.capitalGainsInclusion !== null && body.capitalGainsInclusion !== '') {
+            const parsed = Number(body.capitalGainsInclusion);
+            if (!Number.isFinite(parsed) || parsed < 0 || parsed > 100) {
+                return NextResponse.json({ error: 'capitalGainsInclusion must be between 0 and 100.' }, { status: 400 });
+            }
+            capitalGainsInclusion = Math.round(parsed * 100) / 100;
+        }
 
         let color: string | null = null;
         if (body.color !== undefined && body.color !== null && body.color !== '') {
@@ -164,6 +184,8 @@ export async function POST(request: Request) {
                     slug,
                     taxJurisdiction,
                     costBasisMethod,
+                    marginalTaxRate,
+                    capitalGainsInclusion,
                     color: resolvedColor,
                     isDefault,
                 },

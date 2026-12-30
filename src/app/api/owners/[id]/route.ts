@@ -38,6 +38,8 @@ export async function PUT(
             name?: unknown;
             taxJurisdiction?: unknown;
             costBasisMethod?: unknown;
+            marginalTaxRate?: unknown;
+            capitalGainsInclusion?: unknown;
             color?: unknown;
             isDefault?: unknown;
         }>(request, DEMO_MAX_BODY_BYTES);
@@ -48,6 +50,8 @@ export async function PUT(
             name?: string;
             taxJurisdiction?: string;
             costBasisMethod?: string;
+            marginalTaxRate?: number | null;
+            capitalGainsInclusion?: number | null;
             color?: string | null;
             isDefault?: boolean;
         } = {};
@@ -72,6 +76,28 @@ export async function PUT(
                 return NextResponse.json({ error: 'Invalid costBasisMethod.' }, { status: 400 });
             }
             updateData.costBasisMethod = method;
+        }
+        if (body.marginalTaxRate !== undefined) {
+            if (body.marginalTaxRate === null || body.marginalTaxRate === '') {
+                updateData.marginalTaxRate = null;
+            } else {
+                const parsed = Number(body.marginalTaxRate);
+                if (!Number.isFinite(parsed) || parsed < 0 || parsed > 100) {
+                    return NextResponse.json({ error: 'marginalTaxRate must be between 0 and 100.' }, { status: 400 });
+                }
+                updateData.marginalTaxRate = Math.round(parsed * 100) / 100;
+            }
+        }
+        if (body.capitalGainsInclusion !== undefined) {
+            if (body.capitalGainsInclusion === null || body.capitalGainsInclusion === '') {
+                updateData.capitalGainsInclusion = null;
+            } else {
+                const parsed = Number(body.capitalGainsInclusion);
+                if (!Number.isFinite(parsed) || parsed < 0 || parsed > 100) {
+                    return NextResponse.json({ error: 'capitalGainsInclusion must be between 0 and 100.' }, { status: 400 });
+                }
+                updateData.capitalGainsInclusion = Math.round(parsed * 100) / 100;
+            }
         }
         if (body.color !== undefined) {
             if (body.color === null || body.color === '') {

@@ -19,17 +19,20 @@ model Platform {
 }
 
 model Owner {
-  id              String             @id @default(uuid())
-  name            String
-  slug            String             @unique
-  taxJurisdiction String             @default("CA")      // CA, US, IN
-  costBasisMethod String             @default("CRA_ACB") // CRA_ACB, FIFO, HIFO, LIFO, SPEC_ID, INDIA_FIFO
-  color           String?
-  isDefault       Boolean            @default(false)
-  accounts        AccountOwnership[]
-  userAccess      UserOwnerAccess[]
-  createdAt       DateTime           @default(now())
-  updatedAt       DateTime           @updatedAt
+  id                    String             @id @default(uuid())
+  name                  String
+  slug                  String             @unique
+  taxJurisdiction       String             @default("CA")      // CA, US, IN
+  costBasisMethod       String             @default("CRA_ACB") // CRA_ACB, FIFO, HIFO, LIFO, SPEC_ID, INDIA_FIFO
+  marginalTaxRate       Float?                                 // Optional owner marginal tax rate (%)
+  capitalGainsInclusion Float?                                 // Optional capital gains inclusion rate (%)
+  color                 String?
+  isDefault             Boolean            @default(false)
+  accounts              AccountOwnership[]
+  userAccess            UserOwnerAccess[]
+  taxProxyPairs         TaxProxyPair[]
+  createdAt             DateTime           @default(now())
+  updatedAt             DateTime           @updatedAt
 }
 
 model AccountOwnership {
@@ -140,6 +143,8 @@ model MarketDataCache {
   dividendYield Float?
   exDividendDate DateTime?
   estNextDividendAmount Float?
+  expenseRatio  Float?   // Annual fund expense ratio (decimal, e.g. 0.0020 = 0.20%)
+  fundDomicile  String?  // CA, US, IE, IN, etc.
   marketTime    DateTime? // Actual market timestamp of the data
   metadataUpdatedAt DateTime? // Last time profile/sector/dividend metadata was refreshed
   historyUpdatedAt  DateTime? // Last time historical price series was refreshed
@@ -207,11 +212,28 @@ model User {
 }
 
 model Benchmark {
-  id        String   @id @default(uuid())
-  symbol    String   @unique
-  name      String
-  isSystem  Boolean  @default(false)
-  createdAt DateTime @default(now())
+  id         String   @id @default(uuid())
+  symbol     String   @unique
+  name       String
+  components Json?    // Optional blended components: Array<{ symbol: string; weight: number }>
+  isSystem   Boolean  @default(false)
+  createdAt  DateTime @default(now())
+}
+
+model TaxProxyPair {
+  id           String   @id @default(uuid())
+  ownerId      String?
+  owner        Owner?   @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  sourceSymbol String
+  proxySymbol  String
+  jurisdiction String   @default("CA") // CA, US, IN
+  reason       String?
+  isSystem     Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([ownerId])
+  @@index([sourceSymbol])
 }
 
 model HiddenDividend {

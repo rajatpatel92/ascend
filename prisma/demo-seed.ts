@@ -190,18 +190,82 @@ export async function seedMasterReferenceData(
     }
 
     const benchmarks = [
-        { symbol: '^GSPC', name: 'S&P 500', isSystem: true },
-        { symbol: '^IXIC', name: 'NASDAQ Composite', isSystem: true },
-        { symbol: '^GSPTSE', name: 'S&P/TSX Composite', isSystem: true },
-        { symbol: 'BTC-USD', name: 'Bitcoin', isSystem: true },
-        { symbol: 'XEQT.TO', name: 'iShares Core Equity (XEQT)', isSystem: true },
+        { symbol: '^GSPC', name: 'S&P 500', isSystem: true, components: undefined },
+        { symbol: '^IXIC', name: 'NASDAQ Composite', isSystem: true, components: undefined },
+        { symbol: '^GSPTSE', name: 'S&P/TSX Composite', isSystem: true, components: undefined },
+        { symbol: 'BTC-USD', name: 'Bitcoin', isSystem: true, components: undefined },
+        { symbol: 'XEQT.TO', name: 'iShares Core Equity (XEQT)', isSystem: true, components: undefined },
+        {
+            symbol: 'BLEND:CCP',
+            name: 'Canadian Couch Potato (30/50/20)',
+            isSystem: true,
+            components: [
+                { symbol: '^GSPTSE', weight: 30 },
+                { symbol: '^GSPC', weight: 50 },
+                { symbol: 'XBB.TO', weight: 20 },
+            ],
+        },
+        {
+            symbol: 'BLEND:6040',
+            name: '60/40 Global Blend',
+            isSystem: true,
+            components: [
+                { symbol: '^GSPC', weight: 60 },
+                { symbol: 'AGG', weight: 40 },
+            ],
+        },
+        {
+            symbol: 'BLEND:NA_IN',
+            name: 'NA + India Growth (55/25/20)',
+            isSystem: true,
+            components: [
+                { symbol: '^GSPC', weight: 55 },
+                { symbol: '^GSPTSE', weight: 25 },
+                { symbol: '^NSEI', weight: 20 },
+            ],
+        },
     ];
     for (const b of benchmarks) {
         await client.benchmark.upsert({
             where: { symbol: b.symbol },
-            update: {},
-            create: b,
+            update: b.components ? { components: b.components } : {},
+            create: b.components
+                ? { symbol: b.symbol, name: b.name, isSystem: b.isSystem, components: b.components }
+                : { symbol: b.symbol, name: b.name, isSystem: b.isSystem },
         });
+    }
+
+    if (client.taxProxyPair?.upsert) {
+        const defaultProxies = [
+            { id: 'tp-ca-vun-xuu', sourceSymbol: 'VUN.TO', proxySymbol: 'XUU.TO', jurisdiction: 'CA', reason: 'CRSP US Total Market → S&P Total Market (different index provider)' },
+            { id: 'tp-ca-xuu-vun', sourceSymbol: 'XUU.TO', proxySymbol: 'VUN.TO', jurisdiction: 'CA', reason: 'S&P Total Market → CRSP US Total Market (different index provider)' },
+            { id: 'tp-ca-veqt-xeqt', sourceSymbol: 'VEQT.TO', proxySymbol: 'XEQT.TO', jurisdiction: 'CA', reason: 'FTSE Global All Cap → S&P/MSCI All-Equity (different index family & weights)' },
+            { id: 'tp-ca-xeqt-veqt', sourceSymbol: 'XEQT.TO', proxySymbol: 'VEQT.TO', jurisdiction: 'CA', reason: 'S&P/MSCI All-Equity → FTSE Global All Cap (different index family & weights)' },
+            { id: 'tp-ca-vfv-zsp', sourceSymbol: 'VFV.TO', proxySymbol: 'ZSP.TO', jurisdiction: 'CA', reason: 'Alternative S&P 500 CAD wrapper (verify tax advisor comfort before use)' },
+            { id: 'tp-ca-vfv-vun', sourceSymbol: 'VFV.TO', proxySymbol: 'VUN.TO', jurisdiction: 'CA', reason: 'S&P 500 → CRSP US Total Market (distinct broad US index)' },
+            { id: 'tp-ca-xic-vcn', sourceSymbol: 'XIC.TO', proxySymbol: 'VCN.TO', jurisdiction: 'CA', reason: 'S&P/TSX Capped Composite → FTSE Canada All Cap' },
+            { id: 'tp-ca-vcn-xic', sourceSymbol: 'VCN.TO', proxySymbol: 'XIC.TO', jurisdiction: 'CA', reason: 'FTSE Canada All Cap → S&P/TSX Capped Composite' },
+            { id: 'tp-ca-xef-viu', sourceSymbol: 'XEF.TO', proxySymbol: 'VIU.TO', jurisdiction: 'CA', reason: 'MSCI EAFE IMI → FTSE Developed All Cap ex North America' },
+            { id: 'tp-ca-viu-xef', sourceSymbol: 'VIU.TO', proxySymbol: 'XEF.TO', jurisdiction: 'CA', reason: 'FTSE Developed All Cap ex NA → MSCI EAFE IMI' },
+            { id: 'tp-ca-zag-xbb', sourceSymbol: 'ZAG.TO', proxySymbol: 'XBB.TO', jurisdiction: 'CA', reason: 'BMO Aggregate Bond → iShares Core Canadian Universe Bond' },
+            { id: 'tp-ca-xbb-vab', sourceSymbol: 'XBB.TO', proxySymbol: 'VAB.TO', jurisdiction: 'CA', reason: 'iShares Core Universe Bond → Vanguard Canadian Aggregate Bond' },
+            { id: 'tp-us-vti-schb', sourceSymbol: 'VTI', proxySymbol: 'SCHB', jurisdiction: 'US', reason: 'CRSP US Total Market → Dow Jones U.S. Broad Stock Market' },
+            { id: 'tp-us-schb-itot', sourceSymbol: 'SCHB', proxySymbol: 'ITOT', jurisdiction: 'US', reason: 'Dow Jones U.S. Broad → S&P Total Market' },
+            { id: 'tp-us-voo-itot', sourceSymbol: 'VOO', proxySymbol: 'ITOT', jurisdiction: 'US', reason: 'S&P 500 → S&P Total Market (broader index exposure)' },
+            { id: 'tp-us-voo-schb', sourceSymbol: 'VOO', proxySymbol: 'SCHB', jurisdiction: 'US', reason: 'S&P 500 → Dow Jones U.S. Broad Stock Market' },
+            { id: 'tp-us-vxus-ixus', sourceSymbol: 'VXUS', proxySymbol: 'IXUS', jurisdiction: 'US', reason: 'FTSE Global All Cap ex US → MSCI ACWI ex USA IMI' },
+            { id: 'tp-us-ixus-vxus', sourceSymbol: 'IXUS', proxySymbol: 'VXUS', jurisdiction: 'US', reason: 'MSCI ACWI ex USA IMI → FTSE Global All Cap ex US' },
+            { id: 'tp-us-qqq-schg', sourceSymbol: 'QQQ', proxySymbol: 'SCHG', jurisdiction: 'US', reason: 'Nasdaq-100 → Dow Jones U.S. Large-Cap Growth' },
+            { id: 'tp-us-bnd-agg', sourceSymbol: 'BND', proxySymbol: 'AGG', jurisdiction: 'US', reason: 'Bloomberg US Aggregate Float-Adjusted → Core US Aggregate' },
+            { id: 'tp-in-nifty-jr', sourceSymbol: 'NIFTYBEES.NS', proxySymbol: 'JUNIORBEES.NS', jurisdiction: 'IN', reason: 'Nifty 50 → Nifty Next 50 (distinct Indian equity index)' },
+        ];
+        for (const p of defaultProxies) {
+            await client.taxProxyPair.upsert({
+                where: { id: p.id },
+                update: {},
+                create: { ...p, ownerId: null, isSystem: true },
+            });
+        }
     }
 }
 

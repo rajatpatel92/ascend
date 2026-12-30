@@ -12,6 +12,7 @@ export const DEMO_ENTITY_LIMITS = {
     maxInvestments: 100,
     maxFireProfiles: 10,
     maxRebalancerProfiles: 10,
+    maxTaxProxyPairs: 50,
     maxImportRowsDemo: 50,
     maxImportSymbolsDemo: 10,
     maxImportRowsProd: 2000,

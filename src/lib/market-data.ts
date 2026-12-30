@@ -716,6 +716,8 @@ export class MarketDataService {
                     dividendYield: true,
                     exDividendDate: true,
                     estNextDividendAmount: true,
+                    expenseRatio: true,
+                    fundDomicile: true,
                     marketTime: true,
                     lastUpdated: true,
                 },
@@ -1016,7 +1018,7 @@ export class MarketDataService {
                         try {
                             quoteSummary = await apiThrottler.add(() => yahooFinance.quoteSummary(
                                 fetchSymbol,
-                                { modules: ['price', 'summaryProfile', 'summaryDetail', 'topHoldings', 'calendarEvents', 'defaultKeyStatistics'] },
+                                { modules: ['price', 'summaryProfile', 'summaryDetail', 'topHoldings', 'calendarEvents', 'defaultKeyStatistics', 'fundProfile'] },
                                 { validateResult: false }
                             )) as any;
                         } catch (e: any) {
@@ -1054,6 +1056,7 @@ export class MarketDataService {
                     const holdings: any = quoteSummary?.topHoldings || {};
                     const calendar: any = quoteSummary?.calendarEvents || {};
                     const keyStats: any = quoteSummary?.defaultKeyStatistics || {};
+                    const fundProfile: any = quoteSummary?.fundProfile || {};
 
                     let dividendRate = firstPositive(
                         detail.dividendRate,
@@ -1253,6 +1256,32 @@ export class MarketDataService {
                         (!supportsMetadata || !shouldEstimateDividends(symbol, quoteType))
                     );
 
+                    const rawExpRatio =
+                        typeof fundProfile?.feesExpensesInvestment?.annualReportExpenseRatio === 'number'
+                            ? fundProfile.feesExpensesInvestment.annualReportExpenseRatio
+                            : typeof fundProfile?.feesExpensesInvestment?.netExpRatio === 'number'
+                              ? fundProfile.feesExpensesInvestment.netExpRatio
+                              : typeof detail?.annualReportExpenseRatio === 'number'
+                                ? detail.annualReportExpenseRatio
+                                : null;
+                    const normalizedExpenseRatio =
+                        rawExpRatio !== null && Number.isFinite(rawExpRatio) && rawExpRatio >= 0 && rawExpRatio <= 0.25
+                            ? rawExpRatio
+                            : cached?.expenseRatio ?? null;
+                    const upperSym = fetchSymbol.toUpperCase();
+                    const inferredDomicile =
+                        (typeof fundProfile?.domicile === 'string' && fundProfile.domicile.trim().length > 0
+                            ? fundProfile.domicile.trim().toUpperCase().slice(0, 8)
+                            : null) ??
+                        (upperSym.endsWith('.TO') || upperSym.endsWith('.V') || upperSym.endsWith('.NE') || upperSym.endsWith('.CN')
+                            ? 'CA'
+                            : upperSym.endsWith('.NS') || upperSym.endsWith('.BO') || upperSym.endsWith('.AMFI') || upperSym.endsWith('.ULIP')
+                              ? 'IN'
+                              : isFundLike
+                                ? 'US'
+                                : null);
+                    const resolvedFundDomicile = inferredDomicile ?? cached?.fundDomicile ?? null;
+
                     const updatePayload: Record<string, any> = {
                         price: data.price,
                         change: data.regularMarketChange,
@@ -1262,6 +1291,8 @@ export class MarketDataService {
                         dividendYield: data.dividendYield,
                         exDividendDate: data.exDividendDate,
                         estNextDividendAmount: data.estNextDividendAmount,
+                        ...(normalizedExpenseRatio !== null ? { expenseRatio: normalizedExpenseRatio } : {}),
+                        ...(resolvedFundDomicile ? { fundDomicile: resolvedFundDomicile } : {}),
                         marketTime: data.regularMarketTime,
                         lastUpdated: now,
                     };

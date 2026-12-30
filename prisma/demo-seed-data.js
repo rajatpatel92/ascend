@@ -69,6 +69,8 @@ exports.DEMO_SYMBOL_CATALOG = [
         dividendYield: 0.0195,
         estNextDividendAmount: 0.17,
         nextExDivDaysAhead: 24,
+        expenseRatio: 0.0020,
+        fundDomicile: 'CA',
         inInitialPortfolio: true,
         sectorAllocations: [
             { Technology: 0.24 },
@@ -130,6 +132,8 @@ exports.DEMO_SYMBOL_CATALOG = [
         dividendYield: 0.0118,
         estNextDividendAmount: 0.43,
         nextExDivDaysAhead: 31,
+        expenseRatio: 0.0009,
+        fundDomicile: 'CA',
         inInitialPortfolio: true,
         sectorAllocations: [
             { Technology: 0.32 },
@@ -172,6 +176,8 @@ exports.DEMO_SYMBOL_CATALOG = [
         dividendYield: 0.0359,
         estNextDividendAmount: 0.26,
         nextExDivDaysAhead: 18,
+        expenseRatio: 0.0006,
+        fundDomicile: 'US',
         inInitialPortfolio: true,
         sectorAllocations: [
             { 'Financial Services': 0.19 },
