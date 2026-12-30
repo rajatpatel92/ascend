@@ -27,6 +27,13 @@ export interface RebalanceItem {
     assetCurrency: string;
     priceInTargetCurrency?: number;
     accounts?: AccountHoldingBreakdown[];
+    sector?: string | null;
+    country?: string | null;
+    sectorAllocations?: unknown;
+    countryAllocations?: unknown;
+    topHoldings?: unknown;
+    expenseRatio?: number | null;
+    fundDomicile?: string | null;
 }
 
 export interface TargetConfig {

@@ -289,12 +289,65 @@ export async function POST(request: Request) {
 
             const rawId = typeof raw.id === 'string' ? raw.id.trim() : '';
             const rawName = typeof raw.name === 'string' ? raw.name.trim() : '';
+            const VALID_DIMS = new Set([
+                'TICKER',
+                'CATEGORY',
+                'LOOKTHROUGH_GEO',
+                'LOOKTHROUGH_SECTOR',
+                'UNDERLYING_ASSET_CLASS',
+            ]);
+            const dimension =
+                typeof raw.dimension === 'string' && VALID_DIMS.has(raw.dimension)
+                    ? (raw.dimension as RebalanceProfile['dimension'])
+                    : 'TICKER';
+
+            let lookThroughTargets: RebalanceProfile['lookThroughTargets'];
+            if (raw.lookThroughTargets && typeof raw.lookThroughTargets === 'object' && !Array.isArray(raw.lookThroughTargets)) {
+                const sanitized: Record<string, Array<{ bucket: string; targetPercentage: number }>> = {};
+                for (const [dimKey, entries] of Object.entries(raw.lookThroughTargets as Record<string, unknown>)) {
+                    if (!VALID_DIMS.has(dimKey) || !Array.isArray(entries)) continue;
+                    sanitized[dimKey] = entries
+                        .slice(0, 30)
+                        .filter((e): e is Record<string, unknown> => Boolean(e && typeof e === 'object'))
+                        .map((e) => ({
+                            bucket: String(e.bucket || '').trim().slice(0, 64),
+                            targetPercentage: Math.max(0, Math.min(100, Number(e.targetPercentage) || 0)),
+                        }))
+                        .filter((e) => e.bucket.length > 0);
+                }
+                lookThroughTargets = sanitized;
+            }
+
+            let candidateTickers: Record<string, string> | undefined;
+            if (raw.candidateTickers && typeof raw.candidateTickers === 'object' && !Array.isArray(raw.candidateTickers)) {
+                const sanitizedMap: Record<string, string> = {};
+                for (const [bucket, ticker] of Object.entries(raw.candidateTickers as Record<string, unknown>).slice(0, 40)) {
+                    const cleanBucket = bucket.trim().slice(0, 64);
+                    const cleanTicker = typeof ticker === 'string' ? ticker.trim().toUpperCase().slice(0, 32) : '';
+                    if (cleanBucket && cleanTicker) {
+                        sanitizedMap[cleanBucket] = cleanTicker;
+                    }
+                }
+                candidateTickers = sanitizedMap;
+            }
+
+            const concentrationCapEnabled = Boolean(raw.concentrationCapEnabled);
+            const rawMaxPct = Number(raw.maxSingleStockPercent);
+            const maxSingleStockPercent =
+                Number.isFinite(rawMaxPct) && rawMaxPct >= 2 && rawMaxPct <= 50
+                    ? Math.round(rawMaxPct * 100) / 100
+                    : 7.5;
+
             incomingProfile = {
                 id: (demo ? rawId.slice(0, 80) : rawId) || `profile-${Date.now()}`,
                 name: (demo ? rawName.slice(0, DEMO_ENTITY_LIMITS.maxProfileNameLength) : rawName) || 'Untitled Profile',
-                dimension: raw.dimension === 'CATEGORY' ? 'CATEGORY' : 'TICKER',
+                dimension,
                 tickerTargets: tickerRes.items,
                 categoryTargets: categoryRes.items,
+                ...(lookThroughTargets ? { lookThroughTargets } : {}),
+                ...(candidateTickers ? { candidateTickers } : {}),
+                concentrationCapEnabled,
+                maxSingleStockPercent,
                 updatedAt: new Date().toISOString()
             };
         }

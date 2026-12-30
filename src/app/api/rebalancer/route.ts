@@ -574,6 +574,43 @@ export async function GET(request: NextRequest) {
             });
         }
 
+        // Batch-fetch look-through & fee metadata in a single query (zero N+1)
+        const metadataBySymbol = new Map<string, {
+            sector: string | null;
+            country: string | null;
+            sectorAllocations: unknown;
+            countryAllocations: unknown;
+            topHoldings: unknown;
+            expenseRatio: number | null;
+            fundDomicile: string | null;
+        }>();
+        if (allSymbols.length > 0 && typeof prisma.marketDataCache?.findMany === 'function') {
+            const metaRows = await prisma.marketDataCache.findMany({
+                where: { symbol: { in: allSymbols } },
+                select: {
+                    symbol: true,
+                    sector: true,
+                    country: true,
+                    sectorAllocations: true,
+                    countryAllocations: true,
+                    topHoldings: true,
+                    expenseRatio: true,
+                    fundDomicile: true,
+                },
+            });
+            for (const row of metaRows) {
+                metadataBySymbol.set(row.symbol, {
+                    sector: row.sector ?? null,
+                    country: row.country ?? null,
+                    sectorAllocations: row.sectorAllocations ?? null,
+                    countryAllocations: row.countryAllocations ?? null,
+                    topHoldings: row.topHoldings ?? null,
+                    expenseRatio: typeof row.expenseRatio === 'number' ? row.expenseRatio : null,
+                    fundDomicile: row.fundDomicile ?? null,
+                });
+            }
+        }
+
         // 4. Calculate Drift & Account Breakdown (with DB-resolved taxStatus)
         const rebalanceData = holdingDetails.map(h => {
             const currentValue = h.currentValue;
@@ -620,6 +657,8 @@ export async function GET(request: NextRequest) {
                     .sort((a, b) => b.value - a.value)
                 : [];
 
+            const meta = metadataBySymbol.get(h.symbol);
+
             return {
                 symbol: h.symbol,
                 investmentType: symbolTypeMap.get(h.symbol) || 'Uncategorized',
@@ -637,7 +676,14 @@ export async function GET(request: NextRequest) {
                 assetPrice: h.price,
                 assetCurrency: h.assetCurrency,
                 priceInTargetCurrency,
-                accounts
+                accounts,
+                sector: meta?.sector ?? null,
+                country: meta?.country ?? null,
+                sectorAllocations: meta?.sectorAllocations ?? null,
+                countryAllocations: meta?.countryAllocations ?? null,
+                topHoldings: meta?.topHoldings ?? null,
+                expenseRatio: meta?.expenseRatio ?? null,
+                fundDomicile: meta?.fundDomicile ?? null,
             };
         });
 
@@ -680,6 +726,33 @@ export async function GET(request: NextRequest) {
             (amount, fromCur) => convertCurrency(amount, fromCur, normalizedTargetCurrency)
         );
 
+        const idleCashByAccount = eligibleAccountsPayload
+            .map((acc) => {
+                const entry = cashMap.get(acc.id);
+                if (!entry || !entry.tracked) return null;
+                const nativeBalances: Record<string, number> = {};
+                let cashDisplay = 0;
+                for (const [cur, amt] of Object.entries(entry.balancesByCurrency)) {
+                    const num = Number(amt) || 0;
+                    if (Math.abs(num) > 0.0001) {
+                        nativeBalances[cur.toUpperCase()] = Math.round(num * 100) / 100;
+                        cashDisplay += convertCurrency(num, cur, normalizedTargetCurrency);
+                    }
+                }
+                if (cashDisplay <= 0.01) return null;
+                return {
+                    accountId: acc.id,
+                    accountName: acc.name,
+                    accountType: acc.type,
+                    platformName: acc.platformName,
+                    taxStatus: acc.taxStatus,
+                    cashDisplay: Math.round(cashDisplay * 100) / 100,
+                    nativeBalances,
+                };
+            })
+            .filter((item): item is NonNullable<typeof item> => item !== null)
+            .sort((a, b) => b.cashDisplay - a.cashDisplay);
+
         return NextResponse.json({
             totalValue,
             currency: normalizedTargetCurrency,
@@ -688,6 +761,7 @@ export async function GET(request: NextRequest) {
             eligibleAccounts: eligibleAccountsPayload,
             contributionRoom,
             cashSummary,
+            idleCashByAccount,
             fxWarnings
         });
     } catch (error: unknown) {

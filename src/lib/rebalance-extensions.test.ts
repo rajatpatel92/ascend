@@ -412,3 +412,86 @@ test('allocatePlanAcrossAccounts detects whole-share cap exhaustion when leftove
     assert.equal(taxable.suggestedShares, 5);
     assert.equal(taxable.fundingSource, 'OVERFLOW');
 });
+
+test('allocatePlanAcrossAccounts consumes tracked idle cash as INTERNAL_CASH with $0 contribution room deducted', () => {
+    const eligibleAccounts: EligibleAccountInfo[] = [
+        {
+            id: 'tfsa-1',
+            name: 'Alex',
+            type: 'TFSA',
+            currency: 'CAD',
+            platformName: 'Wealthsimple',
+            taxStatus: 'TAX_FREE',
+        },
+        {
+            id: 'margin-1',
+            name: 'Alex',
+            type: 'Margin',
+            currency: 'CAD',
+            platformName: 'Wealthsimple',
+            taxStatus: 'TAXABLE',
+        },
+    ];
+    const roomSummaries: OwnerAccountTypeRoomSummary[] = [
+        {
+            bucketKey: 'ALEX::TFSA::CAD',
+            ownerName: 'Alex',
+            accountType: 'TFSA',
+            currency: 'CAD',
+            taxStatus: 'TAX_FREE',
+            taxYear: 2026,
+            windowStart: '2026-01-01',
+            windowEnd: '2026-12-31',
+            hasLimit: true,
+            limitDisplay: 7000,
+            usedDisplay: 7000,
+            remainingDisplay: 0, // TFSA annual room is exhausted!
+            isExceeded: false,
+            overlappingNextWindow: null,
+        } as OwnerAccountTypeRoomSummary,
+    ];
+    const rows = [
+        {
+            symbol: 'XEQT.TO',
+            currentPercent: 0,
+            targetPercent: 100,
+            glidePathPercent: null,
+            driftPercent: -100,
+            currentValue: 0,
+            targetValue: 1000,
+            driftValue: -1000,
+            action: 'BUY',
+            actionShares: 10,
+            assetPrice: 100,
+            assetCurrency: 'CAD',
+            priceInTargetCurrency: 100,
+            effectiveAction: 'BUY' as const,
+            tradeValue: 1000,
+            tradeShares: 10,
+            postTradeValue: 1000,
+            postTradePercent: 100,
+            postTradeDriftPercent: 0,
+            isOutOfBand: true,
+            isUntargeted: false,
+            accounts: [],
+        },
+    ];
+
+    const result = allocatePlanAcrossAccounts({
+        rows,
+        eligibleAccounts,
+        roomSummaries,
+        idleCashByAccount: [{ accountId: 'tfsa-1', cashDisplay: 600 }],
+        wholeShares: true,
+    });
+    const guidance = result.guidanceBySymbol.get('XEQT.TO')!;
+    const tfsa = guidance.allocations.find((a) => a.accountType === 'TFSA')!;
+    const taxable = guidance.allocations.find((a) => a.accountType === 'Margin')!;
+    assert.equal(tfsa.suggestedShares, 6);
+    assert.equal(tfsa.fundingSource, 'INTERNAL_CASH');
+    assert.equal(tfsa.internalCashValue, 600);
+    assert.equal(tfsa.newContributionValue, 0);
+    assert.equal(taxable.suggestedShares, 4);
+    assert.equal(taxable.fundingSource, 'OVERFLOW');
+});
+

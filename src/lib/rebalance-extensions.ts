@@ -16,7 +16,13 @@ import {
 
 export type { TaxStatus };
 
-export type FundingSource = 'INTERNAL_PROCEEDS' | 'NEW_CONTRIBUTION' | 'OVERFLOW' | 'MIXED' | 'NONE';
+export type FundingSource =
+    | 'INTERNAL_PROCEEDS'
+    | 'INTERNAL_CASH'
+    | 'NEW_CONTRIBUTION'
+    | 'OVERFLOW'
+    | 'MIXED'
+    | 'NONE';
 
 export interface EligibleAccountInfo {
     id: string;
@@ -41,6 +47,7 @@ export interface AccountTradeAllocation {
     suggestedValue: number;
     fundingSource?: FundingSource;
     internalProceedsValue?: number;
+    internalCashValue?: number;
     newContributionValue?: number;
     overflowValue?: number;
     capYear?: number | null;
@@ -57,7 +64,17 @@ export interface AccountTradeGuidance {
     capSpillNote?: string | null;
 }
 
-export type RebalanceDimension = 'TICKER' | 'CATEGORY';
+export type RebalanceDimension =
+    | 'TICKER'
+    | 'CATEGORY'
+    | 'LOOKTHROUGH_GEO'
+    | 'LOOKTHROUGH_SECTOR'
+    | 'UNDERLYING_ASSET_CLASS';
+
+export interface LookThroughTargetEntry {
+    bucket: string;
+    targetPercentage: number;
+}
 
 export interface CategoryTargetConfig {
     investmentType: string;
@@ -90,6 +107,10 @@ export interface RebalanceProfile {
     dimension: RebalanceDimension;
     tickerTargets: TargetConfig[];
     categoryTargets: CategoryTargetConfig[];
+    lookThroughTargets?: Record<string, LookThroughTargetEntry[]>;
+    candidateTickers?: Record<string, string>;
+    concentrationCapEnabled?: boolean;
+    maxSingleStockPercent?: number;
     accountTypes?: string[];
     investmentTypes?: string[];
     excludeSymbols?: string;
@@ -349,6 +370,7 @@ export function allocatePlanAcrossAccounts(params: {
     rows: PlannedRebalanceRow[];
     eligibleAccounts: EligibleAccountInfo[];
     roomSummaries: OwnerAccountTypeRoomSummary[];
+    idleCashByAccount?: Map<string, number> | Array<{ accountId: string; cashDisplay: number }>;
     taxStatusMap?: Map<string, TaxStatus>;
     wholeShares: boolean;
     formatMoney?: (val: number) => string;
@@ -357,6 +379,7 @@ export function allocatePlanAcrossAccounts(params: {
         rows,
         eligibleAccounts,
         roomSummaries,
+        idleCashByAccount,
         taxStatusMap,
         wholeShares,
         formatMoney = (val) => val.toFixed(0)
@@ -364,6 +387,20 @@ export function allocatePlanAcrossAccounts(params: {
 
     const guidanceBySymbol = new Map<string, AccountTradeGuidance>();
     const internalProceedsByAccId = new Map<string, number>();
+    const internalCashByAccId = new Map<string, number>();
+    if (idleCashByAccount instanceof Map) {
+        for (const [accId, cash] of idleCashByAccount.entries()) {
+            if (accId && Number.isFinite(cash) && cash > VALUE_EPSILON) {
+                internalCashByAccId.set(accId, cash);
+            }
+        }
+    } else if (Array.isArray(idleCashByAccount)) {
+        for (const item of idleCashByAccount) {
+            if (item?.accountId && Number.isFinite(item.cashDisplay) && item.cashDisplay > VALUE_EPSILON) {
+                internalCashByAccId.set(item.accountId, item.cashDisplay);
+            }
+        }
+    }
 
     // Build shared mutable room ledgers (display currency)
     interface RoomLedger {
@@ -585,7 +622,7 @@ export function allocatePlanAcrossAccounts(params: {
         });
     }
 
-    // Pass 2: BUYs (Internal proceeds first, then Tax-Free -> Tax-Deferred -> Taxable with cap & auto-spill)
+    // Pass 2: BUYs (Internal proceeds -> Tracked idle cash -> Tax-Free -> Tax-Deferred -> Taxable with cap & auto-spill)
     let capSpillCount = 0;
 
     for (const row of buyRows) {
@@ -669,6 +706,7 @@ export function allocatePlanAcrossAccounts(params: {
             shares: number;
             value: number;
             internalProceedsValue: number;
+            internalCashValue: number;
             newContributionValue: number;
             overflowValue: number;
             fundingSource: FundingSource;
@@ -684,6 +722,7 @@ export function allocatePlanAcrossAccounts(params: {
         ) => {
             const prev = assignedByKey.get(cand.key);
             const incInternal = fundingSource === 'INTERNAL_PROCEEDS' ? value : 0;
+            const incCash = fundingSource === 'INTERNAL_CASH' ? value : 0;
             const incNew = fundingSource === 'NEW_CONTRIBUTION' ? value : 0;
             const incOverflow = fundingSource === 'OVERFLOW' ? value : 0;
 
@@ -692,6 +731,7 @@ export function allocatePlanAcrossAccounts(params: {
                     shares,
                     value,
                     internalProceedsValue: incInternal,
+                    internalCashValue: incCash,
                     newContributionValue: incNew,
                     overflowValue: incOverflow,
                     fundingSource,
@@ -701,10 +741,12 @@ export function allocatePlanAcrossAccounts(params: {
                 prev.shares += shares;
                 prev.value += value;
                 prev.internalProceedsValue += incInternal;
+                prev.internalCashValue += incCash;
                 prev.newContributionValue += incNew;
                 prev.overflowValue += incOverflow;
                 const activeKinds = [
                     prev.internalProceedsValue > VALUE_EPSILON,
+                    prev.internalCashValue > VALUE_EPSILON,
                     prev.newContributionValue > VALUE_EPSILON,
                     prev.overflowValue > VALUE_EPSILON
                 ].filter(Boolean).length;
@@ -714,6 +756,8 @@ export function allocatePlanAcrossAccounts(params: {
                     prev.fundingSource = 'OVERFLOW';
                 } else if (prev.newContributionValue > VALUE_EPSILON) {
                     prev.fundingSource = 'NEW_CONTRIBUTION';
+                } else if (prev.internalCashValue > VALUE_EPSILON) {
+                    prev.fundingSource = 'INTERNAL_CASH';
                 } else {
                     prev.fundingSource = 'INTERNAL_PROCEEDS';
                 }
@@ -760,6 +804,33 @@ export function allocatePlanAcrossAccounts(params: {
             remainingValue = Math.max(0, remainingValue - value);
             remainingShares = Math.max(0, remainingShares - shares);
             recordAllocation(cand, shares, value, 'INTERNAL_PROCEEDS', null);
+        }
+
+        // Step 2a-cash: Consume already-deposited tracked idle cash (deducts $0 from annual contribution room)
+        if (internalCashByAccId.size > 0 && remainingValue > VALUE_EPSILON) {
+            const cashOrdered = [...candidates].sort((a, b) => {
+                const rankDiff = getSellPriorityRank(a.taxStatus) - getSellPriorityRank(b.taxStatus);
+                if (rankDiff !== 0) return rankDiff;
+                if (a.isHolding !== b.isHolding) return a.isHolding ? -1 : 1;
+                const aCash = a.accountId ? (internalCashByAccId.get(a.accountId) || 0) : 0;
+                const bCash = b.accountId ? (internalCashByAccId.get(b.accountId) || 0) : 0;
+                return bCash - aCash;
+            });
+
+            for (const cand of cashOrdered) {
+                if (remainingValue <= VALUE_EPSILON) break;
+                if (!cand.accountId) continue;
+                const availableCash = internalCashByAccId.get(cand.accountId) || 0;
+                if (availableCash <= VALUE_EPSILON) continue;
+
+                const { shares, value } = computeAssignable(Math.min(remainingValue, availableCash));
+                if (value <= VALUE_EPSILON) continue;
+
+                internalCashByAccId.set(cand.accountId, Math.max(0, availableCash - value));
+                remainingValue = Math.max(0, remainingValue - value);
+                remainingShares = Math.max(0, remainingShares - shares);
+                recordAllocation(cand, shares, value, 'INTERNAL_CASH', null);
+            }
         }
 
         // Step 2b: Route remaining external buy with tax-tier priority, contribution caps, and auto-spill
@@ -833,6 +904,7 @@ export function allocatePlanAcrossAccounts(params: {
                 suggestedValue: assigned ? assigned.value : 0,
                 fundingSource: assigned ? assigned.fundingSource : 'NONE',
                 internalProceedsValue: assigned ? assigned.internalProceedsValue : 0,
+                internalCashValue: assigned ? assigned.internalCashValue : 0,
                 newContributionValue: assigned ? assigned.newContributionValue : 0,
                 overflowValue: assigned ? assigned.overflowValue : 0,
                 capYear: assigned ? assigned.capYear : null

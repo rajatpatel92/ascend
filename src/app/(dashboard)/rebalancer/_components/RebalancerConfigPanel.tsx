@@ -19,9 +19,29 @@ import type { TargetConfig } from '@/lib/rebalance-planner';
 import {
     validateGlidePathSchedule,
     type CategoryTargetConfig,
+    type LookThroughTargetEntry,
     type RebalanceDimension,
     type RebalanceProfile
 } from '@/lib/rebalance-extensions';
+import {
+    LOOK_THROUGH_PRESETS,
+    getCanonicalBucketsForDimension,
+    type LookThroughRebalanceDimension,
+} from '@/lib/look-through-rebalancer';
+
+function isLookThroughDimension(d: RebalanceDimension): d is LookThroughRebalanceDimension {
+    return d === 'LOOKTHROUGH_GEO' || d === 'LOOKTHROUGH_SECTOR' || d === 'UNDERLYING_ASSET_CLASS';
+}
+
+function getDimensionLabel(d: RebalanceDimension): string {
+    switch (d) {
+        case 'CATEGORY': return 'Asset Type';
+        case 'LOOKTHROUGH_GEO': return 'Geo (X-Ray)';
+        case 'LOOKTHROUGH_SECTOR': return 'Sector (X-Ray)';
+        case 'UNDERLYING_ASSET_CLASS': return 'Asset Class (X-Ray)';
+        default: return 'Ticker';
+    }
+}
 
 interface SearchSuggestion {
     symbol: string;
@@ -35,6 +55,15 @@ interface RebalancerConfigPanelProps {
     onChangeDimension: (dimension: RebalanceDimension) => void;
     targets: TargetConfig[];
     categoryTargets: CategoryTargetConfig[];
+    lookThroughTargets: Record<string, LookThroughTargetEntry[]>;
+    candidateTickers: Record<string, string>;
+    concentrationCapEnabled: boolean;
+    maxSingleStockPercent: number;
+    onChangeLookThroughTargets: (next: Record<string, LookThroughTargetEntry[]>) => void;
+    onChangeCandidateTickers: (next: Record<string, string>) => void;
+    onChangeConcentrationCapEnabled: (enabled: boolean) => void;
+    onChangeMaxSingleStockPercent: (pct: number) => void;
+    onSeedLookThroughFromCurrent: (dim: LookThroughRebalanceDimension) => void;
     portfolioSymbols: string[];
     availableInvestmentTypes: string[];
     profiles: RebalanceProfile[];
@@ -64,6 +93,15 @@ export default function RebalancerConfigPanel({
     onChangeDimension,
     targets,
     categoryTargets,
+    lookThroughTargets,
+    candidateTickers,
+    concentrationCapEnabled,
+    maxSingleStockPercent,
+    onChangeLookThroughTargets,
+    onChangeCandidateTickers,
+    onChangeConcentrationCapEnabled,
+    onChangeMaxSingleStockPercent,
+    onSeedLookThroughFromCurrent,
     portfolioSymbols,
     availableInvestmentTypes,
     profiles,
@@ -175,7 +213,28 @@ export default function RebalancerConfigPanel({
         [categoryTargets]
     );
 
-    const activeTotalPercent = dimension === 'CATEGORY' ? totalCategoryPercent : totalTickerPercent;
+    const isLookThrough = isLookThroughDimension(dimension);
+    const activeLookThroughRows = useMemo(() => {
+        if (!isLookThroughDimension(dimension)) return [];
+        const existing = lookThroughTargets[dimension];
+        if (Array.isArray(existing) && existing.length > 0) return existing;
+        return getCanonicalBucketsForDimension(dimension).map((bucket) => ({
+            bucket,
+            targetPercentage: 0,
+        }));
+    }, [dimension, lookThroughTargets]);
+
+    const totalLookThroughPercent = useMemo(
+        () => activeLookThroughRows.reduce((sum, r) => sum + (Number.isFinite(r.targetPercentage) ? r.targetPercentage : 0), 0),
+        [activeLookThroughRows]
+    );
+
+    const activeTotalPercent =
+        dimension === 'CATEGORY'
+            ? totalCategoryPercent
+            : isLookThrough
+              ? totalLookThroughPercent
+              : totalTickerPercent;
 
     const duplicateSymbols = useMemo(() => {
         const seen = new Set<string>();
@@ -201,7 +260,12 @@ export default function RebalancerConfigPanel({
         return Array.from(dupes);
     }, [categoryTargets]);
 
-    const activeDuplicates = dimension === 'CATEGORY' ? duplicateCategories : duplicateSymbols;
+    const activeDuplicates =
+        dimension === 'CATEGORY'
+            ? duplicateCategories
+            : isLookThrough
+              ? []
+              : duplicateSymbols;
 
     const glideReport = useMemo(() => validateGlidePathSchedule(targets), [targets]);
 
@@ -283,7 +347,31 @@ export default function RebalancerConfigPanel({
     const isSumValid = Math.abs(activeTotalPercent - 100) < 0.05;
     const hasActiveRows = dimension === 'CATEGORY'
         ? categoryTargets.some((c) => c.investmentType.trim() !== '')
-        : targets.some((t) => t.symbol.trim() !== '');
+        : isLookThrough
+          ? activeLookThroughRows.some((r) => r.targetPercentage > 0)
+          : targets.some((t) => t.symbol.trim() !== '');
+
+    const updateLookThroughBucket = (bucket: string, val: number) => {
+        if (!isLookThroughDimension(dimension)) return;
+        const base = activeLookThroughRows.map((r) =>
+            r.bucket === bucket ? { ...r, targetPercentage: Math.max(0, Math.min(100, Number.isFinite(val) ? val : 0)) } : r
+        );
+        onChangeLookThroughTargets({ ...lookThroughTargets, [dimension]: base });
+    };
+
+    const normalizeLookThrough = () => {
+        if (!isLookThroughDimension(dimension) || totalLookThroughPercent <= 0) return;
+        const scaled = activeLookThroughRows.map((r) => ({
+            ...r,
+            targetPercentage: Math.round((r.targetPercentage / totalLookThroughPercent) * 1000) / 10,
+        }));
+        const diff = 100 - scaled.reduce((s, r) => s + r.targetPercentage, 0);
+        if (scaled.length > 0 && Math.abs(diff) > 0.001) {
+            const idx = scaled.findIndex((r) => r.targetPercentage > 0);
+            if (idx >= 0) scaled[idx].targetPercentage = Math.round((scaled[idx].targetPercentage + diff) * 10) / 10;
+        }
+        onChangeLookThroughTargets({ ...lookThroughTargets, [dimension]: scaled });
+    };
 
     return (
         <AnimatePresence initial={false}>
@@ -316,7 +404,7 @@ export default function RebalancerConfigPanel({
                                     Target &amp; Glide Path Studio
                                 </h2>
                                 <p className={styles.panelSubheading}>
-                                    Edit strategy profiles, target weights, and annual glide shifts without losing your checklist view.
+                                    Edit strategy profiles, X-Ray look-through targets, single-stock concentration guardrails, and glide shifts.
                                 </p>
                             </div>
                             <button
@@ -346,7 +434,7 @@ export default function RebalancerConfigPanel({
                                     >
                                         {profiles.map((p) => (
                                             <option key={p.id} value={p.id}>
-                                                {p.name} ({p.dimension === 'CATEGORY' ? 'Asset Type' : 'Ticker'})
+                                                {p.name} ({getDimensionLabel(p.dimension)})
                                             </option>
                                         ))}
                                     </select>
@@ -421,65 +509,131 @@ export default function RebalancerConfigPanel({
                                 </label>
                             </div>
 
-                            {/* Dimension + Quick Actions */}
-                            <div className={styles.studioActions}>
-                                <div className={styles.modeToggle} role="group" aria-label="Target editing dimension" style={{ minWidth: '200px' }}>
-                                    <button
-                                        type="button"
-                                        className={styles.modeBtn}
-                                        aria-pressed={dimension === 'TICKER'}
-                                        onClick={() => onChangeDimension('TICKER')}
-                                    >
-                                        By Ticker
-                                    </button>
-                                    <button
-                                        type="button"
-                                        className={styles.modeBtn}
-                                        aria-pressed={dimension === 'CATEGORY'}
-                                        onClick={() => onChangeDimension('CATEGORY')}
-                                    >
-                                        By Asset Type
-                                    </button>
+                            {/* Single-Stock Concentration Guardrail */}
+                            <div
+                                style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'space-between',
+                                    gap: '0.75rem',
+                                    flexWrap: 'wrap',
+                                    padding: '0.7rem 0.9rem',
+                                    borderRadius: '10px',
+                                    border: '1px solid var(--card-border)',
+                                    background: 'var(--background)',
+                                }}
+                            >
+                                <label className={styles.bindFilterCheck} style={{ margin: 0 }}>
+                                    <input
+                                        type="checkbox"
+                                        checked={concentrationCapEnabled}
+                                        onChange={(e) => onChangeConcentrationCapEnabled(e.target.checked)}
+                                    />
+                                    <span>
+                                        <strong>Single-Stock Concentration Guard</strong> (cap direct + ETF look-through)
+                                    </span>
+                                </label>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                                    <input
+                                        type="range"
+                                        min={2}
+                                        max={50}
+                                        step={0.5}
+                                        disabled={!concentrationCapEnabled}
+                                        value={maxSingleStockPercent}
+                                        onChange={(e) => onChangeMaxSingleStockPercent(Number(e.target.value))}
+                                        aria-label="Maximum single-stock look-through percentage"
+                                    />
+                                    <span style={{ fontSize: '0.82rem', fontWeight: 700, minWidth: '46px', textAlign: 'right' }}>
+                                        {maxSingleStockPercent.toFixed(1)}%
+                                    </span>
                                 </div>
+                            </div>
 
-                                <button
-                                    type="button"
-                                    className={`${styles.secondaryBtn} ${styles.compactBtn}`}
-                                    onClick={onSeedFromHoldings}
-                                    disabled={portfolioSymbols.length === 0}
-                                    title="Populate targets from your current portfolio weights"
+                            {/* Dimension + Quick Actions */}
+                            <div className={styles.studioActions} style={{ flexWrap: 'wrap' }}>
+                                <select
+                                    aria-label="Target editing dimension"
+                                    className={styles.profileSelect}
+                                    value={dimension}
+                                    onChange={(e) => onChangeDimension(e.target.value as RebalanceDimension)}
+                                    style={{ minWidth: '185px' }}
                                 >
-                                    <MdDownload size={16} aria-hidden="true" />
-                                    Seed
-                                </button>
+                                    <option value="TICKER">By Ticker</option>
+                                    <option value="CATEGORY">By Asset Type</option>
+                                    <option value="LOOKTHROUGH_GEO">By Geography (X-Ray)</option>
+                                    <option value="LOOKTHROUGH_SECTOR">By Sector (X-Ray)</option>
+                                    <option value="UNDERLYING_ASSET_CLASS">By Asset Class (X-Ray)</option>
+                                </select>
 
-                                <button
-                                    type="button"
-                                    className={`${styles.secondaryBtn} ${styles.compactBtn}`}
-                                    onClick={onEqualWeight}
-                                    disabled={portfolioSymbols.length === 0 && !hasActiveRows}
-                                    title="Split 100% equally across active rows or current holdings"
-                                >
-                                    <MdBalance size={16} aria-hidden="true" />
-                                    Equal
-                                </button>
-
-                                {dimension === 'CATEGORY' && (
+                                {isLookThrough && isLookThroughDimension(dimension) ? (
                                     <>
                                         <button
                                             type="button"
                                             className={`${styles.secondaryBtn} ${styles.compactBtn}`}
-                                            onClick={() => onApplyCategoryTemplate('80_20')}
+                                            onClick={() => onSeedLookThroughFromCurrent(dimension)}
                                         >
-                                            80/20
+                                            <MdDownload size={16} aria-hidden="true" />
+                                            Seed From Current X-Ray
                                         </button>
+                                        {LOOK_THROUGH_PRESETS.filter((p) => p.dimension === dimension).map((preset) => (
+                                            <button
+                                                key={preset.id}
+                                                type="button"
+                                                className={`${styles.secondaryBtn} ${styles.compactBtn}`}
+                                                onClick={() =>
+                                                    onChangeLookThroughTargets({
+                                                        ...lookThroughTargets,
+                                                        [dimension]: [...preset.targets],
+                                                    })
+                                                }
+                                            >
+                                                {preset.label}
+                                            </button>
+                                        ))}
+                                    </>
+                                ) : (
+                                    <>
                                         <button
                                             type="button"
                                             className={`${styles.secondaryBtn} ${styles.compactBtn}`}
-                                            onClick={() => onApplyCategoryTemplate('60_40')}
+                                            onClick={onSeedFromHoldings}
+                                            disabled={portfolioSymbols.length === 0}
+                                            title="Populate targets from your current portfolio weights"
                                         >
-                                            60/40
+                                            <MdDownload size={16} aria-hidden="true" />
+                                            Seed
                                         </button>
+
+                                        <button
+                                            type="button"
+                                            className={`${styles.secondaryBtn} ${styles.compactBtn}`}
+                                            onClick={onEqualWeight}
+                                            disabled={portfolioSymbols.length === 0 && !hasActiveRows}
+                                            title="Split 100% equally across active rows or current holdings"
+                                        >
+                                            <MdBalance size={16} aria-hidden="true" />
+                                            Equal
+                                        </button>
+
+                                        {dimension === 'CATEGORY' && (
+                                            <>
+                                                <button
+                                                    type="button"
+                                                    className={`${styles.secondaryBtn} ${styles.compactBtn}`}
+                                                    onClick={() => onApplyCategoryTemplate('80_20')}
+                                                >
+                                                    80/20
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    className={`${styles.secondaryBtn} ${styles.compactBtn}`}
+                                                    onClick={() => onApplyCategoryTemplate('60_40')}
+                                                >
+                                                    60/40
+                                                </button>
+                                            </>
+                                        )}
                                     </>
                                 )}
 
@@ -487,7 +641,7 @@ export default function RebalancerConfigPanel({
                                     <button
                                         type="button"
                                         className={`${styles.secondaryBtn} ${styles.compactBtn}`}
-                                        onClick={onNormalizeTargets}
+                                        onClick={isLookThrough ? normalizeLookThrough : onNormalizeTargets}
                                         title="Proportionally scale targets so they sum to 100%"
                                     >
                                         <MdAutoFixHigh size={16} aria-hidden="true" />
@@ -552,7 +706,58 @@ export default function RebalancerConfigPanel({
                                 </div>
                             )}
 
-                            {dimension === 'TICKER' ? (
+                            {isLookThrough && isLookThroughDimension(dimension) ? (
+                                <div className={styles.tableResponsive}>
+                                    <table className={styles.table}>
+                                        <thead>
+                                            <tr>
+                                                <th>Look-Through Bucket</th>
+                                                <th>Target (%)</th>
+                                                <th>Candidate Ticker (Optional)</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {activeLookThroughRows.map((row) => (
+                                                <tr key={row.bucket}>
+                                                    <td>
+                                                        <strong>{row.bucket}</strong>
+                                                    </td>
+                                                    <td>
+                                                        <input
+                                                            type="number"
+                                                            min={0}
+                                                            max={100}
+                                                            step="0.5"
+                                                            className={styles.input}
+                                                            value={row.targetPercentage}
+                                                            aria-label={`Target percentage for ${row.bucket}`}
+                                                            onChange={(e) => updateLookThroughBucket(row.bucket, Number(e.target.value))}
+                                                        />
+                                                    </td>
+                                                    <td>
+                                                        <input
+                                                            type="text"
+                                                            className={styles.input}
+                                                            placeholder="e.g. XIC.TO"
+                                                            value={candidateTickers[row.bucket] || ''}
+                                                            aria-label={`Candidate execution ticker for ${row.bucket}`}
+                                                            onChange={(e) =>
+                                                                onChangeCandidateTickers({
+                                                                    ...candidateTickers,
+                                                                    [row.bucket]: e.target.value.toUpperCase(),
+                                                                })
+                                                            }
+                                                        />
+                                                    </td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                    <small className={styles.fieldHint} style={{ display: 'block', marginTop: '0.5rem' }}>
+                                        The solver optimizes trades across your held ETFs/stocks (and any candidate ticker above) to minimize squared exposure error. Missing fund metadata is isolated into <strong>Unattributed</strong>.
+                                    </small>
+                                </div>
+                            ) : dimension === 'TICKER' ? (
                                 <>
                                     <div className={styles.tableResponsive}>
                                         <table className={styles.table}>

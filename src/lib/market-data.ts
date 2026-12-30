@@ -409,6 +409,11 @@ function mapCachedRowToMarketData(cached: any, includeHoldings = true): MarketDa
         dividendYield: cached.dividendYield || undefined,
         exDividendDate: cached.exDividendDate || undefined,
         estNextDividendAmount: cached.estNextDividendAmount || undefined,
+        expenseRatio:
+            typeof cached.expenseRatio === 'number' && Number.isFinite(cached.expenseRatio)
+                ? cached.expenseRatio
+                : null,
+        fundDomicile: typeof cached.fundDomicile === 'string' ? cached.fundDomicile : null,
     };
 }
 
@@ -516,6 +521,8 @@ export interface MarketData {
     dividendYield?: number;
     exDividendDate?: Date;
     estNextDividendAmount?: number;
+    expenseRatio?: number | null;
+    fundDomicile?: string | null;
     name?: string;
 }
 
@@ -1440,6 +1447,8 @@ export class MarketDataService {
                         dividendYield: true,
                         exDividendDate: true,
                         estNextDividendAmount: true,
+                        expenseRatio: true,
+                        fundDomicile: true,
                         marketTime: true,
                         lastUpdated: true,
                         history: true,
