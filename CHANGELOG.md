@@ -1,5 +1,33 @@
 # Changelog
 
+## [1.5.0](https://github.com/rajatpatel92/ascend/compare/v1.4.0...v1.5.0) (2026-12-30)
+
+
+### merge
+
+* merge feat/wave2-lookthrough-tax-alpha-risk into main ([6be6681](https://github.com/rajatpatel92/ascend/commit/6be6681d09420e2f350b52af4947163ba92d5457))
+
+
+### Features
+
+* **analytics:** add risk ratios, underwater drawdown, Brinson attribution, blended benchmarks, and 8 direct-issuer adapters ([a1f237f](https://github.com/rajatpatel92/ascend/commit/a1f237fb991f898be4305e5a35988b6c745cd816))
+* **rebalancer:** add look-through rebalancing, concentration guard, idle-cash attribution, and ETF overlap/MER analysis ([fe88ef9](https://github.com/rajatpatel92/ascend/commit/fe88ef9ed3381ef7b02718d8909d2f3ca67e4c26))
+* **settings:** overhaul settings IA with grouped nav, tabbed pages, owner tax rates, and customizable proxy pairs ([63fed7f](https://github.com/rajatpatel92/ascend/commit/63fed7f82bae35d42e67a74ad1e36ec8b247a0c7))
+* **tax-alpha:** add TLH scanner, 30-day household wash/superficial guard, and asset location FWT auditor ([6eed92e](https://github.com/rajatpatel92/ascend/commit/6eed92ef19e6d46072168836e6d6d941d218b535))
+* **wave2:** add Wave 2 schema migration, owner tax rates, proxy pairs, MER metadata, and blended benchmark APIs ([a121c7d](https://github.com/rajatpatel92/ascend/commit/a121c7defcb6f07d3616c53ae4f882133c71495a))
+
+
+### Bug Fixes
+
+* **rebalancer:** parse canonical AllocationWeightEntry look-through metadata in Geo/Sector X-Ray and Tax Alpha FWT auditor ([ac82860](https://github.com/rajatpatel92/ascend/commit/ac828603e8ad84676d5294cebc027db4faa646a8))
+* **tax-alpha:** fix page container padding, toolbar alignment, clipped input placeholder, and table/simulator formatting ([cdf848c](https://github.com/rajatpatel92/ascend/commit/cdf848c8c9b8afb37e6c551bcbd89b165774343b))
+* **tax-alpha:** widen and tighten header subtitle to fit 1-2 lines ([d7a664b](https://github.com/rajatpatel92/ascend/commit/d7a664bcaca321ea951aab938988fa00635a1ae5))
+
+
+### Documentation
+
+* **wave2:** document Wave 2 features, settings overhaul, fix build/test edge cases, and expand zero-egress coverage ([4836d3e](https://github.com/rajatpatel92/ascend/commit/4836d3e95873a1f7f67e87900f46cbe0858106f0))
+
 ## [1.4.0](https://github.com/rajatpatel92/ascend/compare/v1.3.0...v1.4.0) (2026-12-30)
 
 
