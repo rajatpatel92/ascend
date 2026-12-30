@@ -12,7 +12,9 @@
     justify-content: space-between;
     align-items: flex-end;
     gap: 1rem 1.5rem;
+    padding-bottom: 1.25rem;
     margin-bottom: 1.5rem;
+    border-bottom: 1px solid var(--card-border);
 }
 
 .headerLeft {
@@ -20,6 +22,17 @@
     flex-direction: column;
     gap: 0.3rem;
     min-width: 0;
+}
+
+.eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-size: 0.72rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text-tertiary);
 }
 
 .title {
@@ -146,6 +159,27 @@
     overflow: hidden;
     display: flex;
     flex-direction: column;
+    max-height: 65vh;
+    overflow-y: auto;
+}
+
+.sheetGroup {
+    display: flex;
+    flex-direction: column;
+}
+
+.sheetGroup + .sheetGroup {
+    border-top: 1px solid var(--card-border);
+}
+
+.sheetGroupLabel {
+    font-size: 0.68rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.07em;
+    color: var(--text-tertiary);
+    padding: 0.65rem 0.9rem 0.25rem;
+    background: var(--background);
 }
 
 .sheetItem {

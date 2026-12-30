@@ -118,6 +118,7 @@ export default function MasterDataSettingsPage() {
     const [accounts, setAccounts] = useState<AccountOption[]>([]);
     const [yahooTypes, setYahooTypes] = useState<YahooTypeRecord[]>([]);
 
+    const [activeDataTab, setActiveDataTab] = useState<'sync' | 'integrations' | 'types'>('sync');
     const [newInvestmentType, setNewInvestmentType] = useState('');
     const [newInvestmentTypeMapping, setNewInvestmentTypeMapping] = useState('');
     const [newActivityType, setNewActivityType] = useState('');
@@ -596,7 +597,38 @@ export default function MasterDataSettingsPage() {
                 </div>
             </CollapsibleBanner>
 
-            {/* Market Data Sync Console Card */}
+            <nav className={styles.subTabBar} role="tablist" aria-label="Data and integrations settings tabs">
+                <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeDataTab === 'sync'}
+                    className={`${styles.subTabBtn} ${activeDataTab === 'sync' ? styles.subTabBtnActive : ''}`}
+                    onClick={() => setActiveDataTab('sync')}
+                >
+                    Market Sync &amp; Issuers
+                </button>
+                <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeDataTab === 'integrations'}
+                    className={`${styles.subTabBtn} ${activeDataTab === 'integrations' ? styles.subTabBtnActive : ''}`}
+                    onClick={() => setActiveDataTab('integrations')}
+                >
+                    Integrations
+                </button>
+                <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeDataTab === 'types'}
+                    className={`${styles.subTabBtn} ${activeDataTab === 'types' ? styles.subTabBtnActive : ''}`}
+                    onClick={() => setActiveDataTab('types')}
+                >
+                    Asset &amp; Activity Types
+                </button>
+            </nav>
+
+            {activeDataTab === 'sync' && (
+            /* Market Data Sync Console Card */
             <section className={styles.card} aria-label="Market data synchronization">
                 <div className={styles.cardHeader}>
                     <div className={styles.cardTitleGroup}>
@@ -792,7 +824,9 @@ export default function MasterDataSettingsPage() {
                     </div>
                 )}
             </section>
+            )}
 
+            {activeDataTab === 'types' && (
             <div className={styles.settingsGrid}>
                 {/* Investment Types */}
                 <section className={styles.card} aria-label="Investment types">
@@ -1028,14 +1062,17 @@ export default function MasterDataSettingsPage() {
                     </ul>
                 </section>
             </div>
+            )}
 
-            <IbkrFlexCard
-                accounts={accounts}
-                onSynced={() => {
-                    emitLiveSyncEvent('ACTIVITIES_CHANGED', { reason: 'ibkr-flex-sync' });
-                    notifyPortfolioUpdated('ibkr-flex-sync');
-                }}
-            />
+            {activeDataTab === 'integrations' && (
+                <IbkrFlexCard
+                    accounts={accounts}
+                    onSynced={() => {
+                        emitLiveSyncEvent('ACTIVITIES_CHANGED', { reason: 'ibkr-flex-sync' });
+                        notifyPortfolioUpdated('ibkr-flex-sync');
+                    }}
+                />
+            )}
         </div>
     );
 }

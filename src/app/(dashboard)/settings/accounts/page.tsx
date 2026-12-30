@@ -18,6 +18,7 @@ import {
 } from 'react-icons/md';
 import { buildTaxStatusMap, type TaxStatus } from '@/lib/contribution-limits';
 import { classifyAccountTaxStatus, getTaxStatusLabel } from '@/lib/rebalance-extensions';
+import { computeEffectiveCapGainsRatePct, resolveOwnerDefaultTaxRates } from '@/lib/tax-proxy-defaults';
 import AccountTypesCard, { type AccountTypeItem } from './_components/AccountTypesCard';
 
 interface UserRecord {
@@ -32,6 +33,8 @@ interface OwnerRecord {
     slug: string;
     taxJurisdiction: string;
     costBasisMethod: string;
+    marginalTaxRate?: number | null;
+    capitalGainsInclusion?: number | null;
     color?: string | null;
     isDefault?: boolean;
     _count?: { accounts: number };
@@ -176,15 +179,22 @@ export default function AccountsSettingsPage() {
     const [users, setUsers] = useState<UserRecord[]>([]);
     const [owners, setOwners] = useState<OwnerRecord[]>([]);
 
+    // Settings sub-tab state
+    const [activeAccountsTab, setActiveAccountsTab] = useState<'accounts' | 'owners'>('accounts');
+
     // Household Owner CRUD state
     const [newOwnerName, setNewOwnerName] = useState('');
     const [newOwnerJurisdiction, setNewOwnerJurisdiction] = useState('CA');
     const [newOwnerMethod, setNewOwnerMethod] = useState('CRA_ACB');
+    const [newOwnerMarginalTax, setNewOwnerMarginalTax] = useState('53.53');
+    const [newOwnerInclusion, setNewOwnerInclusion] = useState('50');
     const [editingOwnerId, setEditingOwnerId] = useState<string | null>(null);
     const [editOwnerData, setEditOwnerData] = useState({
         name: '',
         taxJurisdiction: 'CA',
         costBasisMethod: 'CRA_ACB',
+        marginalTaxRate: '53.53',
+        capitalGainsInclusion: '50',
         color: '#3b82f6',
     });
 
@@ -324,6 +334,8 @@ export default function AccountsSettingsPage() {
                     name: newOwnerName.trim(),
                     taxJurisdiction: newOwnerJurisdiction,
                     costBasisMethod: newOwnerMethod,
+                    marginalTaxRate: newOwnerMarginalTax.trim() === '' ? null : Number(newOwnerMarginalTax),
+                    capitalGainsInclusion: newOwnerInclusion.trim() === '' ? null : Number(newOwnerInclusion),
                 }),
             });
             if (res.ok) {
@@ -357,6 +369,8 @@ export default function AccountsSettingsPage() {
                     name: editOwnerData.name.trim(),
                     taxJurisdiction: editOwnerData.taxJurisdiction,
                     costBasisMethod: editOwnerData.costBasisMethod,
+                    marginalTaxRate: editOwnerData.marginalTaxRate.trim() === '' ? null : Number(editOwnerData.marginalTaxRate),
+                    capitalGainsInclusion: editOwnerData.capitalGainsInclusion.trim() === '' ? null : Number(editOwnerData.capitalGainsInclusion),
                     color: editOwnerData.color,
                 }),
             });
@@ -874,8 +888,29 @@ export default function AccountsSettingsPage() {
                 </div>
             </CollapsibleBanner>
 
-            <div className={styles.ownerPlatformGrid}>
-                {/* Household Owners Card */}
+            <nav className={styles.subTabBar} role="tablist" aria-label="Accounts and owners settings tabs">
+                <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeAccountsTab === 'accounts'}
+                    className={`${styles.subTabBtn} ${activeAccountsTab === 'accounts' ? styles.subTabBtnActive : ''}`}
+                    onClick={() => setActiveAccountsTab('accounts')}
+                >
+                    Accounts &amp; Platforms
+                </button>
+                <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeAccountsTab === 'owners'}
+                    className={`${styles.subTabBtn} ${activeAccountsTab === 'owners' ? styles.subTabBtnActive : ''}`}
+                    onClick={() => setActiveAccountsTab('owners')}
+                >
+                    Owners &amp; Account Types
+                </button>
+            </nav>
+
+            {activeAccountsTab === 'owners' && (
+                /* Household Owners Card */
                 <section className={styles.card} aria-label="Household owners and tax jurisdictions">
                     <div className={styles.cardHeader}>
                         <div className={styles.cardTitleGroup}>
@@ -884,7 +919,7 @@ export default function AccountsSettingsPage() {
                                 Household Owners
                             </h2>
                             <p className={styles.cardSubheading}>
-                                Define beneficial owners, tax jurisdictions, default cost-basis methods, and badge colors for Joint splits and RBAC scoping.
+                                Define beneficial owners, tax jurisdictions, default cost-basis methods, capital gains tax rates, and badge colors for Joint splits, TLH estimates, and RBAC scoping.
                             </p>
                         </div>
                         <span className={`${styles.statusPill} ${styles.statusNeutral}`}>
@@ -911,8 +946,11 @@ export default function AccountsSettingsPage() {
                                 value={newOwnerJurisdiction}
                                 onChange={(e) => {
                                     const jur = e.target.value;
+                                    const defaults = resolveOwnerDefaultTaxRates(jur);
                                     setNewOwnerJurisdiction(jur);
                                     setNewOwnerMethod(defaultMethodForJurisdiction(jur));
+                                    setNewOwnerMarginalTax(String(defaults.marginalTaxRate));
+                                    setNewOwnerInclusion(String(defaults.capitalGainsInclusion));
                                 }}
                                 className={styles.select}
                             >
@@ -921,7 +959,42 @@ export default function AccountsSettingsPage() {
                                 ))}
                             </select>
                         </div>
+                        <div className={styles.field}>
+                            <label htmlFor="newOwnerMarginalTax" className={styles.label}>Marginal Tax Rate (%)</label>
+                            <input
+                                id="newOwnerMarginalTax"
+                                type="number"
+                                min={0}
+                                max={100}
+                                step="0.01"
+                                value={newOwnerMarginalTax}
+                                onChange={(e) => setNewOwnerMarginalTax(e.target.value)}
+                                className={styles.input}
+                            />
+                        </div>
+                        <div className={styles.field}>
+                            <label htmlFor="newOwnerInclusion" className={styles.label}>Cap. Gains Inclusion (%)</label>
+                            <input
+                                id="newOwnerInclusion"
+                                type="number"
+                                min={0}
+                                max={100}
+                                step="0.01"
+                                value={newOwnerInclusion}
+                                onChange={(e) => setNewOwnerInclusion(e.target.value)}
+                                className={styles.input}
+                            />
+                        </div>
                         <div className={styles.field} style={{ gridColumn: '1 / -1' }}>
+                            <p className={styles.costBasisHelp} style={{ margin: '0 0 0.35rem' }}>
+                                <strong>Effective Cap. Gains Rate:{' '}
+                                {computeEffectiveCapGainsRatePct({
+                                    taxJurisdiction: newOwnerJurisdiction,
+                                    marginalTaxRate: newOwnerMarginalTax.trim() === '' ? null : Number(newOwnerMarginalTax),
+                                    capitalGainsInclusion: newOwnerInclusion.trim() === '' ? null : Number(newOwnerInclusion),
+                                }).toFixed(2)}%</strong>{' '}
+                                — used for Tax-Loss Harvesting savings estimates (e.g. CA 53.53% &times; 50% inclusion, US 23.8% &times; 100%, IN 12.5% &times; 100%).
+                            </p>
                             <label htmlFor="newOwnerMethod" className={styles.label}>Cost Basis Method</label>
                             <select
                                 id="newOwnerMethod"
@@ -968,119 +1041,176 @@ export default function AccountsSettingsPage() {
                         <div className={styles.emptyState}>No household owners configured yet.</div>
                     ) : (
                         <ul className={styles.list}>
-                            {owners.map((owner) => (
-                                <li key={owner.id} className={styles.item}>
-                                    {editingOwnerId === owner.id ? (
-                                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', width: '100%' }}>
-                                            <div className={styles.editForm}>
-                                                <input
-                                                    value={editOwnerData.name}
-                                                    onChange={(e) => setEditOwnerData({ ...editOwnerData, name: e.target.value })}
-                                                    aria-label="Edit owner name"
-                                                    className={styles.input}
-                                                    style={{ flex: '2 1 140px' }}
-                                                />
-                                                <select
-                                                    value={editOwnerData.taxJurisdiction}
-                                                    onChange={(e) => setEditOwnerData({ ...editOwnerData, taxJurisdiction: e.target.value })}
-                                                    aria-label="Edit owner jurisdiction"
-                                                    className={styles.select}
-                                                    style={{ flex: '1 1 110px' }}
-                                                >
-                                                    {JURISDICTION_OPTIONS.map((j) => (
-                                                        <option key={j.value} value={j.value}>{j.label}</option>
-                                                    ))}
-                                                </select>
-                                                <select
-                                                    value={editOwnerData.costBasisMethod}
-                                                    onChange={(e) => setEditOwnerData({ ...editOwnerData, costBasisMethod: e.target.value })}
-                                                    aria-label="Edit owner cost basis method"
-                                                    className={styles.select}
-                                                    style={{ flex: '1 1 140px' }}
-                                                >
-                                                    {COST_BASIS_OPTIONS.map((m) => (
-                                                        <option key={m.value} value={m.value}>{m.label}</option>
-                                                    ))}
-                                                </select>
-                                                <input
-                                                    type="color"
-                                                    value={editOwnerData.color}
-                                                    onChange={(e) => setEditOwnerData({ ...editOwnerData, color: e.target.value })}
-                                                    aria-label="Edit owner badge color"
-                                                    className={styles.colorInput}
-                                                    style={{ width: '48px' }}
-                                                />
-                                                <div className={styles.editActions}>
-                                                    <button type="button" onClick={handleUpdateOwner} className={styles.saveButton}>Save</button>
-                                                    <button type="button" onClick={() => setEditingOwnerId(null)} className={styles.cancelButton}>Cancel</button>
-                                                </div>
-                                            </div>
-                                            {(() => {
-                                                const editInfo = getCostBasisInfo(editOwnerData.costBasisMethod);
-                                                return editInfo ? (
-                                                    <p className={styles.costBasisHelp} style={{ margin: 0 }}>
-                                                        <strong>{editInfo.label}:</strong> {editInfo.description}
-                                                    </p>
-                                                ) : null;
-                                            })()}
-                                        </div>
-                                    ) : (
-                                        <>
-                                            <div className={styles.accountInfo}>
-                                                <span className={styles.accountName} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
-                                                    <span
-                                                        className={styles.ownerColorDot}
-                                                        style={{ backgroundColor: owner.color || '#3b82f6' }}
-                                                        aria-hidden="true"
+                            {owners.map((owner) => {
+                                const effRate = computeEffectiveCapGainsRatePct({
+                                    taxJurisdiction: owner.taxJurisdiction,
+                                    marginalTaxRate: owner.marginalTaxRate,
+                                    capitalGainsInclusion: owner.capitalGainsInclusion,
+                                });
+                                return (
+                                    <li key={owner.id} className={styles.item}>
+                                        {editingOwnerId === owner.id ? (
+                                            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', width: '100%' }}>
+                                                <div className={styles.editForm}>
+                                                    <input
+                                                        value={editOwnerData.name}
+                                                        onChange={(e) => setEditOwnerData({ ...editOwnerData, name: e.target.value })}
+                                                        aria-label="Edit owner name"
+                                                        className={styles.input}
+                                                        style={{ flex: '2 1 140px' }}
                                                     />
-                                                    <span>{owner.name}</span>
-                                                    <span className={`${styles.statusPill} ${styles.statusInfo}`}>
-                                                        {getJurisdictionBadge(owner.taxJurisdiction)}
-                                                    </span>
-                                                    <span
-                                                        className={`${styles.statusPill} ${styles.statusNeutral}`}
-                                                        title={getCostBasisInfo(owner.costBasisMethod)?.description}
+                                                    <select
+                                                        value={editOwnerData.taxJurisdiction}
+                                                        onChange={(e) => setEditOwnerData({ ...editOwnerData, taxJurisdiction: e.target.value })}
+                                                        aria-label="Edit owner jurisdiction"
+                                                        className={styles.select}
+                                                        style={{ flex: '1 1 110px' }}
                                                     >
-                                                        {owner.costBasisMethod}
+                                                        {JURISDICTION_OPTIONS.map((j) => (
+                                                            <option key={j.value} value={j.value}>{j.label}</option>
+                                                        ))}
+                                                    </select>
+                                                    <select
+                                                        value={editOwnerData.costBasisMethod}
+                                                        onChange={(e) => setEditOwnerData({ ...editOwnerData, costBasisMethod: e.target.value })}
+                                                        aria-label="Edit owner cost basis method"
+                                                        className={styles.select}
+                                                        style={{ flex: '1 1 140px' }}
+                                                    >
+                                                        {COST_BASIS_OPTIONS.map((m) => (
+                                                            <option key={m.value} value={m.value}>{m.label}</option>
+                                                        ))}
+                                                    </select>
+                                                    <input
+                                                        type="number"
+                                                        min={0}
+                                                        max={100}
+                                                        step="0.01"
+                                                        value={editOwnerData.marginalTaxRate}
+                                                        onChange={(e) => setEditOwnerData({ ...editOwnerData, marginalTaxRate: e.target.value })}
+                                                        aria-label="Edit marginal tax rate percent"
+                                                        title="Marginal Tax Rate (%)"
+                                                        placeholder="Marginal %"
+                                                        className={styles.input}
+                                                        style={{ width: '98px' }}
+                                                    />
+                                                    <input
+                                                        type="number"
+                                                        min={0}
+                                                        max={100}
+                                                        step="0.01"
+                                                        value={editOwnerData.capitalGainsInclusion}
+                                                        onChange={(e) => setEditOwnerData({ ...editOwnerData, capitalGainsInclusion: e.target.value })}
+                                                        aria-label="Edit capital gains inclusion percent"
+                                                        title="Capital Gains Inclusion (%)"
+                                                        placeholder="Incl. %"
+                                                        className={styles.input}
+                                                        style={{ width: '92px' }}
+                                                    />
+                                                    <input
+                                                        type="color"
+                                                        value={editOwnerData.color}
+                                                        onChange={(e) => setEditOwnerData({ ...editOwnerData, color: e.target.value })}
+                                                        aria-label="Edit owner badge color"
+                                                        className={styles.colorInput}
+                                                        style={{ width: '48px' }}
+                                                    />
+                                                    <div className={styles.editActions}>
+                                                        <button type="button" onClick={handleUpdateOwner} className={styles.saveButton}>Save</button>
+                                                        <button type="button" onClick={() => setEditingOwnerId(null)} className={styles.cancelButton}>Cancel</button>
+                                                    </div>
+                                                </div>
+                                                <p className={styles.costBasisHelp} style={{ margin: 0 }}>
+                                                    <strong>Effective Cap. Gains Rate:{' '}
+                                                    {computeEffectiveCapGainsRatePct({
+                                                        taxJurisdiction: editOwnerData.taxJurisdiction,
+                                                        marginalTaxRate: editOwnerData.marginalTaxRate.trim() === '' ? null : Number(editOwnerData.marginalTaxRate),
+                                                        capitalGainsInclusion: editOwnerData.capitalGainsInclusion.trim() === '' ? null : Number(editOwnerData.capitalGainsInclusion),
+                                                    }).toFixed(2)}%</strong>{' '}
+                                                    (Marginal % &times; Inclusion %)
+                                                    {(() => {
+                                                        const editInfo = getCostBasisInfo(editOwnerData.costBasisMethod);
+                                                        return editInfo ? ` · ${editInfo.label}: ${editInfo.description}` : '';
+                                                    })()}
+                                                </p>
+                                            </div>
+                                        ) : (
+                                            <>
+                                                <div className={styles.accountInfo}>
+                                                    <span className={styles.accountName} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                                                        <span
+                                                            className={styles.ownerColorDot}
+                                                            style={{ backgroundColor: owner.color || '#3b82f6' }}
+                                                            aria-hidden="true"
+                                                        />
+                                                        <span>{owner.name}</span>
+                                                        <span className={`${styles.statusPill} ${styles.statusInfo}`}>
+                                                            {getJurisdictionBadge(owner.taxJurisdiction)}
+                                                        </span>
+                                                        <span
+                                                            className={`${styles.statusPill} ${styles.statusNeutral}`}
+                                                            title={getCostBasisInfo(owner.costBasisMethod)?.description}
+                                                        >
+                                                            {owner.costBasisMethod}
+                                                        </span>
+                                                        <span
+                                                            className={`${styles.statusPill} ${styles.statusNeutral}`}
+                                                            title="Effective capital gains tax rate used for Tax-Loss Harvesting savings estimates"
+                                                        >
+                                                            CG Tax: {effRate.toFixed(2)}%
+                                                        </span>
                                                     </span>
-                                                </span>
-                                                <span className={styles.accountMeta}>
-                                                    {owner._count?.accounts ?? 0} linked account{(owner._count?.accounts ?? 0) === 1 ? '' : 's'}
-                                                </span>
-                                            </div>
-                                            <div className={styles.itemActions}>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => {
-                                                        setEditingOwnerId(owner.id);
-                                                        setEditOwnerData({
-                                                            name: owner.name,
-                                                            taxJurisdiction: owner.taxJurisdiction,
-                                                            costBasisMethod: owner.costBasisMethod,
-                                                            color: owner.color || '#3b82f6',
-                                                        });
-                                                    }}
-                                                    className={styles.editButton}
-                                                >
-                                                    Edit
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => handleDeleteOwner(owner.id)}
-                                                    className={styles.deleteButton}
-                                                >
-                                                    Delete
-                                                </button>
-                                            </div>
-                                        </>
-                                    )}
-                                </li>
-                            ))}
+                                                    <span className={styles.accountMeta}>
+                                                        {owner._count?.accounts ?? 0} linked account{(owner._count?.accounts ?? 0) === 1 ? '' : 's'}
+                                                    </span>
+                                                </div>
+                                                <div className={styles.itemActions}>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                            const defaults = resolveOwnerDefaultTaxRates(owner.taxJurisdiction);
+                                                            setEditingOwnerId(owner.id);
+                                                            setEditOwnerData({
+                                                                name: owner.name,
+                                                                taxJurisdiction: owner.taxJurisdiction,
+                                                                costBasisMethod: owner.costBasisMethod,
+                                                                marginalTaxRate: String(
+                                                                    typeof owner.marginalTaxRate === 'number'
+                                                                        ? owner.marginalTaxRate
+                                                                        : defaults.marginalTaxRate
+                                                                ),
+                                                                capitalGainsInclusion: String(
+                                                                    typeof owner.capitalGainsInclusion === 'number'
+                                                                        ? owner.capitalGainsInclusion
+                                                                        : defaults.capitalGainsInclusion
+                                                                ),
+                                                                color: owner.color || '#3b82f6',
+                                                            });
+                                                        }}
+                                                        className={styles.editButton}
+                                                    >
+                                                        Edit
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleDeleteOwner(owner.id)}
+                                                        className={styles.deleteButton}
+                                                    >
+                                                        Delete
+                                                    </button>
+                                                </div>
+                                            </>
+                                        )}
+                                    </li>
+                                );
+                            })}
                         </ul>
                     )}
                 </section>
+            )}
 
-                {/* Platforms Card */}
+            {activeAccountsTab === 'accounts' && (
+                /* Platforms Card */
                 <section className={styles.card} aria-label="Brokerages and platforms">
                     <div className={styles.cardHeader}>
                         <div className={styles.cardTitleGroup}>
@@ -1198,10 +1328,11 @@ export default function AccountsSettingsPage() {
                         </div>
                     )}
                 </section>
-            </div>
+            )}
 
-            {/* Accounts Card */}
-            <section className={styles.card} aria-label="Investment accounts">
+            {activeAccountsTab === 'accounts' && (
+                /* Accounts Card */
+                <section className={styles.card} aria-label="Investment accounts">
                 <div className={styles.cardHeader}>
                     <div className={styles.cardTitleGroup}>
                         <h2 className={styles.cardTitle}>
@@ -1653,17 +1784,20 @@ export default function AccountsSettingsPage() {
                         </div>
                     )}
                 </section>
+            )}
 
-            <AccountTypesCard
-                accountTypes={accountTypes}
-                canEdit={role === 'ADMIN'}
-                onChanged={async () => {
-                    await loadAllData();
-                    emitLiveSyncEvent('PORTFOLIO_UPDATED', { reason: 'account-types-updated' });
-                }}
-                onSuccess={(msg) => setSuccessBanner(msg)}
-                onError={(msg) => setErrorBanner(msg)}
-            />
+            {activeAccountsTab === 'owners' && (
+                <AccountTypesCard
+                    accountTypes={accountTypes}
+                    canEdit={role === 'ADMIN'}
+                    onChanged={async () => {
+                        await loadAllData();
+                        emitLiveSyncEvent('PORTFOLIO_UPDATED', { reason: 'account-types-updated' });
+                    }}
+                    onSuccess={(msg) => setSuccessBanner(msg)}
+                    onError={(msg) => setErrorBanner(msg)}
+                />
+            )}
 
             {/* 1-Click Cash Balance Snapshot Modal */}
             {snapshotAccount && (

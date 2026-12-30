@@ -21,6 +21,7 @@ import {
 } from '@/lib/auth-session';
 import {
     getVisibleSettingsSections,
+    groupSettingsSections,
     isSettingsPath,
     type SettingsSectionId,
 } from '@/lib/settings-nav';
@@ -45,6 +46,7 @@ import {
     MdAccountBalance,
     MdGroup,
     MdStorage,
+    MdSavings,
 } from 'react-icons/md';
 
 interface NavItem {
@@ -75,6 +77,7 @@ const SETTINGS_ICON_MAP: Record<SettingsSectionId, React.ReactNode> = {
     appearance: <MdPalette size={19} />,
     currency: <MdCurrencyExchange size={19} />,
     accounts: <MdAccountBalance size={19} />,
+    tax: <MdSavings size={19} />,
     users: <MdGroup size={19} />,
     data: <MdStorage size={19} />,
 };
@@ -160,6 +163,7 @@ export default function Sidebar({
     const inSettingsRoute = isSettingsPath(pathname);
     const showSettingsNav = inSettingsRoute && !browsingAppNav;
     const settingsSections = getVisibleSettingsSections(role);
+    const settingsGroups = groupSettingsSections(settingsSections);
 
     const sections: NavSection[] = [
         {
@@ -175,6 +179,7 @@ export default function Sidebar({
                 { name: 'Allocation', href: '/analysis/allocation', icon: <MdPieChart size={19} /> },
                 { name: 'Evolution', href: '/analysis/evolution', icon: <MdBarChart size={19} /> },
                 { name: 'Comparison', href: '/analysis/comparison', icon: <MdCompareArrows size={19} /> },
+                { name: 'Tax Alpha', href: '/analysis/tax-alpha', icon: <MdSavings size={19} /> },
                 { name: 'FIRE', href: '/analysis/fire', icon: <MdCalculate size={19} /> },
                 { name: 'Rebalancer', href: '/rebalancer', icon: <MdBalance size={19} /> },
             ],
@@ -326,37 +331,39 @@ export default function Sidebar({
                                 </button>
                             </div>
 
-                            <div className={styles.navSection}>
-                                <div className={styles.sectionTitle}>Settings</div>
-                                {settingsSections.map((item) => {
-                                    const isActive =
-                                        pathname === item.href ||
-                                        (item.href !== '/settings' && Boolean(pathname?.startsWith(`${item.href}/`)));
+                            {settingsGroups.map((group) => (
+                                <div key={group.id} className={styles.navSection}>
+                                    <div className={styles.sectionTitle}>{group.label}</div>
+                                    {group.items.map((item) => {
+                                        const isActive =
+                                            pathname === item.href ||
+                                            (item.href !== '/settings' && Boolean(pathname?.startsWith(`${item.href}/`)));
 
-                                    return (
-                                        <Link
-                                            key={item.href}
-                                            href={item.href}
-                                            className={`${styles.link} ${isActive ? styles.active : ''}`}
-                                            onClick={() => {
-                                                setBrowsingAppNav(false);
-                                                setDrawerOpen(false);
-                                            }}
-                                            title={collapsedDesktop ? item.name : undefined}
-                                            aria-current={isActive ? 'page' : undefined}
-                                        >
-                                            {isActive && (
-                                                <SlidingIndicator
-                                                    layoutId="sidebar-settings-active-bar"
-                                                    className={styles.activeBar}
-                                                />
-                                            )}
-                                            <span className={styles.iconWrapper}>{SETTINGS_ICON_MAP[item.id]}</span>
-                                            <span className={styles.linkLabel}>{item.name}</span>
-                                        </Link>
-                                    );
-                                })}
-                            </div>
+                                        return (
+                                            <Link
+                                                key={item.href}
+                                                href={item.href}
+                                                className={`${styles.link} ${isActive ? styles.active : ''}`}
+                                                onClick={() => {
+                                                    setBrowsingAppNav(false);
+                                                    setDrawerOpen(false);
+                                                }}
+                                                title={collapsedDesktop ? item.name : undefined}
+                                                aria-current={isActive ? 'page' : undefined}
+                                            >
+                                                {isActive && (
+                                                    <SlidingIndicator
+                                                        layoutId="sidebar-settings-active-bar"
+                                                        className={styles.activeBar}
+                                                    />
+                                                )}
+                                                <span className={styles.iconWrapper}>{SETTINGS_ICON_MAP[item.id]}</span>
+                                                <span className={styles.linkLabel}>{item.name}</span>
+                                            </Link>
+                                        );
+                                    })}
+                                </div>
+                            ))}
                         </m.nav>
                     ) : (
                         <m.nav
