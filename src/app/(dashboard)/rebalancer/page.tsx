@@ -15,6 +15,7 @@ import {
     formatShareCount,
     normalizeTargetsTo100,
     seedTargetsFromHoldings,
+    type PlannedRebalanceRow,
     type RebalanceItem,
     type RebalanceMode,
     type TargetConfig
@@ -140,7 +141,42 @@ export default function RebalancerPage() {
     const [concentrationCapEnabled, setConcentrationCapEnabled] = useState(false);
     const [maxSingleStockPercent, setMaxSingleStockPercent] = useState(7.5);
     const [overriddenCapSymbols, setOverriddenCapSymbols] = useState<Set<string>>(() => new Set());
+    const [cooldownBySymbol, setCooldownBySymbol] = useState<
+        Map<string, { safeRebuyDate: string; daysRemaining: number; proxySymbol: string | null }>
+    >(() => new Map());
+    const [swappedProxyBySymbol, setSwappedProxyBySymbol] = useState<Record<string, string>>({});
     const [bindFiltersToProfile, setBindFiltersToProfile] = useState(false);
+    const [syncTick, setSyncTick] = useState(0);
+
+    useEffect(() => {
+        const controller = new AbortController();
+        const run = async () => {
+            try {
+                const res = await fetch(`/api/analytics/tax-alpha?currency=${encodeURIComponent(currency)}`, {
+                    signal: controller.signal,
+                    cache: 'no-store',
+                });
+                if (!res.ok) return;
+                const payload = await res.json();
+                if (controller.signal.aborted || !Array.isArray(payload?.activeCooldowns)) return;
+                const map = new Map<string, { safeRebuyDate: string; daysRemaining: number; proxySymbol: string | null }>();
+                for (const cd of payload.activeCooldowns) {
+                    const sym = String(cd?.symbol || '').trim().toUpperCase();
+                    if (!sym) continue;
+                    map.set(sym, {
+                        safeRebuyDate: String(cd.safeRebuyDate || ''),
+                        daysRemaining: Number(cd.daysRemaining) || 0,
+                        proxySymbol: cd.suggestedProxies?.[0]?.proxySymbol || null,
+                    });
+                }
+                setCooldownBySymbol(map);
+            } catch {
+                // Fail soft — rebalancer still works without tax-alpha cooldown overlay
+            }
+        };
+        void run();
+        return () => controller.abort();
+    }, [currency, syncTick]);
 
     const [isSaving, setIsSaving] = useState(false);
     const [isApplyingGlide, setIsApplyingGlide] = useState(false);
@@ -152,7 +188,6 @@ export default function RebalancerPage() {
     const [errorBanner, setErrorBanner] = useState<string | null>(null);
     const [successBanner, setSuccessBanner] = useState<string | null>(null);
 
-    const [syncTick, setSyncTick] = useState(0);
     const hasHydratedProfilesRef = useRef(false);
     const loadedViewKeyRef = useRef<string | null>(null);
     const lastProfileUpdatedAtRef = useRef<string | null>(null);
@@ -847,7 +882,7 @@ export default function RebalancerPage() {
         });
     }, [lookThroughPlan, rebalanceData, currency]);
 
-    const rawBaseRows =
+    const rawBaseRows: PlannedRebalanceRow[] =
         dimension === 'CATEGORY'
             ? categoryPlan.rows
             : isLookThroughActive
@@ -1704,6 +1739,55 @@ export default function RebalancerPage() {
                                                                                     {d.effectiveAction} {formatShareCount(d.tradeShares, wholeShares)} sh ({format(d.tradeValue)})
                                                                                 </span>
                                                                             )}
+
+                                                                            {d.effectiveAction === 'BUY' && (() => {
+                                                                                const upperSym = d.symbol.toUpperCase();
+                                                                                const cd = cooldownBySymbol.get(upperSym);
+                                                                                if (!cd) return null;
+                                                                                const swappedTo = swappedProxyBySymbol[upperSym];
+                                                                                return (
+                                                                                    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.35rem' }}>
+                                                                                        <span
+                                                                                            className={styles.taxWarningTag}
+                                                                                            title={`Sold at a loss within the last 30 days. Safe re-buy date: ${cd.safeRebuyDate}.`}
+                                                                                        >
+                                                                                            <MdWarningAmber size={13} aria-hidden="true" />
+                                                                                            {swappedTo
+                                                                                                ? `30-Day Shield: Swapped to ${swappedTo}`
+                                                                                                : `30-Day Shield (${cd.daysRemaining}d left)`}
+                                                                                        </span>
+                                                                                        {cd.proxySymbol && !swappedTo && (
+                                                                                            <button
+                                                                                                type="button"
+                                                                                                className={styles.inlineLinkBtn}
+                                                                                                onClick={() =>
+                                                                                                    setSwappedProxyBySymbol((prev) => ({
+                                                                                                        ...prev,
+                                                                                                        [upperSym]: cd.proxySymbol!,
+                                                                                                    }))
+                                                                                                }
+                                                                                            >
+                                                                                                Swap to Proxy ({cd.proxySymbol})
+                                                                                            </button>
+                                                                                        )}
+                                                                                        {swappedTo && (
+                                                                                            <button
+                                                                                                type="button"
+                                                                                                className={styles.inlineLinkBtn}
+                                                                                                onClick={() =>
+                                                                                                    setSwappedProxyBySymbol((prev) => {
+                                                                                                        const next = { ...prev };
+                                                                                                        delete next[upperSym];
+                                                                                                        return next;
+                                                                                                    })
+                                                                                                }
+                                                                                            >
+                                                                                                Undo
+                                                                                            </button>
+                                                                                        )}
+                                                                                    </div>
+                                                                                );
+                                                                            })()}
 
                                                                             {d.concentrationCapped && (
                                                                                 <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.35rem' }}>

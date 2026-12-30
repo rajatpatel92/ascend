@@ -161,6 +161,50 @@ export default function AddActivityForm({
     } | null>(null);
     const [holdingsLoading, setHoldingsLoading] = useState(false);
     const [holdingsRefreshTick, setHoldingsRefreshTick] = useState(0);
+    const [washWarning, setWashWarning] = useState<{
+        checkedSymbol: string;
+        isHazard: boolean;
+        severity: string | null;
+        reason: string | null;
+        safeRebuyDate: string | null;
+        isRegisteredPermanentDenial: boolean;
+        suggestedProxies: Array<{ proxySymbol: string; reason: string | null }>;
+    } | null>(null);
+
+    useEffect(() => {
+        const upperType = type.trim().toUpperCase();
+        const cleanSym = symbol.trim().toUpperCase();
+        if ((upperType !== 'BUY' && upperType !== 'DRIP') || !cleanSym || !date) {
+            return;
+        }
+        const controller = new AbortController();
+        const timer = window.setTimeout(async () => {
+            try {
+                const res = await fetch('/api/analytics/tax-alpha/check-wash', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    signal: controller.signal,
+                    body: JSON.stringify({
+                        symbol: cleanSym,
+                        date,
+                        type: upperType,
+                        accountId: accountId || null,
+                    }),
+                });
+                if (!res.ok) return;
+                const payload = await res.json();
+                if (!controller.signal.aborted) {
+                    setWashWarning(payload?.isHazard ? { ...payload, checkedSymbol: cleanSym } : null);
+                }
+            } catch {
+                // Non-blocking check fails soft
+            }
+        }, 350);
+        return () => {
+            window.clearTimeout(timer);
+            controller.abort();
+        };
+    }, [symbol, date, type, accountId]);
 
     const isEditingMode = Boolean(initialData);
     const isExitPosition = !initialData && preset?.mode === 'exit-position';
@@ -1577,6 +1621,41 @@ export default function AddActivityForm({
                     </div>
                 </div>
             </div>
+
+            {washWarning &&
+                washWarning.checkedSymbol === symbol.trim().toUpperCase() &&
+                (type.trim().toUpperCase() === 'BUY' || type.trim().toUpperCase() === 'DRIP') && (
+                    <div
+                        role="alert"
+                        style={{
+                            marginTop: '0.75rem',
+                            padding: '0.7rem 0.9rem',
+                            borderRadius: '10px',
+                            border: washWarning.isRegisteredPermanentDenial
+                                ? '1px solid rgba(239, 68, 68, 0.45)'
+                                : '1px solid rgba(245, 158, 11, 0.45)',
+                            background: washWarning.isRegisteredPermanentDenial
+                                ? 'rgba(239, 68, 68, 0.1)'
+                                : 'rgba(245, 158, 11, 0.1)',
+                            color: 'var(--text-primary)',
+                            fontSize: '0.8rem',
+                            lineHeight: 1.45,
+                        }}
+                    >
+                        <strong>
+                            {washWarning.isRegisteredPermanentDenial
+                                ? '30-Day Permanent Loss Denial Warning: '
+                                : '30-Day Superficial / Wash-Sale Warning: '}
+                        </strong>
+                        {washWarning.reason}
+                        {washWarning.suggestedProxies.length > 0 && (
+                            <div style={{ marginTop: '0.3rem', fontSize: '0.76rem' }}>
+                                Consider non-identical proxy ETF(s):{' '}
+                                <strong>{washWarning.suggestedProxies.map((p) => p.proxySymbol).join(', ')}</strong>
+                            </div>
+                        )}
+                    </div>
+                )}
         </>
     );
 
