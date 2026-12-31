@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.5.1](https://github.com/rajatpatel92/ascend/compare/v1.5.0...v1.5.1) (2026-12-31)
+
+
+### Bug Fixes
+
+* **docker:** allow node_modules/papaparse in .dockerignore ([4b040f7](https://github.com/rajatpatel92/ascend/commit/4b040f74cda86d32bc0359c2f8dc7e8979c790a0))
+* **docker:** bundle papaparse in prod image for issuer allocations cronjob ([c2e151d](https://github.com/rajatpatel92/ascend/commit/c2e151d7e1600245fbe11016315fd7679239fc9d))
+
 ## [1.5.0](https://github.com/rajatpatel92/ascend/compare/v1.4.0...v1.5.0) (2026-12-30)
 
 
