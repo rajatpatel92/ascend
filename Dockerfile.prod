@@ -19,6 +19,7 @@ COPY --chown=nextjs:nodejs src/lib/look-through.ts ./src/lib/look-through.ts
 COPY --chown=nextjs:nodejs src/lib/ulip.ts ./src/lib/ulip.ts
 COPY --chown=nextjs:nodejs src/lib/issuers ./src/lib/issuers
 COPY --chown=nextjs:nodejs node_modules/xls-reader ./node_modules/xls-reader
+COPY --chown=nextjs:nodejs node_modules/papaparse ./node_modules/papaparse
 
 USER nextjs
 
