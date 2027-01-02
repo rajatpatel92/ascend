@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, type KeyboardEvent } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import EquityCompTab from './EquityCompTab';
+import FixedIncomeTab from './FixedIncomeTab';
 import styles from '../page.module.css';
 
 type InstrumentTabId = 'equity-comp' | 'fixed-income' | 'options';
@@ -147,16 +148,9 @@ export default function InstrumentsHubClient() {
                 role="tabpanel"
                 aria-labelledby="tab-fixed-income"
                 hidden={activeTab !== 'fixed-income'}
-                tabIndex={activeTab === 'fixed-income' ? 0 : undefined}
                 className={styles.tabPanel}
             >
-                <div className={styles.placeholderCard}>
-                    <span className={`${styles.pillBadge} ${styles.badgePrimary}`}>Coming in Wave 2</span>
-                    <h2 className={styles.placeholderTitle}>Fixed-Income Maturity &amp; Coupon Ladder</h2>
-                    <p className={styles.placeholderText}>
-                        The 12/24/60-month principal and coupon ladder for GICs, Indian FDs, T-Bills, Bonds, PPF/EPF, and Sovereign Gold Bonds with exact day-count accrual and YTM calculations is arriving in the next release wave.
-                    </p>
-                </div>
+                {activeTab === 'fixed-income' && <FixedIncomeTab />}
             </section>
 
             <section

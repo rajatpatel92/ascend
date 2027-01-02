@@ -422,6 +422,10 @@
     border-color: color-mix(in oklab, var(--success) 42%, transparent);
 }
 
+.kpiCardWarning {
+    border-color: color-mix(in oklab, var(--warning) 48%, transparent);
+}
+
 .kpiTopRow {
     display: flex;
     align-items: center;
@@ -611,6 +615,10 @@
 
 .swatchEspp {
     background: color-mix(in oklab, var(--primary) 45%, var(--success));
+}
+
+.swatchSuccess {
+    background: var(--success);
 }
 
 .chartWrap {
