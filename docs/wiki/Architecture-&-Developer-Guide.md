@@ -130,6 +130,16 @@ Detects corporate stock splits from Yahoo Finance chart events while ignoring `[
 * **Household Scope & Cash Ledger (`src/lib/household-scope.ts`, `src/lib/cash-ledger.ts`)**: Fail-closed owner access resolution (`resolveAccessibleOwnerScope`, `assertAccountAccess`, `buildAccountOwnerWhere`, `buildActivityOwnerWhere`, `resolveProfileScopeKey`) and opt-in `CASH_TRACKED` balance replay with Paired-Dividend DRIP guard.
 * **Universal Importers & Encrypted IBKR Flex Sync (`src/lib/importers/*`, `src/lib/crypto-secrets.ts`, `src/lib/ibkr-flex-sync.ts`)**: Zero-aggregator local adapters (Wealthsimple, Questrade CSV/XLSX, CA Big-4 banks, IBKR CSV & XXE-safe Flex XML, Schwab, Fidelity, Vanguard, Zerodha CSV/XLSX, India CAMS/KFintech CAS `.AMFI` lookup, Ghostfolio, Portfolio Performance, Custom Column Mapper), SHA-256 `importHash` idempotency, AES-256-GCM HKDF-SHA256 secret encryption, and strict HTTPS host allowlisting (`gdcdyn.interactivebrokers.com` / `ndcdyn.interactivebrokers.com`).
 
+### K. Wave 3 Instruments Hub, Stochastic FIRE 2.0, Tax Packs, Sentinel & MCP 2.0 (`v1.5.1`–`v1.6.0`)
+* **Additive Schema (`20270102120000_wave3_instruments_sentinel_mcp`)**: Added `EquityGrant`, `FixedIncomeInstrument`, `OptionContract`, `ApiKey` (SHA-256 `tokenHash`, `scope`, `allowedOwnerIds`), `SentinelChannel` (AES-256-GCM encrypted credentials), `SentinelRule`, and `SentinelEventLog`.
+* **Pure Domain Modules**:
+  * `src/lib/equity-comp.ts`: RSU Sell-to-Cover (`ceil(shares * r - 1e-9)`), ESPP lookback discount, ISO/NSO intrinsic spread & withholding, 8-quarter waterfall, deterministic `importHash` vest posting, and `priceByGrantId` multi-currency normalization.
+  * `src/lib/fixed-income.ts`: Day-count accrual (`ACT/365`, `ACT/ACT`, `30/360`), discount T-Bill compound EAY, convergent YTM solver, `12`/`24`/`60`-month ladder bucketing with pull-to-par redemption, and cross-border tax tags.
+  * `src/lib/options-wheel.ts`: DTE/moneyness, collateral, annualized wheel yield, win rate, roll net credit/debit, and CRA IT-479R / IRS Pub. 550 assignment cost-basis folding (`fee: 0` on adjusted `Activity`).
+  * `src/lib/fire-montecarlo.ts`: Embedded 1926–2026 101-row cohort table, Mulberry32 seeded PRNG, `Float64Array` 10,000-path moving-block bootstrap, 5 regimes, 4 guardrails, CRA Age-71 RRIF & IRS Age-73 RMD minimum factors, and tax-container drawdown vs. `PRO_RATA`.
+  * `src/lib/tax-packs.ts`: Reuses `tax-lots.ts` & `tax-alpha.ts` for CRA Schedule 3 + Form T1135 (`fundDomicile !== 'CA'`), IRS Form 8949 (`(d) - (e) + (g) = (h)` split conservation), India FY Apr–Mar (`₹1,25,000` LTCG meter), and formula-injection-safe RFC-4180 CSV export.
+  * `src/lib/sentinel-engine.ts` & `src/lib/mcp-tools.ts`: Strict SSRF validation (`validateSentinelUrl`, DNS check, `SENTINEL_ALLOW_PRIVATE_URLS`), AES-256-GCM credentials, NTFY/Telegram/Discord/Slack/pure-TLS SMTP dispatchers, `DEMO_MODE` `SKIPPED_DEMO`, and Streamable HTTP JSON-RPC 2.0 MCP tools with strict owner/scope isolation.
+
 ---
 
 ## ⚡ 4. Market Data Engine, Caching & Cron Scheduling
@@ -141,6 +151,7 @@ Detects corporate stock splits from Yahoo Finance chart events while ignoring `[
 * **In-Process & External Cron Schedulers (`src/instrumentation.ts`, `scripts/push-issuer-allocations.ts`)**:
   * **Every 2 minutes** (`*/2 * * * *`): `runIncrementalSync({ respectMarketHours: true })` (also exposed via `/api/cron/market-data/incremental` for external webhooks / `ADMIN`).
   * **Every 6 hours** (`0 */6 * * *`): `runFullMarketSync({ force: false })` (also exposed via `/api/cron/market-data` for external webhooks / `ADMIN`).
+  * **Daily / Weekly (non-demo only)**: `30 8 * * *` Sentinel rule evaluation and `0 9 * * 0` `WEEKLY_DIGEST` dispatch (`src/lib/sentinel-engine.ts`).
   * **Daily / On-Demand**: `/api/cron/glide-path-adjust` and `/api/cron/issuer-allocations` (allows an external cron or Kubernetes `CronJob` running `scripts/push-issuer-allocations.ts` to push direct-issuer sectors, countries, and full underlying holdings using gzip compression above `512 KiB` and chunked batches of up to `2,000` holdings / `50` funds).
 
 ---
@@ -167,10 +178,19 @@ All routes live under `src/app/api/` and enforce RBAC via `requireAuth(request, 
 | `/api/accounts`, `/api/accounts/[id]` | `GET`, `POST`, `PUT`, `DELETE` | All (`GET`) / `ADMIN`, `EDITOR` | Manage investment accounts and active/inactive state. |
 | `/api/accounts/transfer` | `POST` | `ADMIN`, `EDITOR` | Atomically transfer activities between accounts. |
 | `/api/platforms`, `/api/platforms/[id]` | `GET`, `POST`, `PUT`, `DELETE` | All (`GET`) / `ADMIN`, `EDITOR` | Manage brokerage platforms. |
-| `/api/rebalancer` | `GET` | All | Compute target vs. actual allocations, drift, and tax-aware order guidance. |
+| `/api/rebalancer` | `GET` | All | Compute target vs. actual allocations, drift, tax-aware order guidance, and optional `?includeUnvestedEquity=true`. |
 | `/api/rebalancer/targets` | `GET`, `POST` | All (`GET`) / `ADMIN`, `EDITOR` | Read or update `TargetAllocation` records. |
-| `/api/rebalancer/profiles` | `GET`, `POST`, `DELETE` | All (`GET`) / `ADMIN`, `EDITOR` | Manage saved rebalance profiles (`rebalancer_profiles_v1`). |
-| `/api/fire/profiles` | `GET`, `POST`, `DELETE` | All (`GET`) / `ADMIN`, `EDITOR` | Manage saved FIRE simulation profiles (`fire_profiles_v1`). |
+| `/api/rebalancer/profiles` | `GET`, `POST`, `DELETE` | All (`GET`) / `ADMIN`, `EDITOR` | Manage saved rebalance profiles (`rebalancer_profiles_v1`, incl. `includeUnvestedEquity`). |
+| `/api/fire/profiles` | `GET`, `POST`, `DELETE` | All (`GET`) / `ADMIN`, `EDITOR` | Manage saved FIRE simulation profiles (`fire_profiles_v1`, incl. optional `stochasticConfig`). |
+| `/api/analytics/fire/simulate` | `POST` | All (`READ` key) | Run 10k-path block-bootstrap Monte Carlo, crash regimes, guardrails & tax-container decumulation. |
+| `/api/analytics/tax-packs` | `GET` | All (`READ` key) | Annual CRA Schedule 3 / T1135, IRS Form 8949, and India FY Apr–Mar packs (`format=json|csv`). |
+| `/api/instruments/equity-comp`, `/[id]`, `/[id]/post-vest` | `GET`, `POST`, `PATCH`, `DELETE` | All (`GET`) / `ADMIN`, `EDITOR` | Employer equity grants, waterfall, sensitivity sliders, and atomic `importHash` vest posting. |
+| `/api/instruments/fixed-income`, `/[id]` | `GET`, `POST`, `PATCH`, `DELETE` | All (`GET`) / `ADMIN`, `EDITOR` | Cross-border Fixed-Income instruments, accrued interest, YTM, and `12`/`24`/`60`m ladder. |
+| `/api/instruments/options`, `/[id]`, `/[id]/lifecycle` | `GET`, `POST`, `PATCH`, `DELETE` | All (`GET`) / `ADMIN`, `EDITOR` | Options Wheel CRUD + atomic `CLOSE`/`EXPIRE`/`ROLL`/`ASSIGN` basis folding. |
+| `/api/mcp` | `POST` | Scoped API key / Session | Streamable HTTP JSON-RPC 2.0 MCP endpoint (10 analytical `READ` tools + core ledger tools; disabled in `DEMO_MODE`). |
+| `/api/settings/sentinel/channels`, `/[id]`, `/[id]/test` | `GET`, `POST`, `PATCH`, `DELETE` | `ADMIN` | Encrypted Sentinel notification channels & SSRF-checked test pings (`SKIPPED_DEMO` in demo). |
+| `/api/settings/sentinel/rules`, `/logs` | `GET`, `PUT`, `PATCH` | `ADMIN` | Auto-seeded 8 alert rules, weekly digest preview, and dispatch audit log. |
+| `/api/settings/api-keys`, `/[id]` | `GET`, `POST`, `DELETE` | `ADMIN` | Issue/revoke SHA-256-hashed scoped MCP API keys and serve tool catalog metadata. |
 | `/api/analysis/[symbol]` | `GET` | All | Asset deep-dive: `avgPriceHistory`, account breakdown, ETF sector/country/`topHoldings` allocations, DRIP & ledger stats. |
 | `/api/analytics/benchmark` | `POST` | All | Normalized portfolio TWR vs. benchmark index return & alpha. |
 | `/api/analytics/evolution` | `POST` | All | Historical NAV curve, net contributions (DRIP-excluded), and dividend growth. |

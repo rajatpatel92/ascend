@@ -98,10 +98,15 @@ Located on the **`Overlap & Fees`** tab inside `/analysis/allocation` (`src/lib/
 
 ## 🛡️ 6. Tax Alpha Center (`/analysis/tax-alpha`, `W2.2`)
 
-Dedicated Analytics workspace with 3 focused tabs (`src/lib/tax-alpha.ts`, `/api/analytics/tax-alpha`):
+Dedicated Analytics workspace with 4 focused tabs (`src/lib/tax-alpha.ts`, `src/lib/tax-packs.ts`, `/api/analytics/tax-alpha`, `/api/analytics/tax-packs`):
 1. **TLH Scanner & Swap Simulator**: Scans `TAXABLE` open lots using per-owner capital gains rates (`Owner.marginalTaxRate` / `Owner.capitalGainsInclusion`), splits **Local Price vs. FX** P&L, supports a `10–100%` harvest slider, copyable 2-step manual checklists, and customizable proxy ETF pairs (`TaxProxyPair`).
 2. **Household 30-Day Radar**: Flags `[-30, +30]` day wash-sale and CRA superficial-loss conflicts across all household accounts (anonymizing restricted spouse accounts and preventing unauthorized ticker enumeration), permanent registered-account denials, and upcoming ex-dividend `DRIP` hazards. Also powers non-blocking pre-trade alerts in `AddActivityForm`.
 3. **Asset Location & FWT Leak Auditor**: Scores `(holding × account wrapper)` efficiency (`0–100`) and ranks annual Foreign Withholding Tax fixes across Canada (Treaty XXI `RRSP` vs. `TFSA` 15% IRS leak, Level-1 wrappers), US (Foreign Tax Credit placement), and India (debt slab & NRE/NRO awareness).
+4. **Tax Filing Packs (`W3.3a`)**: Generates 1-click annual jurisdiction worksheets in statutory currency (`CAD`/`USD`/`INR`):
+   * **Canada (`CA`)**: CRA Schedule 3 Capital Gains Worksheet (cross-account ACB, trade-date FX, superficial loss denials) + **CRA Form T1135 Specified Foreign Property Monitor** (excludes registered accounts and Canadian-domiciled funds via `fundDomicile !== 'CA'` and CAD-traded `.TO`/`.V`/`.NE`/`.CN` defaults; flags `NONE` / `PART_A_SIMPLIFIED` / `PART_B_DETAILED` against `C$100k`/`C$250k` with 12-month SVG threshold chart and country breakdown).
+   * **United States (`US`)**: IRS Form 8949 / Schedule D lot-by-lot Short-Term (`<=365d`) vs. Long-Term (`>365d`) disposals grouped by Box (`A`/`B`/`D`/`E`) with Column `(g)` wash-sale adjustments (Code `W`) and exact `(d) - (e) + (g) = (h)` split conservation.
+   * **India (`IN`)**: FY Apr–Mar per-demat FIFO Equity/MF STCG (`20%`), LTCG (`12.5%` with `₹1,25,000` annual exemption meter), Debt/ULIP slab gains, and dividend income summary.
+   * **Exports**: Formula-injection-safe RFC-4180 CSV download (`?format=csv` with `nosniff` + `attachment` headers) and printable audit worksheet modal (`@media print`). Informational only; not tax advice.
 
 ---
 
@@ -112,3 +117,22 @@ Enhanced inside `/analysis/comparison` (`src/lib/risk-analytics.ts`, `src/lib/br
 * **Underwater Drawdown Tab**: 4th chart tab plotting inverted portfolio vs. benchmark drawdown curves with Peak → Trough, weekday recovery time, and current drawdown summary.
 * **Blended Custom Benchmarks**: Create 2–8 component weighted blends (e.g., `30% ^GSPTSE + 50% ^GSPC + 20% XBB.TO`) via the **`+ Custom Blend`** modal (`ADMIN`/`EDITOR`).
 * **Brinson-Fachler Return Attribution**: Decomposes active return (`Allocation` + `Selection` + `FX Effect`) across **Sector** and **Geography** using transparent ETF look-through proxies (`^GSPC → SPY`, `^GSPTSE → XIC.TO`, `^IXIC → QQQ`, `^NSEI → NIFTYBEES.NS`).
+
+---
+
+## 🧩 8. Instruments Hub (`/instruments`, `W3.1`)
+
+Unified 3-tab hub (legacy `/equity-comp` redirects to `/instruments?tab=equity-comp`):
+1. **Employer Equity Comp (`?tab=equity-comp`)**: RSU vesting schedules, ESPP lookback discount (`min(start, fmv) × (1 - discount)`), and ISO/NSO spreads (`src/lib/equity-comp.ts`). Features an 8-quarter interactive SVG waterfall, debounced Sell-to-Cover & share-price simulator, **Post Vest to Ledger** dry-run preview & idempotent atomic ledger posting (`importHash`), and live unvested exposure cross-checked against `/rebalancer`.
+2. **Fixed-Income Ladder (`?tab=fixed-income`)**: Tracks `GIC`, `FD`, `TBILL` (discount-to-face compound EAY), `BOND` (pull-to-par redemption), `PPF`, `EPF`, and `SGB` (`src/lib/fixed-income.ts`). Computes exact day-count accrued interest (`ACT/365` CA/IN, `ACT/ACT`/`30/360` US), convergent YTM, `12M` / `24M` / `60M` cash-flow ladder buckets, region filters (`ALL`/`CA`/`US`/`IN`), and tax-wrapper badges.
+3. **Equity Options Wheel (`?tab=options`)**: Tracks Covered Calls & Cash-Secured Puts (`src/lib/options-wheel.ts`) with DTE/moneyness status, collateral, annualized wheel yield, win rate, `Close`/`Expire`/`Roll` lifecycle actions, and **CRA IT-479R / IRS Pub. 550 assignment cost-basis folding** (`dryRun` preview + idempotent `BUY`/`SELL` activity write).
+
+---
+
+## 🎲 9. Stochastic FIRE 2.0 & Tax-Bracket Decumulation Lab (`/analysis/fire`, `W3.2`)
+
+Expands `/analysis/fire` into 3 accessible modes (`src/lib/fire-montecarlo.ts`, `POST /api/analytics/fire/simulate`) while preserving classic **Deterministic** projections and saved `fire_profiles_v1` (`params.stochasticConfig`):
+* **10,000-Path Moving-Block Bootstrap Monte Carlo & Historical Crash Regimes**: Embedded 1926–2026 annual equity, bond, and CPI cohorts (zero external API calls, seeded Mulberry32 PRNG) supporting `bootstrap`, `1966` Stagflation, `1973` High Inflation, `2000` Dot-Com + GFC, and `2022` Bond+Equity Shock.
+* **4 Dynamic Guardrails & Multi-Stream Lifecycle Cashflows**: `STATIC_SWR`, `GUYTON_KLINGER` (`±20%/±10%`), `VPW`, and `CAPE_FLOOR_CEILING`, paired with toggleable inflows/outflows and optional W3.1 RSU vesting windfalls.
+* **Tax-Container Drawdown Sequencing**: Auto-calibrates live owner-scoped equity vs. fixed-income mix (including W3.1 `FixedIncomeInstrument` balances) and `TAXABLE`/`TAX_DEFERRED`/`TAX_FREE` containers; simulates `TAXABLE_FIRST`, `RRSP_MELTDOWN`, and `PRO_RATA` baselines with mandatory **Age-71 RRIF (CA)** and **Age-73 RMD (US)** tables.
+

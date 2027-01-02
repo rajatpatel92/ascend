@@ -7,9 +7,36 @@ register(
         encodeURIComponent(`
 export async function resolve(specifier, context, nextResolve) {
   if (specifier === "@prisma/client") {
+    const prismaStub = [
+      "export const Activity = {};",
+      "export class PrismaClient {",
+      "  constructor() {",
+      "    const emptyList = async () => [];",
+      "    const nullOne = async () => null;",
+      "    const noop = async () => {};",
+      "    this.marketDataCache = { findUnique: nullOne, findMany: emptyList, upsert: noop, updateMany: noop };",
+      "    this.investment = { findMany: emptyList, findUnique: nullOne, create: noop };",
+      "    this.activityType = { findUnique: nullOne, findMany: emptyList };",
+      "    this.accountType = { findMany: emptyList };",
+      "    this.owner = { findMany: emptyList };",
+      "    this.account = { findMany: emptyList, findUnique: nullOne };",
+      "    this.activity = { findMany: emptyList, create: noop };",
+      "    this.taxProxyPair = { findMany: emptyList };",
+      "    this.targetAllocation = { findMany: emptyList };",
+      "    this.equityGrant = { findMany: emptyList };",
+      "    this.fixedIncomeInstrument = { findMany: emptyList };",
+      "    this.optionContract = { findMany: emptyList };",
+      "    this.sentinelChannel = { findMany: emptyList };",
+      "    this.sentinelRule = { count: async () => 1, findMany: emptyList, create: noop, updateMany: noop };",
+      "    this.sentinelEventLog = { findUnique: nullOne, create: async (args) => args.data };",
+      "    this.apiKey = { findUnique: async () => { throw new Error('DB_API_KEY_CHECK_BLOCKED_IN_DEMO'); } };",
+      "    this.$transaction = async (fn) => (typeof fn === 'function' ? fn(this) : undefined);",
+      "  }",
+      "}",
+    ].join("\\n");
     return {
       shortCircuit: true,
-      url: "data:text/javascript," + encodeURIComponent("export const Activity = {}; export class PrismaClient { constructor() { this.marketDataCache = { findUnique: async () => null, findMany: async () => [], upsert: async () => {}, updateMany: async () => {} }; this.investment = { findMany: async () => [] }; this.activityType = { findUnique: async () => null }; this.$transaction = async () => {}; } }")
+      url: "data:text/javascript," + encodeURIComponent(prismaStub)
     };
   }
   if (specifier === "yahoo-finance2") {
@@ -17,6 +44,22 @@ export async function resolve(specifier, context, nextResolve) {
       shortCircuit: true,
       url: "data:text/javascript," + encodeURIComponent("export default class YahooFinance { constructor() {} async quote() { throw new Error('EGRESS_BLOCKED:quote'); } async quoteSummary() { throw new Error('EGRESS_BLOCKED:quoteSummary'); } async chart() { throw new Error('EGRESS_BLOCKED:chart'); } async search() { throw new Error('EGRESS_BLOCKED:search'); } async historical() { throw new Error('EGRESS_BLOCKED:historical'); } }")
     };
+  }
+  if (specifier === "@/auth") {
+    return {
+      shortCircuit: true,
+      url: "data:text/javascript," + encodeURIComponent("export const auth = () => Promise.resolve(null);")
+    };
+  }
+  if (specifier === "next/server") {
+    return {
+      shortCircuit: true,
+      url: "data:text/javascript," + encodeURIComponent("export class NextResponse extends Response { static json(data, init) { return new Response(JSON.stringify(data), { ...init, headers: { 'content-type': 'application/json', ...(init?.headers || {}) } }); } }")
+    };
+  }
+  if (specifier.startsWith("@/")) {
+    const relativePath = specifier.replace("@/", "./src/");
+    return nextResolve(new URL(relativePath, "file://" + process.cwd() + "/").href, context);
   }
   if (specifier === "./market-data" && context.parentURL?.endsWith("/portfolio-analytics.ts")) {
     return nextResolve("./market-data.ts", context);
@@ -313,5 +356,164 @@ test('Zero-egress DEMO_MODE guarantees', async (t) => {
         );
         assert.ok(Array.isArray(comp.benchmark));
         assert.equal(fetchCalls, 0);
+    });
+
+    await t.test('Wave 3 sentinel-engine, fire-montecarlo, api-auth, and mcp-tools make zero network calls in demo mode', async () => {
+        const prevSecret = process.env.NEXTAUTH_SECRET;
+        const prevReadKey = process.env.MCP_READ_KEY;
+        const prevWriteKey = process.env.MCP_WRITE_KEY;
+        const prevLegacyKey = process.env.MCP_API_KEY;
+        process.env.NEXTAUTH_SECRET = 'demo-zero-egress-secret-key-32-chars!!';
+        process.env.MCP_READ_KEY = 'asc_rd_demo_env_read_key_123456';
+        process.env.MCP_WRITE_KEY = 'asc_wr_demo_env_write_key_123456';
+        process.env.MCP_API_KEY = 'asc_legacy_demo_env_key_123456';
+
+        try {
+            const {
+                dispatchSentinelMessage,
+                encryptChannelConfig,
+                runSentinelEvaluation,
+            } = await import('./sentinel-engine.ts');
+            const { runFireMonteCarlo } = await import('./fire-montecarlo.ts');
+            const { isValidApiKey, resolveApiKeyAuth, requireAuth } = await import('./api-auth.ts');
+            const { executeMcpTool } = await import('./mcp-tools.ts');
+
+            // 1. Sentinel dispatch across ALL 5 channel types returns SKIPPED_DEMO with zero egress
+            for (const channelType of ['NTFY', 'TELEGRAM', 'DISCORD', 'SLACK', 'SMTP'] as const) {
+                const res = await dispatchSentinelMessage(
+                    channelType,
+                    {
+                        serverUrl: 'https://ntfy.sh',
+                        topic: 'demo-topic',
+                        botToken: '1234567890:demo',
+                        chatId: '999',
+                        webhookUrl: 'https://discord.com/api/webhooks/1/demo',
+                        host: 'smtp.example.com',
+                        port: 587,
+                        from: 'a@example.com',
+                        to: 'b@example.com',
+                    },
+                    { title: 'Zero Egress Test', summary: 'Should never hit network in DEMO_MODE' }
+                );
+                assert.deepEqual(res, { status: 'SKIPPED_DEMO', errorMessage: null });
+            }
+
+            // runSentinelEvaluation records SKIPPED_DEMO without touching fetch/network
+            const enc = encryptChannelConfig({ webhookUrl: 'https://discord.com/api/webhooks/1/demo' });
+            const recordedLogs: Array<{ status: string; ruleType: string }> = [];
+            const mockSentinelPrisma = {
+                sentinelRule: {
+                    count: async () => 1,
+                    findMany: async () => [{ id: 'r1', ruleType: 'WEEKLY_DIGEST', isEnabled: true, paramsJson: {} }],
+                    updateMany: async () => ({ count: 1 }),
+                },
+                sentinelChannel: {
+                    findMany: async () => [{ id: 'ch1', channelType: 'DISCORD', isEnabled: true, ...enc }],
+                },
+                sentinelEventLog: {
+                    findUnique: async () => null,
+                    create: async ({ data }: { data: { status: string; ruleType: string } }) => {
+                        recordedLogs.push(data);
+                        return data;
+                    },
+                },
+                equityGrant: { findMany: async () => [] },
+                fixedIncomeInstrument: { findMany: async () => [] },
+                optionContract: { findMany: async () => [] },
+                targetAllocation: { findMany: async () => [] },
+                activity: { findMany: async () => [] },
+                marketDataCache: { findMany: async () => [] },
+            };
+            const evalRes = await runSentinelEvaluation(mockSentinelPrisma, { ruleTypes: ['WEEKLY_DIGEST'] });
+            assert.equal(evalRes.dispatched, 1);
+            assert.equal(recordedLogs[0]?.status, 'SKIPPED_DEMO');
+
+            // 2. Stochastic FIRE 2.0 10k-path Monte Carlo & crash regimes stay 100% local
+            const mc10k = runFireMonteCarlo({
+                startingBalance: 1_200_000,
+                monthlyContribution: 2500,
+                monthlySpend: 5000,
+                equityPct: 75,
+                currentAge: 38,
+                retireYear: 2037,
+                horizonAge: 90,
+                guardrail: 'GUYTON_KLINGER',
+                drawdownOrder: 'RRSP_MELTDOWN',
+                jurisdiction: 'CA',
+                regime: 'bootstrap',
+                paths: 10000,
+            });
+            assert.equal(mc10k.pathsRun, 10000);
+            for (const regime of ['1966', '1973', '2000', '2022'] as const) {
+                const replay = runFireMonteCarlo({
+                    startingBalance: 1_000_000,
+                    monthlySpend: 4500,
+                    equityPct: 75,
+                    currentAge: 38,
+                    retireYear: 2037,
+                    horizonAge: 90,
+                    regime,
+                    paths: 100,
+                });
+                assert.equal(replay.regime, regime);
+            }
+
+            // 3. API keys (env + DB) are strictly disabled in DEMO_MODE
+            assert.equal(isValidApiKey('asc_rd_demo_env_read_key_123456'), false);
+            assert.equal(isValidApiKey('asc_wr_demo_env_write_key_123456'), false);
+            assert.equal(isValidApiKey('asc_legacy_demo_env_key_123456'), false);
+            assert.equal(await resolveApiKeyAuth('asc_rd_db_should_not_query_123456'), null);
+
+            const req = new Request('http://localhost/api/mcp', {
+                method: 'POST',
+                headers: { Authorization: 'Bearer asc_rd_demo_env_read_key_123456' },
+            });
+            const authRes = await requireAuth(req, {
+                allowedRoles: ['ADMIN', 'EDITOR', 'VIEWER'],
+                allowApiKey: true,
+                requiredApiKeyScope: 'READ',
+            });
+            assert.equal(authRes.authorized, false);
+            if (!authRes.authorized) {
+                assert.equal(authRes.response.status, 401);
+            }
+
+            // 4. ascend-mcp 2.0 analytical tools run strictly in-process with zero egress
+            const mcpCtx = {
+                auth: { role: 'VIEWER' as const, isApiKey: false },
+                scope: {
+                    unrestricted: true,
+                    allowedOwnerIds: null,
+                    writableOwnerIds: new Set<string>(),
+                    scopeKey: 'ALL|R',
+                },
+                prismaClient: prisma,
+            };
+            const toolsToCheck: Array<{ name: string; args: Record<string, unknown> }> = [
+                { name: 'get_holdings', args: { currency: 'CAD' } },
+                { name: 'get_tax_lots', args: { currency: 'CAD' } },
+                { name: 'scan_tax_loss_harvest_candidates', args: { currency: 'CAD' } },
+                { name: 'get_lookthrough_overlap', args: { currency: 'CAD' } },
+                { name: 'audit_fwt_and_fee_drag', args: { currency: 'CAD' } },
+                { name: 'get_upcoming_vests_and_maturities', args: {} },
+                { name: 'run_fire_montecarlo', args: { startingBalance: 800000, monthlySpend: 3500, paths: 200 } },
+                { name: 'generate_tax_summary', args: { jurisdiction: 'CA', taxYear: 2026 } },
+            ];
+            for (const tc of toolsToCheck) {
+                const out = await executeMcpTool(tc.name, tc.args, mcpCtx);
+                assert.ok(out !== null && out !== undefined, `Expected result from ${tc.name}`);
+            }
+
+            assert.equal(fetchCalls, 0);
+        } finally {
+            if (prevSecret === undefined) delete process.env.NEXTAUTH_SECRET;
+            else process.env.NEXTAUTH_SECRET = prevSecret;
+            if (prevReadKey === undefined) delete process.env.MCP_READ_KEY;
+            else process.env.MCP_READ_KEY = prevReadKey;
+            if (prevWriteKey === undefined) delete process.env.MCP_WRITE_KEY;
+            else process.env.MCP_WRITE_KEY = prevWriteKey;
+            if (prevLegacyKey === undefined) delete process.env.MCP_API_KEY;
+            else process.env.MCP_API_KEY = prevLegacyKey;
+        }
     });
 });

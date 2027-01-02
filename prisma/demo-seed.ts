@@ -703,6 +703,13 @@ export async function resetDemoDatabaseCore(
         }
 
         // 1. Clear mutable tables in foreign-key-safe order
+        if (tx.sentinelEventLog?.deleteMany) await tx.sentinelEventLog.deleteMany({});
+        if (tx.sentinelRule?.deleteMany) await tx.sentinelRule.deleteMany({});
+        if (tx.sentinelChannel?.deleteMany) await tx.sentinelChannel.deleteMany({});
+        if (tx.apiKey?.deleteMany) await tx.apiKey.deleteMany({});
+        if (tx.optionContract?.deleteMany) await tx.optionContract.deleteMany({});
+        if (tx.fixedIncomeInstrument?.deleteMany) await tx.fixedIncomeInstrument.deleteMany({});
+        if (tx.equityGrant?.deleteMany) await tx.equityGrant.deleteMany({});
         await tx.activity.deleteMany({});
         await tx.ibkrFlexConfig.deleteMany({});
         await tx.importTemplate.deleteMany({});
@@ -1007,6 +1014,303 @@ export async function resetDemoDatabaseCore(
                     },
                 ],
             });
+
+            // 10. Seed Wave 3 demo records (Employer Equity Comp, Fixed Income, Options, Sentinel Rules & Logs)
+            const dayOffset = (days: number): Date => new Date(now.getTime() + days * 86_400_000);
+            const dayIso = (days: number): string => dayOffset(days).toISOString().slice(0, 10);
+
+            if (tx.equityGrant?.createMany) {
+                await tx.equityGrant.createMany({
+                    data: [
+                        {
+                            ownerId: alexOwner.id,
+                            accountId: accounts.demoIbkr.id,
+                            symbol: 'MSFT',
+                            grantType: 'RSU',
+                            grantName: '2025 Annual RSU Grant',
+                            grantDate: getDemoRelativeDate(12, 15, now),
+                            totalShares: 120,
+                            vestedShares: 30,
+                            withholdingTaxPct: 42,
+                            currency: 'USD',
+                            notes: '4-year annual vest schedule with Sell-to-Cover withholding',
+                            vestSchedule: [
+                                { id: 'demo-msft-t1', vestDate: dayIso(-180), shares: 30, status: 'POSTED', vestFmv: 418.5, withheldShares: 13, netShares: 17, taxWithheld: 5440.5 },
+                                { id: 'demo-msft-t2', vestDate: dayIso(18), shares: 30, status: 'UNVESTED' },
+                                { id: 'demo-msft-t3', vestDate: dayIso(198), shares: 30, status: 'UNVESTED' },
+                                { id: 'demo-msft-t4', vestDate: dayIso(378), shares: 30, status: 'UNVESTED' },
+                            ],
+                        },
+                        {
+                            ownerId: alexOwner.id,
+                            accountId: accounts.demoIbkr.id,
+                            symbol: 'AAPL',
+                            grantType: 'ESPP',
+                            grantName: 'FY2026 ESPP Offering',
+                            grantDate: getDemoRelativeDate(5, 1, now),
+                            totalShares: 40,
+                            vestedShares: 0,
+                            esppDiscountPct: 15,
+                            offeringStartPrice: 205.0,
+                            withholdingTaxPct: 0,
+                            currency: 'USD',
+                            notes: '15% lookback discount offering window',
+                            vestSchedule: [
+                                { id: 'demo-aapl-espp-1', vestDate: dayIso(45), shares: 40, status: 'UNVESTED' },
+                            ],
+                        },
+                        {
+                            ownerId: alexOwner.id,
+                            accountId: accounts.demoIbkr.id,
+                            symbol: 'NVDA',
+                            grantType: 'NSO',
+                            grantName: '2024 Sign-On NSO Options',
+                            grantDate: getDemoRelativeDate(18, 1, now),
+                            totalShares: 200,
+                            vestedShares: 100,
+                            strikePrice: 92.5,
+                            withholdingTaxPct: 38,
+                            currency: 'USD',
+                            notes: 'Non-qualified stock option grant',
+                            vestSchedule: [
+                                { id: 'demo-nvda-nso-1', vestDate: dayIso(-90), shares: 100, status: 'VESTED' },
+                                { id: 'demo-nvda-nso-2', vestDate: dayIso(180), shares: 100, status: 'UNVESTED' },
+                            ],
+                        },
+                    ],
+                });
+            }
+
+            if (tx.fixedIncomeInstrument?.createMany) {
+                await tx.fixedIncomeInstrument.createMany({
+                    data: [
+                        {
+                            ownerId: alexOwner.id,
+                            accountId: accounts.demoTfsa.id,
+                            name: 'EQ Bank 1Y Non-Redeemable GIC',
+                            instrumentType: 'GIC',
+                            issuer: 'EQ Bank',
+                            currency: 'CAD',
+                            principal: 25000,
+                            couponRate: 4.85,
+                            compounding: 'ANNUAL',
+                            issueDate: dayOffset(-343),
+                            maturityDate: dayOffset(22),
+                            taxTag: 'TAX_FREE',
+                            isActive: true,
+                            notes: 'Short-term cash reserve ladder rung',
+                        },
+                        {
+                            ownerId: alexOwner.id,
+                            accountId: accounts.demoIbkr.id,
+                            name: 'US 6-Month Treasury Bill',
+                            instrumentType: 'TBILL',
+                            issuer: 'US Treasury',
+                            currency: 'USD',
+                            principal: 14650,
+                            faceValue: 15000,
+                            couponRate: 4.78,
+                            compounding: 'AT_MATURITY',
+                            issueDate: dayOffset(-130),
+                            maturityDate: dayOffset(50),
+                            taxTag: 'TAXABLE',
+                            isActive: true,
+                            notes: 'USD cash sweep T-Bill',
+                        },
+                        {
+                            ownerId: alexOwner.id,
+                            accountId: accounts.demoRrsp.id,
+                            name: 'Canada Govt Bond 2030',
+                            instrumentType: 'BOND',
+                            issuer: 'Government of Canada',
+                            currency: 'CAD',
+                            principal: 20000,
+                            faceValue: 20000,
+                            couponRate: 3.95,
+                            compounding: 'SEMI_ANNUAL',
+                            issueDate: dayOffset(-300),
+                            maturityDate: dayOffset(1150),
+                            taxTag: 'TAX_DEFERRED',
+                            isActive: true,
+                        },
+                        {
+                            ownerId: jordanOwner.id,
+                            accountId: accounts.jordanZerodha.id,
+                            name: 'HDFC Bank 18M Fixed Deposit',
+                            instrumentType: 'FD',
+                            issuer: 'HDFC Bank',
+                            currency: 'INR',
+                            principal: 350000,
+                            couponRate: 7.25,
+                            compounding: 'QUARTERLY',
+                            issueDate: dayOffset(-400),
+                            maturityDate: dayOffset(140),
+                            taxTag: 'TAXABLE_SLAB',
+                            isActive: true,
+                        },
+                        {
+                            ownerId: jordanOwner.id,
+                            accountId: accounts.jordanZerodha.id,
+                            name: 'Public Provident Fund (EEE)',
+                            instrumentType: 'PPF',
+                            issuer: 'Government of India',
+                            currency: 'INR',
+                            principal: 450000,
+                            couponRate: 7.1,
+                            compounding: 'ANNUAL',
+                            issueDate: dayOffset(-1825),
+                            maturityDate: dayOffset(3650),
+                            taxTag: 'TAX_EXEMPT',
+                            isActive: true,
+                        },
+                        {
+                            ownerId: jordanOwner.id,
+                            accountId: accounts.jordanZerodha.id,
+                            name: 'Sovereign Gold Bond 2023-24',
+                            instrumentType: 'SGB',
+                            issuer: 'Reserve Bank of India',
+                            currency: 'INR',
+                            principal: 125000,
+                            couponRate: 2.5,
+                            compounding: 'SEMI_ANNUAL',
+                            issueDate: dayOffset(-1095),
+                            maturityDate: dayOffset(1825),
+                            taxTag: 'TAX_EXEMPT_MATURITY',
+                            isActive: true,
+                        },
+                    ],
+                });
+            }
+
+            if (tx.optionContract?.createMany) {
+                await tx.optionContract.createMany({
+                    data: [
+                        {
+                            ownerId: alexOwner.id,
+                            accountId: accounts.demoIbkr.id,
+                            underlyingSymbol: 'AAPL',
+                            optionType: 'PUT',
+                            side: 'SHORT',
+                            strikePrice: 220,
+                            expiryDate: dayOffset(12),
+                            contracts: 1,
+                            multiplier: 100,
+                            openPremium: 3.45,
+                            openFees: 1.05,
+                            status: 'OPEN',
+                            openedAt: dayOffset(-21),
+                            currency: 'USD',
+                            notes: 'Cash-secured put wheel entry',
+                        },
+                        {
+                            ownerId: alexOwner.id,
+                            accountId: accounts.demoIbkr.id,
+                            underlyingSymbol: 'MSFT',
+                            optionType: 'CALL',
+                            side: 'SHORT',
+                            strikePrice: 480,
+                            expiryDate: dayOffset(28),
+                            contracts: 1,
+                            multiplier: 100,
+                            openPremium: 4.2,
+                            openFees: 1.05,
+                            status: 'OPEN',
+                            openedAt: dayOffset(-14),
+                            currency: 'USD',
+                            notes: 'Covered call against core MSFT lot',
+                        },
+                        {
+                            ownerId: alexOwner.id,
+                            accountId: accounts.demoIbkr.id,
+                            underlyingSymbol: 'NVDA',
+                            optionType: 'PUT',
+                            side: 'SHORT',
+                            strikePrice: 115,
+                            expiryDate: dayOffset(-35),
+                            contracts: 2,
+                            multiplier: 100,
+                            openPremium: 2.15,
+                            openFees: 2.1,
+                            closePremium: 0,
+                            closeFees: 0,
+                            status: 'EXPIRED',
+                            openedAt: dayOffset(-65),
+                            closedAt: dayOffset(-35),
+                            currency: 'USD',
+                            notes: 'Expired worthless — full premium retained',
+                        },
+                        {
+                            ownerId: alexOwner.id,
+                            accountId: accounts.demoIbkr.id,
+                            underlyingSymbol: 'SCHD',
+                            optionType: 'PUT',
+                            side: 'SHORT',
+                            strikePrice: 26.5,
+                            expiryDate: dayOffset(-65),
+                            contracts: 1,
+                            multiplier: 100,
+                            openPremium: 0.65,
+                            openFees: 1.05,
+                            closePremium: 0,
+                            closeFees: 0,
+                            status: 'ASSIGNED',
+                            openedAt: dayOffset(-95),
+                            closedAt: dayOffset(-65),
+                            currency: 'USD',
+                            notes: 'Assigned — premium folded into effective ACB basis',
+                        },
+                    ],
+                });
+            }
+
+            if (tx.sentinelRule?.createMany) {
+                await tx.sentinelRule.createMany({
+                    data: [
+                        { ruleType: 'DRIFT_BREACH', isEnabled: true, ownerId: null, paramsJson: { thresholdPct: 5, cooldownDays: 7 } },
+                        { ruleType: 'WASH_CLEARED', isEnabled: true, ownerId: null, paramsJson: { leadDays: 1, cooldownDays: 30 } },
+                        { ruleType: 'CONTRIBUTION_DEADLINE', isEnabled: true, ownerId: null, paramsJson: { leadDays: 30, cooldownDays: 14 } },
+                        { ruleType: 'EX_DIVIDEND', isEnabled: false, ownerId: null, paramsJson: { leadDays: 7, cooldownDays: 14 } },
+                        { ruleType: 'MATURITY', isEnabled: true, ownerId: null, paramsJson: { leadDays: 30, cooldownDays: 14 } },
+                        { ruleType: 'OPTION_EXPIRY', isEnabled: true, ownerId: null, paramsJson: { leadDays: 14, cooldownDays: 7 } },
+                        { ruleType: 'RSU_VEST', isEnabled: true, ownerId: null, paramsJson: { leadDays: 14, cooldownDays: 7 } },
+                        { ruleType: 'WEEKLY_DIGEST', isEnabled: true, ownerId: null, paramsJson: { dayOfWeek: 0, cooldownDays: 6 } },
+                    ],
+                });
+            }
+
+            if (tx.sentinelEventLog?.createMany) {
+                await tx.sentinelEventLog.createMany({
+                    data: [
+                        {
+                            ruleType: 'OPTION_EXPIRY',
+                            channelId: null,
+                            dedupeKey: `DEMO:OPTION_EXPIRY:AAPL:220:${dayIso(12)}`,
+                            title: 'Option Expiring in 12d: AAPL 220 PUT',
+                            summary: 'SHORT AAPL 220 PUT expires in 12 days. Review roll or assignment in /instruments?tab=options.',
+                            status: 'SKIPPED_DEMO',
+                            errorMessage: null,
+                        },
+                        {
+                            ruleType: 'MATURITY',
+                            channelId: null,
+                            dedupeKey: `DEMO:MATURITY:EQ_GIC:${dayIso(22)}`,
+                            title: 'Fixed-Income Maturing in 22d: EQ Bank 1Y Non-Redeemable GIC',
+                            summary: 'EQ Bank instrument (CAD 25,000) matures in 22 days. Plan rollover in /instruments?tab=fixed-income.',
+                            status: 'SKIPPED_DEMO',
+                            errorMessage: null,
+                        },
+                        {
+                            ruleType: 'WEEKLY_DIGEST',
+                            channelId: null,
+                            dedupeKey: `DEMO:WEEKLY_DIGEST:${dayIso(0)}`,
+                            title: `Ascend Weekly Digest — ${dayIso(0)}`,
+                            summary: 'Demo preview: 3 equity grants, 6 fixed-income instruments, and 2 open option contracts tracked with zero outbound egress.',
+                            status: 'SKIPPED_DEMO',
+                            errorMessage: null,
+                        },
+                    ],
+                });
+            }
 
             return {
                 skipped: false as const,

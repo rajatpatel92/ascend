@@ -130,4 +130,19 @@ INCREMENTAL_SYNC_BATCH_SIZE=20
 Settings navigation is grouped into three scalable sections inside `src/lib/settings-nav.ts`:
 * **Workspace**: *Preferences & Directory* (`/settings`) and *Currency & FX* (`/settings/currency`).
 * **Portfolio & Tax**: *Accounts & Owners* (`/settings/accounts` — 2 tabs: *Accounts & Platforms* and *Owners & Account Types*, now including editable per-owner **Marginal Tax Rate** and **Capital Gains Inclusion**) and *Tax & Benchmarks* (`/settings/tax` — 3 tabs: *TLH Proxy Pairs* with `Restore Common Pairs`, *Benchmarks & Blends*, and *Fund MER Overrides*).
-* **Administration (`ADMIN`)**: *Data & Integrations* (`/settings/data` — 3 tabs: *Market Sync & Issuers* with the live **Direct-Issuer Look-Through Coverage** card backed by `GET /api/settings/issuer-coverage`, *Integrations* incl. IBKR Flex, and *Asset & Activity Types*) and *Users & Access* (`/settings/users`).
+* **Administration (`ADMIN`)**: *Data & Integrations* (`/settings/data` — 3 tabs: *Market Sync & Issuers* with the live **Direct-Issuer Look-Through Coverage** card backed by `GET /api/settings/issuer-coverage`, *Integrations* incl. IBKR Flex, and *Asset & Activity Types*), *Alerts & MCP* (`/settings/sentinel`), and *Users & Access* (`/settings/users`).
+
+---
+
+## 🔔 8. Wave 3 Alerts & MCP (`/settings/sentinel`, `ADMIN`)
+
+Located under **Settings → Administration → Alerts & MCP** (`/settings/sentinel`), combining two admin tabs:
+1. **Proactive Portfolio Sentinel (`W3.3b`)**:
+   * **4 Self-Hosted Channels**: Configure **`ntfy.sh`**, **Telegram**, **Discord/Slack**, or **SMTP** email with credentials encrypted at rest via **AES-256-GCM** (only masked hints and `lastFour` are exposed via APIs).
+   * **SSRF Hardening**: Always blocks cloud metadata / link-local (`169.254.0.0/16`, `fe80::/10`, `0.0.0.0`, `::`, DNS-mapped IPv4-in-IPv6). Private RFC-1918 / loopback hosts (e.g., local LAN `ntfy.sh`) are blocked unless `SENTINEL_ALLOW_PRIVATE_URLS="true"` is set.
+   * **8 Alert Rules & Weekly Digest**: Auto-seeded rules (`DRIFT_BREACH`, `WASH_CLEARED`, `CONTRIBUTION_DEADLINE`, `EX_DIVIDEND`, `MATURITY`, `OPTION_EXPIRY`, `RSU_VEST`, `WEEKLY_DIGEST`) with editable thresholds/lead times, deduplication cooldowns, live **Weekly Executive Digest** preview, and `Send Test Ping`. In `DEMO_MODE`, outbound delivery is suppressed and logged as `SKIPPED_DEMO` (zero egress).
+   * **Scheduler**: Daily evaluation at `08:30` (`30 8 * * *`) and Sunday `09:00` (`0 9 * * 0`) digest inside `src/instrumentation.ts` (disabled in `DEMO_MODE`).
+2. **`ascend-mcp` 2.0 & Scoped API Keys**:
+   * Manage database-backed, SHA-256-hashed API keys (`asc_rd_...` / `asc_wr_...`, shown once at creation) with **`READ`** vs. **`WRITE`** scope and fail-closed `allowedOwnerIds` (`null` = all household owners; `[]` = zero owners). Also supports env keys `MCP_READ_KEY`, `MCP_WRITE_KEY`, and legacy `MCP_API_KEY`.
+   * Includes an interactive **MCP Tool Catalog** explorer and copyable snippets for **Claude Desktop**, **Antigravity / Cursor**, and **Local Ollama** targeting `POST /api/mcp`. API key auth is disabled in `DEMO_MODE`.
+

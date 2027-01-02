@@ -28,52 +28,62 @@ Ascend integrates with external AI assistants and automation agents via the stan
 └───────────────────────────────┘
 ```
 
-### Security & Programmatic Authentication
-* **Opt-In API Key (`MCP_API_KEY`)**: Set `MCP_API_KEY` in Ascend's `.env`. If unset, programmatic `x-api-key` authentication is disabled.
-* **Timing-Safe Validation**: Incoming requests passing `x-api-key` are validated using **`crypto.timingSafeEqual`** (`safeCompare` in `src/lib/api-auth.ts`) to prevent timing side-channel attacks.
-* **Auditability**: All tool actions operate over Ascend's standard RBAC-protected REST endpoints with schema validation.
+### Security & Programmatic Authentication (`ascend-mcp` 2.0)
+* **Scoped Env & DB API Keys**: Configure `MCP_READ_KEY` (recommended read-only), `MCP_WRITE_KEY` (read-write), legacy `MCP_API_KEY`, or issue owner-scoped SHA-256-hashed database keys (`asc_rd_...` / `asc_wr_...`) inside **Settings → Alerts & MCP** (`/settings/sentinel`). Plaintext DB tokens are displayed once at creation; API keys are disabled in `DEMO_MODE`.
+* **Timing-Safe Validation & Fail-Closed RBAC**: Incoming `Authorization: Bearer <key>` or `x-api-key` headers are checked via **`crypto.timingSafeEqual`** (`safeCompare` in `src/lib/api-auth.ts`). `READ` keys cannot call `WRITE` routes or `add_activity` (returns JSON-RPC `-32003` Forbidden), and `allowedOwnerIds` fail closed (`[]` grants zero owner access; `null` grants all household owners).
+* **Built-In Streamable HTTP Endpoint (`/api/mcp`)**: Connect any HTTP MCP client directly to `POST /api/mcp` (JSON-RPC 2.0: `initialize`, `notifications/initialized`, `tools/list`, `tools/call`) with zero external LLM dependencies.
 
 ---
 
-## 🛠️ 2. Tools Exposed by `ascend-mcp`
+## 🛠️ 2. Tools Exposed by `ascend-mcp` 2.0
 
+### Core Ledger & Portfolio Tools
+| Tool Name | Scope | Key Parameters | Purpose |
+| :--- | :---: | :--- | :--- |
+| `get_holdings` | `READ` | `currency`, `ownerId` | Consolidated active holdings, quantities, prices, market values, and weights. |
+| `get_accounts` | `READ` | `ownerId` | Scoped brokerage accounts, tax container types, currencies, and active status. |
+| `add_activity` | `WRITE` | `symbol`, `type`, `date`, `quantity`, `price`, `accountId` | Logs a validated transaction (`BUY`/`SELL`/`DIVIDEND`/`DRIP`/`FEE`/`DEPOSIT`/`WITHDRAWAL`). Restricted `WRITE` keys must pass an accessible `accountId`. |
+
+### 10 Analytical Decision Tools (`READ` Scope)
 | Tool Name | Key Parameters | Purpose |
 | :--- | :--- | :--- |
-| `get_holdings` | `currency` *(optional)* | Consolidated breakdown of active holdings, quantities, prices, market values, and portfolio weights. |
-| `get_holdings_data` | `currency` *(optional)* | Extended holdings dataset including cost basis, gains, and constituent details. |
-| `get_portfolio_performance` | `currency`, `timeRange` *(optional)* | Total Net Worth, Day Change, All-Time Return, and annualized XIRR. |
-| `get_accounts` | — | Lists all configured brokerage accounts, tax types, currencies, and active status. |
-| `get_platforms` | — | Lists all registered financial institutions / platforms. |
-| `list_activities` | `limit`, `symbol`, `type` | Retrieves filtered ledger transactions (`BUY`, `SELL`, `DIVIDEND`, `DRIP`, etc.). |
-| `add_activity` | `symbol`, `type`, `date`, `quantity`, `price`, `accountName`, `platformName` | Programmatically logs a validated transaction in the ledger. |
-| `get_market_data` | `symbol` | Fetches live market price, daily change, and metadata for a ticker symbol. |
+| `get_tax_lots` | `symbol?`, `ownerId?`, `accountId?` | Open tax lots and trade-date FX ACB / FIFO / HIFO / LIFO cost basis. |
+| `scan_tax_loss_harvest_candidates` | `ownerId?`, `minLoss?`, `currency?` | Taxable unrealized loss candidates with Local vs. FX split and proxy ETF pairs. |
+| `check_wash_sale_window` | `symbol`, `date?`, `ownerId?` | Checks household `[-30, +30]` day wash/superficial-loss hazards and safe re-buy date. |
+| `get_lookthrough_overlap` | `currency?`, `ownerId?` | Pairwise ETF overlap heatmap, blended MER, and 10-year fee drag. |
+| `audit_fwt_and_fee_drag` | `ownerId?`, `currency?` | Account placement efficiency score (`0–100`) and annual FWT leak fixes. |
+| `simulate_rebalance_plan` | `dimension`, `newCash?`, `currency?`, `ownerId?` | Dry-run rebalance plan across Ticker, Category, or Look-Through X-Ray scopes. |
+| `get_fx_return_attribution` | `symbol?`, `ownerId?`, `currency?` | Scoped Local Equity vs. FX return attribution derived strictly from authorized holdings. |
+| `get_upcoming_vests_and_maturities` | `days?`, `ownerId?` | Scoped RSU/ESPP/option vests, Fixed-Income maturities, and option expiries. |
+| `run_fire_montecarlo` | `guardrail?`, `regime?`, `drawdownOrder?`, `ownerId?` | Runs the 10,000-path block-bootstrap Monte Carlo & tax-bracket decumulation engine. |
+| `generate_tax_summary` | `jurisdiction`, `taxYear`, `ownerId?` | Generates CRA Schedule 3 / Form T1135, IRS Form 8949, or India FY Apr–Mar tax summaries. |
 
 ---
 
 ## 💬 3. Example Agent Workflows
 
-With `ascend-mcp` connected to your preferred assistant, you can ask natural-language questions backed by live ledger queries:
-* *"What is my current Net Worth in CAD and which positions drove today's top gains?"*
-* *"List my dividend and DRIP activities for VFV.TO over the past year."*
-* *"Log a BUY of 5 shares of AAPL at $225.00 in my Interactive Brokers Taxable-USD account."*
+With `ascend-mcp` 2.0 connected to your preferred assistant, you can ask natural-language questions backed by live scoped queries:
+* *"Check whether I crossed the C$100k CRA T1135 threshold in 2026 and list any superficial loss denials."*
+* *"Which RSUs vest and GICs mature over the next 90 days?"*
+* *"Run a 10,000-path Guyton-Klinger stress test under the 2000 Dot-Com + GFC crash regime."*
+* *"Is it safe to buy VUN.TO today across all household accounts?"*
 
 ---
 
 ## 🔌 4. Connecting an MCP Client
 
-Add `ascend-mcp` to your MCP client configuration (e.g., `claude_desktop_config.json`):
+Copy ready-to-use snippets directly from **Settings → Alerts & MCP → `ascend-mcp` 2.0 & Scoped Keys** (`/settings/sentinel`), or configure an HTTP MCP client manually:
 
 ```json
 {
   "mcpServers": {
     "ascend": {
-      "command": "node",
-      "args": ["/path/to/ascend-mcp/dist/index.js"],
-      "env": {
-        "ASCEND_API_URL": "http://localhost:3000",
-        "ASCEND_API_KEY": "your_secure_mcp_api_key_here"
+      "url": "http://localhost:3000/api/mcp",
+      "headers": {
+        "Authorization": "Bearer asc_rd_YOUR_SCOPED_KEY"
       }
     }
   }
 }
 ```
+
