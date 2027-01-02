@@ -11,6 +11,7 @@ import type {
     TaxLossCandidate,
     WashConflictEvent,
 } from '@/lib/tax-alpha';
+import TaxFilingPacksTab from './_components/TaxFilingPacksTab';
 import styles from './page.module.css';
 
 interface TaxAlphaApiResponse {
@@ -30,7 +31,7 @@ const MIN_LOSS_PRESETS = [100, 250, 500, 1000] as const;
 
 export default function TaxAlphaPage() {
     const { format, currency } = useCurrency();
-    const [activeTab, setActiveTab] = useState<'tlh' | 'radar' | 'fwt'>('tlh');
+    const [activeTab, setActiveTab] = useState<'tlh' | 'radar' | 'fwt' | 'packs'>('tlh');
     const [selectedOwnerId, setSelectedOwnerId] = useState('');
     const [minLoss, setMinLoss] = useState<number>(250);
     const [whatIfRate, setWhatIfRate] = useState<string>('');
@@ -273,9 +274,23 @@ export default function TaxAlphaPage() {
                 >
                     Asset Location &amp; FWT Auditor
                 </button>
+                <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === 'packs'}
+                    className={`${styles.tabBtn} ${activeTab === 'packs' ? styles.tabBtnActive : ''}`}
+                    onClick={() => setActiveTab('packs')}
+                >
+                    Tax Filing Packs
+                </button>
             </nav>
 
-            {isLoading && !data ? (
+            {activeTab === 'packs' ? (
+                <TaxFilingPacksTab
+                    ownerId={selectedOwnerId}
+                    defaultJurisdiction={data?.primaryJurisdiction || 'CA'}
+                />
+            ) : isLoading && !data ? (
                 <div className={styles.emptyState}>Scanning taxable lots, household 30-day windows, and FWT exposure…</div>
             ) : activeTab === 'tlh' ? (
                 <div className={styles.splitGrid}>
