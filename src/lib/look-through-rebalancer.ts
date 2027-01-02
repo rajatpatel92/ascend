@@ -157,12 +157,15 @@ export interface SingleStockConcentrationBreach {
     excessPct: number;
     directValue: number;
     lookThroughValue: number;
+    unvestedValue?: number;
     contributors: PortfolioHoldingStock['contributors'];
 }
 
 export interface SingleStockConcentrationReport {
     limitPct: number;
     totalPortfolioValue: number;
+    includeUnvestedEquity?: boolean;
+    totalUnvestedValue?: number;
     breaches: SingleStockConcentrationBreach[];
     topStocks: PortfolioHoldingStock[];
 }
@@ -681,29 +684,70 @@ export function solveLookThroughRebalance(params: {
  */
 export function evaluateSingleStockConcentration(
     constituents: HoldingsLookThroughConstituent[],
-    maxSingleStockPercent: number
+    maxSingleStockPercent: number,
+    options?: {
+        includeUnvestedEquity?: boolean;
+        unvestedConstituents?: HoldingsLookThroughConstituent[];
+    }
 ): SingleStockConcentrationReport {
     const limitPct = Math.max(1, Math.min(100, Number.isFinite(maxSingleStockPercent) ? maxSingleStockPercent : 7.5));
-    const lookThrough = calculatePortfolioHoldingsLookThrough(constituents);
+    const includeUnvestedEquity = Boolean(options?.includeUnvestedEquity);
+    const unvestedToInclude =
+        includeUnvestedEquity && Array.isArray(options?.unvestedConstituents)
+            ? options.unvestedConstituents.filter(
+                  (c) => c && typeof c.value === 'number' && Number.isFinite(c.value) && c.value >= 0.01
+              )
+            : [];
+
+    const unvestedByTickerKey = new Map<string, number>();
+    let totalUnvestedValue = 0;
+    for (const uc of unvestedToInclude) {
+        totalUnvestedValue += uc.value;
+        const pid = parseSecurityIdentity({ name: uc.name || uc.symbol, ticker: uc.symbol });
+        const upperSym = uc.symbol.trim().toUpperCase();
+        if (pid.tickerKey) {
+            unvestedByTickerKey.set(pid.tickerKey, (unvestedByTickerKey.get(pid.tickerKey) || 0) + uc.value);
+        }
+        if (upperSym && upperSym !== pid.tickerKey) {
+            unvestedByTickerKey.set(upperSym, (unvestedByTickerKey.get(upperSym) || 0) + uc.value);
+        }
+    }
+
+    const mergedConstituents =
+        unvestedToInclude.length > 0 ? [...constituents, ...unvestedToInclude] : constituents;
+    const lookThrough = calculatePortfolioHoldingsLookThrough(mergedConstituents);
     const breaches: SingleStockConcentrationBreach[] = lookThrough.holdings
         .filter((h) => h.percentage > limitPct + 0.001)
-        .map((h) => ({
-            key: h.key,
-            name: h.name,
-            ticker: h.ticker,
-            totalValue: h.value,
-            totalPct: h.percentage,
-            limitPct,
-            excessPct: h.percentage - limitPct,
-            directValue: h.directValue,
-            lookThroughValue: h.lookThroughValue,
-            contributors: h.contributors,
-        }))
+        .map((h) => {
+            let unvestedValue = 0;
+            if (unvestedToInclude.length > 0) {
+                const pid = parseSecurityIdentity({ name: h.name, ticker: h.ticker });
+                unvestedValue =
+                    (pid.tickerKey ? unvestedByTickerKey.get(pid.tickerKey) : undefined) ??
+                    (h.ticker ? unvestedByTickerKey.get(h.ticker.toUpperCase()) : undefined) ??
+                    0;
+                unvestedValue = Math.min(h.directValue, unvestedValue);
+            }
+            return {
+                key: h.key,
+                name: h.name,
+                ticker: h.ticker,
+                totalValue: h.value,
+                totalPct: h.percentage,
+                limitPct,
+                excessPct: h.percentage - limitPct,
+                directValue: Math.max(0, h.directValue - unvestedValue),
+                lookThroughValue: h.lookThroughValue,
+                ...(includeUnvestedEquity ? { unvestedValue } : {}),
+                contributors: h.contributors,
+            };
+        })
         .sort((a, b) => b.totalPct - a.totalPct);
 
     return {
         limitPct,
         totalPortfolioValue: lookThrough.summary.totalPortfolioValue,
+        ...(includeUnvestedEquity ? { includeUnvestedEquity: true, totalUnvestedValue } : {}),
         breaches,
         topStocks: lookThrough.holdings.slice(0, 15),
     };

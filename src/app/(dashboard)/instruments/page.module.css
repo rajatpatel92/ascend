@@ -1,0 +1,1120 @@
+.container {
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+    padding: 2rem;
+    max-width: 1600px;
+    margin: 0 auto;
+    width: 100%;
+    box-sizing: border-box;
+    min-width: 0;
+    color: var(--text-primary);
+}
+
+.header {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    padding-bottom: 1rem;
+    border-bottom: 1px solid var(--card-border);
+}
+
+.headerTop {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 1rem;
+    flex-wrap: wrap;
+}
+
+.titleGroup {
+    flex: 1 1 320px;
+    min-width: 0;
+}
+
+.eyebrowRow {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 0.4rem;
+}
+
+.eyebrowPill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.18rem 0.65rem;
+    border-radius: 999px;
+    font-size: 0.72rem;
+    font-weight: 600;
+    border: 1px solid var(--card-border);
+    background: var(--card-bg);
+    color: var(--text-secondary);
+}
+
+.eyebrowDot {
+    width: 0.45rem;
+    height: 0.45rem;
+    border-radius: 999px;
+    background: var(--primary);
+}
+
+.title {
+    margin: 0;
+    font-size: 1.875rem;
+    font-weight: 700;
+    letter-spacing: -0.025em;
+    color: var(--text-primary);
+}
+
+.subtitle {
+    margin: 0.25rem 0 0;
+    font-size: 0.9375rem;
+    color: var(--text-secondary);
+    line-height: 1.45;
+    max-width: 72ch;
+}
+
+.tabBarRow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem 1rem;
+    flex-wrap: wrap;
+}
+
+.tabList {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    overflow-x: auto;
+    max-width: 100%;
+    scroll-snap-type: inline proximity;
+    scrollbar-width: none;
+    border-bottom: 1px solid transparent;
+}
+
+.tabList::-webkit-scrollbar {
+    display: none;
+}
+
+.tabBtn {
+    position: relative;
+    flex: none;
+    scroll-snap-align: start;
+    white-space: nowrap;
+    padding: 0.6rem 0.95rem;
+    border: none;
+    background: transparent;
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: 0.84rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: color var(--motion-fast, 140ms) ease;
+}
+
+.tabBtn:hover {
+    color: var(--text-primary);
+}
+
+.tabBtn[aria-selected='true'] {
+    color: var(--primary-text);
+}
+
+.tabBtn[aria-selected='true']::after {
+    content: '';
+    position: absolute;
+    inset: auto 0 0;
+    border-block-end: 3px solid var(--primary);
+}
+
+.tabBtn:focus-visible,
+.primaryBtn:focus-visible,
+.secondaryBtn:focus-visible,
+.iconBtn:focus-visible,
+.select:focus-visible,
+.input:focus-visible,
+.pillBtn:focus-visible,
+.rangeSlider:focus-visible,
+.summaryTrigger:focus-visible,
+.tableScroll:focus-visible,
+.barGroup:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+}
+
+.tabPanel {
+    min-width: 0;
+}
+
+.stack {
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+    min-width: 0;
+}
+
+/* Controls & Toolbar */
+.toolbar {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 0.75rem 1rem;
+    flex-wrap: wrap;
+    padding: 0.85rem 1rem;
+    border-radius: var(--radius-card, 14px);
+    border: 1px solid var(--card-border);
+    background: var(--card-bg);
+}
+
+.toolbarControls {
+    display: flex;
+    align-items: flex-end;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+}
+
+.fieldGroup {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+}
+
+.select,
+.input {
+    min-height: 36px;
+    padding: 0.4rem 0.7rem;
+    border-radius: 8px;
+    border: 1px solid var(--card-border);
+    background: var(--input-bg);
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 0.82rem;
+    font-weight: 500;
+}
+
+.select {
+    padding-right: 1.9rem;
+    cursor: pointer;
+}
+
+.toggleChip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.55rem;
+    min-height: 36px;
+    padding: 0.35rem 0.8rem;
+    border-radius: 8px;
+    border: 1px solid var(--card-border);
+    background: var(--background);
+    color: var(--text-primary);
+    font-size: 0.78rem;
+    font-weight: 600;
+    cursor: pointer;
+    user-select: none;
+}
+
+.toggleChip input[type='checkbox'] {
+    width: 1rem;
+    height: 1rem;
+    accent-color: var(--primary);
+    cursor: pointer;
+}
+
+.primaryBtn,
+.secondaryBtn,
+.dangerBtn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4rem;
+    min-height: 36px;
+    padding: 0.45rem 0.9rem;
+    border-radius: 8px;
+    font: inherit;
+    font-size: 0.8rem;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: opacity var(--motion-fast, 140ms) ease, border-color var(--motion-fast, 140ms) ease, background-color var(--motion-fast, 140ms) ease;
+}
+
+.primaryBtn {
+    border: 1px solid var(--primary);
+    background: var(--primary);
+    color: var(--on-primary);
+}
+
+.primaryBtn:hover:not(:disabled) {
+    background: var(--primary-hover);
+}
+
+.secondaryBtn {
+    border: 1px solid var(--card-border);
+    background: var(--card-bg);
+    color: var(--text-primary);
+}
+
+.secondaryBtn:hover:not(:disabled) {
+    border-color: var(--primary);
+    background: var(--hover-bg);
+}
+
+.dangerBtn {
+    border: 1px solid color-mix(in oklab, var(--danger) 40%, transparent);
+    background: color-mix(in oklab, var(--danger) 10%, transparent);
+    color: var(--danger);
+}
+
+.dangerBtn:hover:not(:disabled) {
+    border-color: var(--danger);
+    background: color-mix(in oklab, var(--danger) 18%, transparent);
+}
+
+.primaryBtn:disabled,
+.secondaryBtn:disabled,
+.dangerBtn:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+
+.compactBtn {
+    min-height: 32px;
+    padding: 0.3rem 0.65rem;
+    font-size: 0.75rem;
+}
+
+.iconBtn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 7px;
+    border: 1px solid var(--card-border);
+    background: var(--background);
+    color: var(--text-secondary);
+    cursor: pointer;
+}
+
+.iconBtn:hover:not(:disabled) {
+    color: var(--text-primary);
+    border-color: var(--primary);
+}
+
+.iconBtnDanger:hover:not(:disabled) {
+    color: var(--danger);
+    border-color: var(--danger);
+}
+
+.helpBtn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.25rem;
+    height: 1.25rem;
+    border-radius: 999px;
+    border: 1px solid var(--card-border);
+    background: var(--background);
+    color: var(--text-secondary);
+    font-size: 0.72rem;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.helpBtn:hover {
+    color: var(--text-primary);
+    border-color: var(--primary);
+}
+
+/* Status Banners */
+.banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    padding: 0.75rem 1rem;
+    border-radius: 10px;
+    font-size: 0.82rem;
+    border: 1px solid var(--card-border);
+    background: var(--card-bg);
+    color: var(--text-primary);
+}
+
+.bannerInfo {
+    border-color: var(--primary-border);
+    background: var(--primary-soft);
+}
+
+.bannerSuccess {
+    border-color: color-mix(in oklab, var(--success) 40%, transparent);
+    background: color-mix(in oklab, var(--success) 9%, transparent);
+}
+
+.bannerError {
+    border-color: color-mix(in oklab, var(--danger) 42%, transparent);
+    background: color-mix(in oklab, var(--danger) 8%, transparent);
+}
+
+.bannerWarning {
+    border-color: color-mix(in oklab, var(--warning) 42%, transparent);
+    background: color-mix(in oklab, var(--warning) 10%, transparent);
+}
+
+.bannerTitle {
+    font-weight: 700;
+    font-size: 0.88rem;
+}
+
+.bannerBody {
+    color: var(--text-secondary);
+    font-size: 0.79rem;
+    margin-top: 0.15rem;
+}
+
+.bannerLink {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.35rem 0.75rem;
+    border-radius: 8px;
+    border: 1px solid var(--card-border);
+    background: var(--card-bg);
+    color: var(--text-primary);
+    font-size: 0.76rem;
+    font-weight: 600;
+    text-decoration: none;
+    white-space: nowrap;
+}
+
+.bannerLink:hover {
+    border-color: var(--primary);
+}
+
+/* KPI Grid */
+.kpiGrid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.9rem;
+}
+
+.kpiCard {
+    background: var(--card-bg);
+    border: 1px solid var(--card-border);
+    border-radius: var(--radius-card, 14px);
+    padding: 1rem 1.15rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    min-width: 0;
+}
+
+.kpiCardBreach {
+    border-color: color-mix(in oklab, var(--danger) 48%, transparent);
+}
+
+.kpiCardSafe {
+    border-color: color-mix(in oklab, var(--success) 42%, transparent);
+}
+
+.kpiTopRow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+}
+
+.kpiLabel {
+    font-size: 0.7rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-secondary);
+}
+
+.kpiValue {
+    font-size: 1.5rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: var(--text-primary);
+    line-height: 1.2;
+}
+
+.kpiValuePrimary {
+    color: var(--primary-text);
+}
+
+.kpiValueDanger {
+    color: var(--danger);
+}
+
+.kpiValueSuccess {
+    color: var(--success);
+}
+
+.kpiSub {
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+}
+
+.kpiInlinePair {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.5rem;
+}
+
+.pillBadge {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.16rem 0.52rem;
+    border-radius: 999px;
+    font-size: 0.68rem;
+    font-weight: 700;
+    white-space: nowrap;
+    border: 1px solid var(--card-border);
+    background: var(--background);
+    color: var(--text-secondary);
+}
+
+.badgeSuccess {
+    border-color: color-mix(in oklab, var(--success) 35%, transparent);
+    background: color-mix(in oklab, var(--success) 13%, transparent);
+    color: var(--success);
+}
+
+.badgeDanger {
+    border-color: color-mix(in oklab, var(--danger) 35%, transparent);
+    background: color-mix(in oklab, var(--danger) 14%, transparent);
+    color: var(--danger);
+}
+
+.badgeWarning {
+    border-color: color-mix(in oklab, var(--warning) 38%, transparent);
+    background: color-mix(in oklab, var(--warning) 15%, transparent);
+    color: var(--warning);
+}
+
+.badgePrimary {
+    border-color: var(--primary-border);
+    background: var(--primary-soft);
+    color: var(--primary-text);
+}
+
+.badgeEspp {
+    border-color: color-mix(in oklab, var(--primary) 35%, var(--success) 35%);
+    background: color-mix(in oklab, var(--primary) 12%, var(--success) 12%);
+    color: var(--text-primary);
+}
+
+.concTrack {
+    display: flex;
+    height: 0.5rem;
+    border-radius: 999px;
+    background: var(--background);
+    border: 1px solid var(--card-border);
+    overflow: hidden;
+}
+
+.concSegDirect {
+    height: 100%;
+    background: var(--primary);
+}
+
+.concSegEtf {
+    height: 100%;
+    background: color-mix(in oklab, var(--primary) 50%, var(--success));
+}
+
+.concSegUnvested {
+    height: 100%;
+    background: var(--warning);
+}
+
+/* Main 12-Col Waterfall + Simulator */
+.simGrid {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(300px, 1fr);
+    gap: 1rem;
+    align-items: stretch;
+}
+
+.card {
+    background: var(--card-bg);
+    border: 1px solid var(--card-border);
+    border-radius: var(--radius-card, 14px);
+    padding: 1.25rem 1.35rem;
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    min-width: 0;
+}
+
+.cardHeader {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem 1rem;
+    flex-wrap: wrap;
+    padding-bottom: 0.75rem;
+    border-bottom: 1px solid var(--card-border);
+}
+
+.cardTitle {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 700;
+    color: var(--text-primary);
+}
+
+.cardSub {
+    margin: 0.2rem 0 0;
+    font-size: 0.78rem;
+    color: var(--text-secondary);
+    line-height: 1.45;
+}
+
+.legendRow {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem;
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+}
+
+.legendItem {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+}
+
+.legendSwatch {
+    width: 0.72rem;
+    height: 0.72rem;
+    border-radius: 3px;
+}
+
+.swatchNet {
+    background: var(--primary);
+}
+
+.swatchTax {
+    background: var(--warning);
+}
+
+.swatchEspp {
+    background: color-mix(in oklab, var(--primary) 45%, var(--success));
+}
+
+.chartWrap {
+    width: 100%;
+    overflow-x: auto;
+}
+
+.chartSvg {
+    width: 100%;
+    min-width: 560px;
+    height: auto;
+    display: block;
+}
+
+.barGroup {
+    cursor: pointer;
+}
+
+.quarterDetail {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+    padding: 0.65rem 0.9rem;
+    border-radius: 9px;
+    background: var(--background);
+    border: 1px solid var(--card-border);
+    font-size: 0.78rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.quarterMetrics {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.9rem;
+}
+
+.eyebrowMicro {
+    font-size: 0.68rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-secondary);
+}
+
+.sliderBlock {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+}
+
+.sliderLabelRow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    font-size: 0.78rem;
+    font-weight: 600;
+}
+
+.sliderReadout {
+    padding: 0.16rem 0.5rem;
+    border-radius: 6px;
+    background: var(--background);
+    border: 1px solid var(--card-border);
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.rangeSlider {
+    width: 100%;
+    accent-color: var(--primary);
+    cursor: pointer;
+}
+
+.sliderTicks {
+    display: flex;
+    justify-content: space-between;
+    font-size: 0.7rem;
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+}
+
+.previewBox {
+    margin-top: auto;
+    padding: 0.9rem;
+    border-radius: 11px;
+    background: var(--background);
+    border: 1px solid var(--card-border);
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+    font-size: 0.78rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.previewGrid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.55rem;
+}
+
+.previewStat {
+    padding: 0.55rem 0.65rem;
+    border-radius: 8px;
+    background: var(--card-bg);
+    border: 1px solid var(--card-border);
+}
+
+.previewStatVal {
+    font-size: 0.92rem;
+    font-weight: 700;
+    margin-top: 0.15rem;
+}
+
+.previewNetRow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.6rem 0.75rem;
+    border-radius: 8px;
+    border: 1px solid color-mix(in oklab, var(--success) 40%, transparent);
+    background: color-mix(in oklab, var(--success) 9%, transparent);
+    font-weight: 600;
+}
+
+/* Grants Table */
+.tableCard {
+    background: var(--card-bg);
+    border: 1px solid var(--card-border);
+    border-radius: var(--radius-card, 14px);
+    overflow: hidden;
+}
+
+.tableHeader {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem 1rem;
+    flex-wrap: wrap;
+    padding: 1rem 1.25rem;
+    border-bottom: 1px solid var(--card-border);
+}
+
+.pillGroup {
+    display: inline-flex;
+    gap: 0.2rem;
+    padding: 0.2rem;
+    border-radius: 9px;
+    border: 1px solid var(--card-border);
+    background: var(--background);
+}
+
+.pillBtn {
+    min-height: 30px;
+    padding: 0.25rem 0.65rem;
+    border-radius: 6px;
+    border: none;
+    background: transparent;
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: 0.75rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.pillBtn:hover:not(.pillBtnActive) {
+    color: var(--text-primary);
+    background: var(--hover-bg);
+}
+
+.pillBtnActive {
+    background: var(--card-bg);
+    color: var(--text-primary);
+    box-shadow: 0 1px 2px color-mix(in oklab, var(--foreground) 12%, transparent);
+}
+
+.tableScroll {
+    width: 100%;
+    overflow-x: auto;
+}
+
+.table {
+    width: 100%;
+    border-collapse: collapse;
+    min-width: 820px;
+    font-size: 0.82rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.table thead {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--background);
+}
+
+.table th {
+    text-align: left;
+    font-size: 0.7rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-secondary);
+    padding: 0.65rem 0.9rem;
+    border-bottom: 1px solid var(--card-border);
+    white-space: nowrap;
+}
+
+.table td {
+    padding: 0.8rem 0.9rem;
+    border-bottom: 1px solid var(--card-border);
+    vertical-align: middle;
+}
+
+.table tbody tr:last-child td {
+    border-bottom: none;
+}
+
+.table tbody tr:hover {
+    background: var(--hover-bg);
+}
+
+.numRight {
+    text-align: right !important;
+}
+
+.grantTitle {
+    font-weight: 700;
+    color: var(--text-primary);
+}
+
+.grantName {
+    font-weight: 400;
+    color: var(--text-secondary);
+}
+
+.grantMeta {
+    font-size: 0.74rem;
+    color: var(--text-secondary);
+    margin-top: 0.15rem;
+}
+
+.progressBarWrap {
+    width: 6rem;
+    height: 0.38rem;
+    margin-left: auto;
+    margin-top: 0.3rem;
+    border-radius: 999px;
+    background: var(--background);
+    border: 1px solid var(--card-border);
+    overflow: hidden;
+}
+
+.progressBarFill {
+    height: 100%;
+    background: var(--primary);
+}
+
+.actionCell {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.4rem;
+    flex-wrap: nowrap;
+}
+
+/* Native <details> Explainer */
+.detailsBox {
+    border-radius: 12px;
+    border: 1px solid transparent;
+    padding: 0.65rem 0.95rem;
+    font-size: 0.8rem;
+    color: var(--text-secondary);
+    line-height: 1.55;
+}
+
+.detailsBox[open] {
+    border-color: var(--card-border);
+    background: var(--card-bg);
+}
+
+.summaryTrigger {
+    cursor: pointer;
+    font-weight: 600;
+    color: var(--text-primary);
+    user-select: none;
+}
+
+.detailsBody {
+    margin: 0.55rem 0 0;
+    max-width: 82ch;
+}
+
+.inlineCode {
+    padding: 0.08rem 0.35rem;
+    border-radius: 5px;
+    border: 1px solid var(--card-border);
+    background: var(--background);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.75rem;
+}
+
+/* Native <dialog> Modals */
+.dialog {
+    padding: 0;
+    margin: auto;
+    border-radius: 16px;
+    border: 1px solid var(--card-border);
+    background: var(--card-bg);
+    color: var(--text-primary);
+    width: min(92vw, 560px);
+    max-height: 88vh;
+    overflow-y: auto;
+    box-shadow: 0 24px 64px -16px color-mix(in oklab, var(--foreground) 32%, transparent);
+}
+
+.dialog:modal {
+    overscroll-behavior: contain;
+}
+
+.dialog::backdrop {
+    background: color-mix(in oklab, var(--foreground) 40%, transparent);
+    backdrop-filter: blur(2px);
+    overflow: hidden;
+    overscroll-behavior: contain;
+}
+
+.dialogInner {
+    padding: 1.25rem 1.35rem;
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+}
+
+.dialogHeader {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding-bottom: 0.75rem;
+    border-bottom: 1px solid var(--card-border);
+}
+
+.dialogTitle {
+    margin: 0;
+    font-size: 1.125rem;
+    font-weight: 700;
+    color: var(--text-primary);
+}
+
+.dialogSubtitle {
+    margin: 0.2rem 0 0;
+    font-size: 0.78rem;
+    color: var(--text-secondary);
+}
+
+.formGrid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.8rem;
+}
+
+.formSpan2 {
+    grid-column: span 2;
+}
+
+.dialogFooter {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 0.5rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--card-border);
+    flex-wrap: wrap;
+}
+
+.ledgerPreviewRow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.7rem 0.85rem;
+    border-radius: 10px;
+    background: var(--background);
+    border: 1px solid var(--card-border);
+    font-size: 0.8rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.ledgerNetRow {
+    border-color: var(--primary-border);
+    background: var(--primary-soft);
+}
+
+.trancheList {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    max-height: 220px;
+    overflow-y: auto;
+}
+
+.trancheItem {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.65rem;
+    padding: 0.55rem 0.75rem;
+    border-radius: 9px;
+    border: 1px solid var(--card-border);
+    background: var(--background);
+    font-size: 0.78rem;
+    font-variant-numeric: tabular-nums;
+}
+
+/* Placeholder / Empty States */
+.placeholderCard {
+    background: var(--card-bg);
+    border: 1px dashed var(--card-border);
+    border-radius: var(--radius-card, 14px);
+    padding: 2.25rem 1.5rem;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 0.65rem;
+}
+
+.placeholderTitle {
+    margin: 0;
+    font-size: 1.15rem;
+    font-weight: 700;
+    color: var(--text-primary);
+}
+
+.placeholderText {
+    margin: 0;
+    font-size: 0.875rem;
+    color: var(--text-secondary);
+    max-width: 58ch;
+    line-height: 1.55;
+}
+
+.emptyState {
+    padding: 2.25rem 1.25rem;
+    text-align: center;
+    color: var(--text-secondary);
+    font-size: 0.85rem;
+}
+
+.monoText {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.textSuccess {
+    color: var(--success);
+}
+
+.textWarning {
+    color: var(--warning);
+}
+
+.textDanger {
+    color: var(--danger);
+}
+
+.textPrimary {
+    color: var(--primary-text);
+}
+
+@media (max-width: 1120px) {
+    .simGrid {
+        grid-template-columns: 1fr;
+    }
+
+    .kpiGrid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 768px) {
+    .container {
+        padding: 1rem 0.75rem;
+        padding-top: calc(1rem + env(safe-area-inset-top, 0px));
+    }
+
+    .title {
+        font-size: 1.45rem;
+    }
+
+    .formGrid {
+        grid-template-columns: 1fr;
+    }
+
+    .formSpan2 {
+        grid-column: span 1;
+    }
+}
+
+@media (max-width: 560px) {
+    .kpiGrid {
+        grid-template-columns: 1fr;
+    }
+}

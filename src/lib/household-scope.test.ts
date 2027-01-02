@@ -122,3 +122,48 @@ test('resolveAccessibleOwnerScope fails closed and enforces READ vs WRITE on Joi
     assert.equal(brokenClientScope.allowedOwnerIds?.size, 0);
     assert.equal(brokenClientScope.scopeKey, 'OWNER:NONE');
 });
+
+test('resolveAccessibleOwnerScope enforces apiKeyOwnerIds fail-closed and blocks writes for READ keys', async () => {
+    const mockPrisma = {};
+
+    const scopedRead = await resolveAccessibleOwnerScope(
+        { isApiKey: true, apiKeyScope: 'READ', apiKeyOwnerIds: ['alex'] },
+        mockPrisma
+    );
+    assert.equal(scopedRead.unrestricted, false);
+    assert.equal(assertOwnerAccess('alex', scopedRead, 'READ'), true);
+    assert.equal(assertOwnerAccess('alex', scopedRead, 'WRITE'), false);
+    assert.equal(assertOwnerAccess('jordan', scopedRead, 'READ'), false);
+    assert.equal(resolveProfileScopeKey('global', scopedRead, 'READ').ok, false);
+
+    const scopedWrite = await resolveAccessibleOwnerScope(
+        { isApiKey: true, apiKeyScope: 'WRITE', apiKeyOwnerIds: ['alex'] },
+        mockPrisma
+    );
+    assert.equal(scopedWrite.unrestricted, false);
+    assert.equal(assertOwnerAccess('alex', scopedWrite, 'WRITE'), true);
+    assert.equal(assertOwnerAccess('jordan', scopedWrite, 'WRITE'), false);
+
+    const emptyOwnerKey = await resolveAccessibleOwnerScope(
+        { isApiKey: true, apiKeyScope: 'WRITE', apiKeyOwnerIds: [] },
+        mockPrisma
+    );
+    assert.equal(emptyOwnerKey.unrestricted, false);
+    assert.equal(emptyOwnerKey.allowedOwnerIds?.size, 0);
+    assert.equal(emptyOwnerKey.scopeKey, 'OWNER:NONE');
+    assert.equal(assertOwnerAccess('alex', emptyOwnerKey, 'READ'), false);
+
+    const unrestrictedRead = await resolveAccessibleOwnerScope(
+        { isApiKey: true, apiKeyScope: 'READ', apiKeyOwnerIds: null },
+        mockPrisma
+    );
+    assert.equal(unrestrictedRead.unrestricted, true);
+    assert.equal(assertOwnerAccess('alex', unrestrictedRead, 'READ'), true);
+    assert.equal(assertOwnerAccess('alex', unrestrictedRead, 'WRITE'), false);
+    assert.equal(
+        assertAccountAccess({ id: 'acc-1', ownerships: [{ ownerId: 'alex', ownershipPercent: 100 }] }, unrestrictedRead, 'WRITE'),
+        false
+    );
+    assert.equal(resolveProfileScopeKey('global', unrestrictedRead, 'WRITE').ok, false);
+});
+

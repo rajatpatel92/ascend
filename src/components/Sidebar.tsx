@@ -47,6 +47,7 @@ import {
     MdGroup,
     MdStorage,
     MdSavings,
+    MdLayers,
 } from 'react-icons/md';
 
 interface NavItem {
@@ -71,6 +72,38 @@ interface SessionUser {
 
 const SIDEBAR_COLLAPSE_KEY = 'ascend_sidebar_collapsed';
 const emptySubscribe = () => () => {};
+const collapseListeners = new Set<() => void>();
+let fallbackSidebarCollapsed = false;
+
+function subscribeSidebarCollapse(onChange: () => void): () => void {
+    collapseListeners.add(onChange);
+    const onStorage = (event: StorageEvent) => {
+        if (event.key === SIDEBAR_COLLAPSE_KEY) onChange();
+    };
+    window.addEventListener('storage', onStorage);
+    return () => {
+        collapseListeners.delete(onChange);
+        window.removeEventListener('storage', onStorage);
+    };
+}
+
+function getSidebarCollapseSnapshot(): boolean {
+    try {
+        return localStorage.getItem(SIDEBAR_COLLAPSE_KEY) === 'true';
+    } catch {
+        return fallbackSidebarCollapsed;
+    }
+}
+
+function setSidebarCollapsed(next: boolean): void {
+    fallbackSidebarCollapsed = next;
+    try {
+        localStorage.setItem(SIDEBAR_COLLAPSE_KEY, String(next));
+    } catch {
+        // Ignore localStorage access errors in restricted contexts
+    }
+    collapseListeners.forEach((listener) => listener());
+}
 
 const SETTINGS_ICON_MAP: Record<SettingsSectionId, React.ReactNode> = {
     general: <MdTune size={19} />,
@@ -113,11 +146,15 @@ export default function Sidebar({
         [reducedMotion]
     );
     const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
-    const [isCollapsed, setIsCollapsed] = useState(false);
     const [browsingAppNav, setBrowsingAppNav] = useState(false);
     const [isSigningOut, setIsSigningOut] = useState(false);
     const asideRef = useRef<HTMLElement>(null);
     const mounted = useSyncExternalStore(emptySubscribe, () => true, () => false);
+    const isCollapsed = useSyncExternalStore(
+        subscribeSidebarCollapse,
+        getSidebarCollapseSnapshot,
+        () => false
+    );
 
     const resolvedOpen = mobileOpen !== undefined ? mobileOpen : uncontrolledOpen;
     const setDrawerOpen = useCallback(
@@ -130,27 +167,8 @@ export default function Sidebar({
         [mobileOpen, onMobileOpenChange]
     );
 
-    useEffect(() => {
-        try {
-            const saved = localStorage.getItem(SIDEBAR_COLLAPSE_KEY);
-            if (saved === 'true') {
-                setIsCollapsed(true);
-            }
-        } catch {
-            // Ignore localStorage access errors in restricted contexts
-        }
-    }, []);
-
     const toggleCollapse = () => {
-        setIsCollapsed((prev) => {
-            const next = !prev;
-            try {
-                localStorage.setItem(SIDEBAR_COLLAPSE_KEY, String(next));
-            } catch {
-                // Ignore localStorage errors
-            }
-            return next;
-        });
+        setSidebarCollapsed(!isCollapsed);
     };
 
     const { data: session } = useSession();
@@ -171,6 +189,7 @@ export default function Sidebar({
             items: [
                 { name: 'Dashboard', href: '/', icon: <MdDashboard size={19} />, exact: true },
                 { name: 'Activities', href: '/activities', icon: <MdFormatListBulleted size={19} /> },
+                { name: 'Instruments', href: '/instruments', icon: <MdLayers size={19} /> },
             ],
         },
         {

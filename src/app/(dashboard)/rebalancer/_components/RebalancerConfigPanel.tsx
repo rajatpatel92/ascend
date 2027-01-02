@@ -58,10 +58,12 @@ interface RebalancerConfigPanelProps {
     lookThroughTargets: Record<string, LookThroughTargetEntry[]>;
     candidateTickers: Record<string, string>;
     concentrationCapEnabled: boolean;
+    includeUnvestedEquity: boolean;
     maxSingleStockPercent: number;
     onChangeLookThroughTargets: (next: Record<string, LookThroughTargetEntry[]>) => void;
     onChangeCandidateTickers: (next: Record<string, string>) => void;
     onChangeConcentrationCapEnabled: (enabled: boolean) => void;
+    onChangeIncludeUnvestedEquity: (enabled: boolean) => void;
     onChangeMaxSingleStockPercent: (pct: number) => void;
     onSeedLookThroughFromCurrent: (dim: LookThroughRebalanceDimension) => void;
     portfolioSymbols: string[];
@@ -96,10 +98,12 @@ export default function RebalancerConfigPanel({
     lookThroughTargets,
     candidateTickers,
     concentrationCapEnabled,
+    includeUnvestedEquity,
     maxSingleStockPercent,
     onChangeLookThroughTargets,
     onChangeCandidateTickers,
     onChangeConcentrationCapEnabled,
+    onChangeIncludeUnvestedEquity,
     onChangeMaxSingleStockPercent,
     onSeedLookThroughFromCurrent,
     portfolioSymbols,
@@ -548,6 +552,26 @@ export default function RebalancerConfigPanel({
                                         {maxSingleStockPercent.toFixed(1)}%
                                     </span>
                                 </div>
+                                <label
+                                    className={styles.bindFilterCheck}
+                                    style={{
+                                        margin: 0,
+                                        flexBasis: '100%',
+                                        paddingTop: '0.45rem',
+                                        borderTop: '1px solid var(--card-border)',
+                                        opacity: concentrationCapEnabled ? 1 : 0.6,
+                                    }}
+                                >
+                                    <input
+                                        type="checkbox"
+                                        checked={includeUnvestedEquity}
+                                        disabled={!concentrationCapEnabled}
+                                        onChange={(e) => onChangeIncludeUnvestedEquity(e.target.checked)}
+                                    />
+                                    <span>
+                                        <strong>Include Unvested Employer Equity</strong> (add unvested RSU/ESPP/option pipeline to cap check without altering liquid Net Worth)
+                                    </span>
+                                </label>
                             </div>
 
                             {/* Dimension + Quick Actions */}

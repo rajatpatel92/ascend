@@ -22,11 +22,22 @@ export interface ScopedActivityLike {
 
 /**
  * Resolves the caller's household Owner access scope.
- * API keys, ADMIN users, and users with `hasUnrestrictedAccess === true` receive unrestricted access.
+ * Unrestricted API keys (apiKeyOwnerIds === null/undefined), ADMIN users, and users with
+ * `hasUnrestrictedAccess === true` receive unrestricted read access.
+ * Scoped API keys with non-null `apiKeyOwnerIds` fail closed to those owner IDs, and READ-only
+ * API keys receive an empty `writableOwnerIds` set.
  * Restricted users fail closed to their explicit `UserOwnerAccess` rows (`VIEW` vs `MANAGE`).
  */
 export async function resolveAccessibleOwnerScope(
-    auth: AuthContext | { userId?: string | null; role?: string | null; isApiKey?: boolean },
+    auth:
+        | AuthContext
+        | {
+              userId?: string | null;
+              role?: string | null;
+              isApiKey?: boolean;
+              apiKeyScope?: 'READ' | 'WRITE';
+              apiKeyOwnerIds?: readonly string[] | null;
+          },
     prismaClient: {
         user?: {
             findUnique?: (args: {
@@ -44,7 +55,43 @@ export async function resolveAccessibleOwnerScope(
         };
     }
 ): Promise<AccessibleOwnerScope> {
-    if (auth.isApiKey || auth.role === 'ADMIN') {
+    if (auth.isApiKey) {
+        const isReadOnlyKey = auth.apiKeyScope === 'READ';
+        if (auth.apiKeyOwnerIds === null || auth.apiKeyOwnerIds === undefined) {
+            return {
+                unrestricted: true,
+                allowedOwnerIds: null,
+                writableOwnerIds: isReadOnlyKey ? new Set<string>() : null,
+                scopeKey: isReadOnlyKey ? 'ALL|R' : 'ALL',
+            };
+        }
+        if (!Array.isArray(auth.apiKeyOwnerIds)) {
+            return {
+                unrestricted: false,
+                allowedOwnerIds: new Set<string>(),
+                writableOwnerIds: new Set<string>(),
+                scopeKey: 'OWNER:NONE',
+            };
+        }
+        const allowed = new Set<string>();
+        for (const id of auth.apiKeyOwnerIds) {
+            if (typeof id === 'string') {
+                const trimmed = id.trim();
+                if (trimmed.length > 0) allowed.add(trimmed);
+            }
+        }
+        const writable = isReadOnlyKey ? new Set<string>() : new Set<string>(allowed);
+        const sortedIds = Array.from(allowed).sort();
+        const sortedWritable = Array.from(writable).sort();
+        return {
+            unrestricted: false,
+            allowedOwnerIds: allowed,
+            writableOwnerIds: writable,
+            scopeKey: sortedIds.length > 0 ? `APIKEY:${sortedIds.join(',')}|W:${sortedWritable.join(',')}` : 'OWNER:NONE',
+        };
+    }
+
+    if (auth.role === 'ADMIN') {
         return {
             unrestricted: true,
             allowedOwnerIds: null,
@@ -132,10 +179,14 @@ export function assertOwnerAccess(
     scope: AccessibleOwnerScope,
     mode: 'READ' | 'WRITE' = 'READ'
 ): boolean {
+    if (mode === 'WRITE') {
+        if (scope.unrestricted && scope.writableOwnerIds === null) return true;
+        if (!ownerId) return false;
+        return Boolean(scope.writableOwnerIds && scope.writableOwnerIds.has(ownerId));
+    }
     if (scope.unrestricted) return true;
     if (!ownerId) return false;
-    const set = mode === 'WRITE' ? scope.writableOwnerIds : scope.allowedOwnerIds;
-    return Boolean(set && set.has(ownerId));
+    return Boolean(scope.allowedOwnerIds && scope.allowedOwnerIds.has(ownerId));
 }
 
 /**
@@ -149,7 +200,8 @@ export function assertAccountAccess(
     scope: AccessibleOwnerScope,
     mode: 'READ' | 'WRITE' = 'READ'
 ): boolean {
-    if (scope.unrestricted) return true;
+    if (mode === 'WRITE' && scope.unrestricted && scope.writableOwnerIds === null) return true;
+    if (mode === 'READ' && scope.unrestricted) return true;
     if (!account) return false;
     const ownerships = (account.ownerships || []).filter(
         (o) =>
@@ -235,12 +287,14 @@ export function resolveProfileScopeKey(
 ): { ok: true; scopeKey: string; ownerId: string | null } | { ok: false; status: 400 | 403; error: string } {
     const trimmed = String(rawOwnerId || '').trim();
     if (!trimmed || trimmed === 'global') {
-        if (!scope.unrestricted) {
+        const canAccessGlobal =
+            mode === 'WRITE' ? scope.unrestricted && scope.writableOwnerIds === null : scope.unrestricted;
+        if (!canAccessGlobal) {
             return {
                 ok: false,
                 status: 403,
                 error: mode === 'WRITE'
-                    ? 'Restricted users cannot modify global profiles.'
+                    ? 'Restricted or read-only callers cannot modify global profiles.'
                     : 'Restricted users cannot access global household profiles. Specify an accessible ownerId.',
             };
         }

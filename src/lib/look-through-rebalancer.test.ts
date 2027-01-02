@@ -335,3 +335,33 @@ test('extractTickerExposureVector and solveLookThroughRebalance parse canonical 
     );
 });
 
+test('evaluateSingleStockConcentration folds unvested employer equity without double-counting direct shares', () => {
+    const constituents = [
+        { symbol: 'MSFT', name: 'Microsoft Corporation', type: 'EQUITY', value: 4200 },
+        {
+            symbol: 'QQQ',
+            name: 'Invesco QQQ',
+            type: 'ETF',
+            value: 95800,
+            topHoldings: [{ name: 'Microsoft Corp', ticker: 'MSFT', weight: 0.03, assetClass: 'EQUITY' as const }],
+        },
+    ];
+    // Without unvested: MSFT = 4200 + 2874 = 7074 / 100000 = 7.074% (below 7.5%)
+    const baseReport = evaluateSingleStockConcentration(constituents, 7.5);
+    assert.equal(baseReport.breaches.length, 0);
+
+    // With unvested MSFT RSUs of $8,000: total portfolio = 108,000, MSFT = 15,074 (13.96% > 7.5%)
+    const withUnvested = evaluateSingleStockConcentration(constituents, 7.5, {
+        includeUnvestedEquity: true,
+        unvestedConstituents: [{ symbol: 'MSFT', name: 'MSFT (Unvested Equity)', type: 'EQUITY', value: 8000 }],
+    });
+    assert.equal(withUnvested.includeUnvestedEquity, true);
+    assert.equal(withUnvested.totalUnvestedValue, 8000);
+    assert.equal(withUnvested.breaches.length, 1);
+    assert.equal(withUnvested.breaches[0].directValue, 4200);
+    assert.ok(Math.abs(withUnvested.breaches[0].lookThroughValue - 2874) < 1e-4);
+    assert.equal(withUnvested.breaches[0].unvestedValue, 8000);
+    assert.ok(withUnvested.breaches[0].totalPct > 13.9 && withUnvested.breaches[0].totalPct < 14.0);
+});
+
+

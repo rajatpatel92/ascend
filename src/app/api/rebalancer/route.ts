@@ -27,6 +27,16 @@ import {
     summarizeTrackedCashDisplay,
 } from '@/lib/cash-ledger';
 import { SUPPORTED_CURRENCIES } from '@/lib/currencies';
+import {
+    VALID_EQUITY_GRANT_TYPES,
+    buildUnvestedEquityConstituents,
+    sanitizeVestSchedule,
+    summarizeUnvestedEquityBySymbol,
+    type EquityGrantRecord,
+    type EquityGrantType,
+    type UnvestedEmployerExposureRow,
+} from '@/lib/equity-comp';
+import type { HoldingsLookThroughConstituent } from '@/lib/holdings-look-through';
 
 const SUPPORTED_CURRENCY_CODES = new Set(SUPPORTED_CURRENCIES.map((c) => c.code));
 
@@ -809,6 +819,182 @@ export async function GET(request: NextRequest) {
             .filter((item): item is NonNullable<typeof item> => item !== null)
             .sort((a, b) => b.cashDisplay - a.cashDisplay);
 
+        const includeUnvestedEquity =
+            searchParams.get('includeUnvestedEquity') === 'true' || searchParams.get('includeUnvestedEquity') === '1';
+
+        let unvestedBySymbol: UnvestedEmployerExposureRow[] = [];
+        let unvestedConstituents: HoldingsLookThroughConstituent[] = [];
+
+        if (includeUnvestedEquity && typeof prisma.equityGrant?.findMany === 'function') {
+            const grantWhere: Record<string, unknown> = {};
+            if (targetOwnerId) {
+                grantWhere.ownerId = targetOwnerId;
+            } else if (!scope.unrestricted) {
+                grantWhere.ownerId = { in: Array.from(scope.allowedOwnerIds || []) };
+            }
+            const grantRows = await prisma.equityGrant.findMany({
+                where: grantWhere,
+                select: {
+                    id: true,
+                    ownerId: true,
+                    accountId: true,
+                    symbol: true,
+                    grantType: true,
+                    grantName: true,
+                    grantDate: true,
+                    totalShares: true,
+                    vestedShares: true,
+                    strikePrice: true,
+                    esppDiscountPct: true,
+                    offeringStartPrice: true,
+                    withholdingTaxPct: true,
+                    vestSchedule: true,
+                    currency: true,
+                    notes: true,
+                },
+            });
+
+            if (grantRows.length > 0) {
+                const grantPriceBySymbol: Record<string, number> = {};
+                const grantPriceCurrencyBySymbol: Record<string, string> = {};
+                for (const pd of prices) {
+                    if (pd.price > 0) {
+                        const sym = pd.symbol.toUpperCase();
+                        grantPriceBySymbol[sym] = pd.price;
+                        grantPriceCurrencyBySymbol[sym] = pd.currency.toUpperCase();
+                    }
+                }
+                const missingGrantSymbols = Array.from(
+                    new Set(
+                        grantRows
+                            .map((g) => g.symbol.trim().toUpperCase())
+                            .filter((sym) => sym && !(grantPriceBySymbol[sym] > 0))
+                    )
+                );
+                if (missingGrantSymbols.length > 0) {
+                    if (typeof prisma.marketDataCache?.findMany === 'function') {
+                        const cached = await prisma.marketDataCache.findMany({
+                            where: { symbol: { in: missingGrantSymbols } },
+                            select: { symbol: true, price: true, currency: true },
+                        });
+                        for (const c of cached) {
+                            if (typeof c.price === 'number' && Number.isFinite(c.price) && c.price > 0) {
+                                const sym = c.symbol.toUpperCase();
+                                grantPriceBySymbol[sym] = c.price;
+                                if (c.currency) {
+                                    grantPriceCurrencyBySymbol[sym] = c.currency.toUpperCase();
+                                }
+                            }
+                        }
+                    }
+                    const stillMissing = missingGrantSymbols.filter((sym) => !(grantPriceBySymbol[sym] > 0));
+                    if (stillMissing.length > 0) {
+                        await Promise.all(
+                            stillMissing.map(async (sym) => {
+                                try {
+                                    const md = await MarketDataService.getPrice(sym, { includeHoldings: false });
+                                    if (md && typeof md.price === 'number' && Number.isFinite(md.price) && md.price > 0) {
+                                        grantPriceBySymbol[sym] = md.price;
+                                        if (md.currency) {
+                                            grantPriceCurrencyBySymbol[sym] = md.currency.toUpperCase();
+                                        }
+                                    }
+                                } catch {
+                                    // Leave missing price at 0
+                                }
+                            })
+                        );
+                    }
+                }
+
+                const missingGrantCurrencies = Array.from(
+                    new Set(
+                        [
+                            ...grantRows.map((g) => g.currency.trim().toUpperCase()),
+                            ...Object.values(grantPriceCurrencyBySymbol),
+                        ].filter((cur) => cur && !rateToTargetMap.has(cur))
+                    )
+                );
+                await Promise.all(
+                    missingGrantCurrencies.map(async (cur) => {
+                        try {
+                            const r = await MarketDataService.getExchangeRate(cur, normalizedTargetCurrency);
+                            if (r && r > 0) {
+                                rateToTargetMap.set(cur, r);
+                            } else {
+                                fxWarnings.push(`${cur} -> ${normalizedTargetCurrency}`);
+                                rateToTargetMap.set(cur, 1);
+                            }
+                        } catch {
+                            fxWarnings.push(`${cur} -> ${normalizedTargetCurrency}`);
+                            rateToTargetMap.set(cur, 1);
+                        }
+                    })
+                );
+
+                // Normalize market spot price per grant so two grants sharing a symbol across currencies never collide
+                const grantPriceByGrantId: Record<string, number> = {};
+                for (const g of grantRows) {
+                    const sym = g.symbol.toUpperCase();
+                    const gCur = g.currency.toUpperCase();
+                    const pCur = grantPriceCurrencyBySymbol[sym];
+                    const rawPrice = grantPriceBySymbol[sym] ?? 0;
+                    grantPriceByGrantId[g.id] =
+                        rawPrice > 0 && pCur && pCur !== gCur
+                            ? convertCurrency(rawPrice, pCur, gCur)
+                            : rawPrice;
+                }
+
+                const grantRecords: EquityGrantRecord[] = grantRows.map((g) => {
+                    const upperType = String(g.grantType || 'RSU').trim().toUpperCase();
+                    const grantType: EquityGrantType = (VALID_EQUITY_GRANT_TYPES as readonly string[]).includes(upperType)
+                        ? (upperType as EquityGrantType)
+                        : 'RSU';
+                    return {
+                        id: g.id,
+                        ownerId: g.ownerId,
+                        accountId: g.accountId,
+                        symbol: g.symbol.toUpperCase(),
+                        grantType,
+                        grantName: g.grantName,
+                        grantDate: g.grantDate.toISOString().slice(0, 10),
+                        totalShares: g.totalShares,
+                        vestedShares: g.vestedShares,
+                        strikePrice: g.strikePrice,
+                        esppDiscountPct: g.esppDiscountPct,
+                        offeringStartPrice: g.offeringStartPrice,
+                        withholdingTaxPct: g.withholdingTaxPct,
+                        vestSchedule: sanitizeVestSchedule(g.vestSchedule),
+                        currency: g.currency.toUpperCase(),
+                        notes: g.notes,
+                    };
+                });
+
+                const fxGrantToTarget = (amount: number, cur: string) =>
+                    convertCurrency(amount, cur, normalizedTargetCurrency);
+                unvestedBySymbol = summarizeUnvestedEquityBySymbol(
+                    grantRecords,
+                    grantPriceBySymbol,
+                    fxGrantToTarget,
+                    grantPriceByGrantId
+                );
+                unvestedConstituents = buildUnvestedEquityConstituents(
+                    grantRecords,
+                    grantPriceBySymbol,
+                    fxGrantToTarget,
+                    normalizedTargetCurrency,
+                    grantPriceByGrantId
+                );
+            }
+        }
+
+        const unvestedEmployerEquity = {
+            enabled: includeUnvestedEquity,
+            totalValue: unvestedBySymbol.reduce((s, r) => s + r.valueInTargetCurrency, 0),
+            bySymbol: unvestedBySymbol,
+            constituents: unvestedConstituents,
+        };
+
         return NextResponse.json({
             totalValue,
             currency: normalizedTargetCurrency,
@@ -818,7 +1004,8 @@ export async function GET(request: NextRequest) {
             contributionRoom,
             cashSummary,
             idleCashByAccount,
-            fxWarnings
+            fxWarnings,
+            unvestedEmployerEquity
         });
     } catch (error: unknown) {
         console.error('Rebalancer API Error:', error);

@@ -139,6 +139,10 @@ export default function RebalancerPage() {
     const [lookThroughTargets, setLookThroughTargets] = useState<Record<string, LookThroughTargetEntry[]>>({});
     const [candidateTickers, setCandidateTickers] = useState<Record<string, string>>({});
     const [concentrationCapEnabled, setConcentrationCapEnabled] = useState(false);
+    const [includeUnvestedEquity, setIncludeUnvestedEquity] = useState(false);
+    const [unvestedConstituents, setUnvestedConstituents] = useState<
+        Array<{ symbol: string; name: string; type: 'EQUITY'; value: number; currency: string }>
+    >([]);
     const [maxSingleStockPercent, setMaxSingleStockPercent] = useState(7.5);
     const [overriddenCapSymbols, setOverriddenCapSymbols] = useState<Set<string>>(() => new Set());
     const [cooldownBySymbol, setCooldownBySymbol] = useState<
@@ -260,6 +264,7 @@ export default function RebalancerPage() {
             setLookThroughTargets(profile.lookThroughTargets || {});
             setCandidateTickers(profile.candidateTickers || {});
             setConcentrationCapEnabled(Boolean(profile.concentrationCapEnabled));
+            setIncludeUnvestedEquity(Boolean(profile.includeUnvestedEquity));
             setMaxSingleStockPercent(
                 typeof profile.maxSingleStockPercent === 'number' && Number.isFinite(profile.maxSingleStockPercent)
                     ? profile.maxSingleStockPercent
@@ -285,6 +290,7 @@ export default function RebalancerPage() {
             investmentTypes: normalizedInvTypes,
             accountTypes: normalizedAccTypes,
             exclude: debouncedExclude.trim(),
+            includeUnvestedEquity,
         });
         const isBackground = loadedViewKeyRef.current === viewKey;
 
@@ -295,6 +301,9 @@ export default function RebalancerPage() {
 
         try {
             let url = `/api/rebalancer?currency=${encodeURIComponent(currency)}`;
+            if (includeUnvestedEquity) {
+                url += '&includeUnvestedEquity=true';
+            }
             if (globalFilters) {
                 if (globalFilters.investmentTypes.length > 0) {
                     url += `&investmentTypes=${encodeURIComponent(globalFilters.investmentTypes.join(','))}`;
@@ -332,6 +341,11 @@ export default function RebalancerPage() {
             setFxWarnings(Array.isArray(dataJson.fxWarnings) ? dataJson.fxWarnings : []);
             setIdleCashDisplay(Number(dataJson.cashSummary?.positiveIdleCashDisplay) || 0);
             setIdleCashByAccount(Array.isArray(dataJson.idleCashByAccount) ? dataJson.idleCashByAccount : []);
+            setUnvestedConstituents(
+                Array.isArray(dataJson.unvestedEmployerEquity?.constituents)
+                    ? dataJson.unvestedEmployerEquity.constituents
+                    : []
+            );
             setErrorBanner(null);
 
             setKnownSymbols((prev) => {
@@ -381,7 +395,7 @@ export default function RebalancerPage() {
                 setIsLoading(false);
             }
         }
-    }, [currency, globalFilters, debouncedExclude, applyProfileToState]);
+    }, [currency, globalFilters, debouncedExclude, includeUnvestedEquity, applyProfileToState]);
 
     useEffect(() => {
         if (!isFiltersLoaded) return;
@@ -426,6 +440,7 @@ export default function RebalancerPage() {
                 lookThroughTargets,
                 candidateTickers,
                 concentrationCapEnabled,
+                includeUnvestedEquity,
                 maxSingleStockPercent,
                 accountTypes: bindFiltersToProfile && globalFilters ? globalFilters.accountTypes : undefined,
                 investmentTypes: bindFiltersToProfile && globalFilters ? globalFilters.investmentTypes : undefined,
@@ -803,9 +818,13 @@ export default function RebalancerPage() {
                 country: r.country,
                 topHoldings: Array.isArray(r.topHoldings) ? (r.topHoldings as UnderlyingHoldingEntry[]) : null,
             })),
-            maxSingleStockPercent
+            maxSingleStockPercent,
+            {
+                includeUnvestedEquity,
+                unvestedConstituents,
+            }
         );
-    }, [concentrationCapEnabled, rebalanceData, maxSingleStockPercent]);
+    }, [concentrationCapEnabled, rebalanceData, maxSingleStockPercent, includeUnvestedEquity, unvestedConstituents]);
 
     const lookThroughPlan = useMemo(() => {
         if (!isLookThroughDim(dimension) || !rebalanceData || rebalanceData.length === 0) return null;
@@ -1148,10 +1167,12 @@ export default function RebalancerPage() {
                 lookThroughTargets={lookThroughTargets}
                 candidateTickers={candidateTickers}
                 concentrationCapEnabled={concentrationCapEnabled}
+                includeUnvestedEquity={includeUnvestedEquity}
                 maxSingleStockPercent={maxSingleStockPercent}
                 onChangeLookThroughTargets={setLookThroughTargets}
                 onChangeCandidateTickers={setCandidateTickers}
                 onChangeConcentrationCapEnabled={setConcentrationCapEnabled}
+                onChangeIncludeUnvestedEquity={setIncludeUnvestedEquity}
                 onChangeMaxSingleStockPercent={setMaxSingleStockPercent}
                 onSeedLookThroughFromCurrent={handleSeedLookThroughFromCurrent}
                 portfolioSymbols={portfolioSymbols}
@@ -1397,9 +1418,9 @@ export default function RebalancerPage() {
                                                         background: 'var(--card-bg)',
                                                         border: '1px solid var(--card-border)',
                                                     }}
-                                                    title={`Direct: ${format(b.directValue)} · ETF Look-Through: ${format(b.lookThroughValue)}`}
+                                                    title={`Direct: ${format(b.directValue)} · ETF Look-Through: ${format(b.lookThroughValue)}${b.unvestedValue && b.unvestedValue > 0 ? ` · Unvested: ${format(b.unvestedValue)}` : ''}`}
                                                 >
-                                                    <strong>{b.ticker || b.name}</strong> {b.totalPct.toFixed(1)}% (Direct {format(b.directValue, { maximumFractionDigits: 0 })} + ETF {format(b.lookThroughValue, { maximumFractionDigits: 0 })})
+                                                    <strong>{b.ticker || b.name}</strong> {b.totalPct.toFixed(1)}% (Direct {format(b.directValue, { maximumFractionDigits: 0 })} + ETF {format(b.lookThroughValue, { maximumFractionDigits: 0 })}{b.unvestedValue && b.unvestedValue > 0 ? ` + Unvested ${format(b.unvestedValue, { maximumFractionDigits: 0 })}` : ''})
                                                 </span>
                                             ))}
                                         </div>

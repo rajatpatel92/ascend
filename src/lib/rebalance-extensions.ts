@@ -111,6 +111,7 @@ export interface RebalanceProfile {
     candidateTickers?: Record<string, string>;
     concentrationCapEnabled?: boolean;
     maxSingleStockPercent?: number;
+    includeUnvestedEquity?: boolean;
     accountTypes?: string[];
     investmentTypes?: string[];
     excludeSymbols?: string;

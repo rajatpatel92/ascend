@@ -31,6 +31,10 @@ model Owner {
   accounts              AccountOwnership[]
   userAccess            UserOwnerAccess[]
   taxProxyPairs         TaxProxyPair[]
+  equityGrants          EquityGrant[]
+  fixedIncomeInstruments FixedIncomeInstrument[]
+  optionContracts       OptionContract[]
+  sentinelRules         SentinelRule[]
   createdAt             DateTime           @default(now())
   updatedAt             DateTime           @updatedAt
 }
@@ -70,6 +74,9 @@ model Account {
   activities              Activity[]
   ownerships              AccountOwnership[]
   ibkrFlexConfigs         IbkrFlexConfig[]
+  equityGrants            EquityGrant[]
+  fixedIncomeInstruments  FixedIncomeInstrument[]
+  optionContracts         OptionContract[]
   isActive                Boolean            @default(true)
   cashTrackingMode        String             @default("HOLDINGS_ONLY") // HOLDINGS_ONLY, CASH_TRACKED
   cashAnchorDate          DateTime?
@@ -207,6 +214,7 @@ model User {
   hasUnrestrictedAccess Boolean           @default(false)
   ownerAccess           UserOwnerAccess[]
   importTemplates       ImportTemplate[]
+  apiKeys               ApiKey[]
   createdAt             DateTime          @default(now())
   updatedAt             DateTime          @updatedAt
 }
@@ -304,3 +312,156 @@ model IbkrFlexConfig {
 
   @@index([accountId])
 }
+
+model EquityGrant {
+  id                 String   @id @default(uuid())
+  ownerId            String
+  owner              Owner    @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  accountId          String?
+  account            Account? @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  symbol             String
+  grantType          String   // RSU, ESPP, ISO, NSO
+  grantName          String
+  grantDate          DateTime
+  totalShares        Float
+  vestedShares       Float    @default(0)
+  strikePrice        Float?
+  esppDiscountPct    Float?
+  offeringStartPrice Float?
+  withholdingTaxPct  Float    @default(0)
+  vestSchedule       Json     // Array of tranches with optional postedActivityHash
+  currency           String   @default("USD")
+  notes              String?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  @@index([ownerId])
+  @@index([accountId])
+  @@index([symbol])
+}
+
+model FixedIncomeInstrument {
+  id             String   @id @default(uuid())
+  ownerId        String
+  owner          Owner    @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  accountId      String?
+  account        Account? @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  name           String
+  instrumentType String   // GIC, FD, TBILL, BOND, PPF, EPF, SGB
+  issuer         String
+  currency       String   @default("CAD")
+  principal      Float
+  faceValue      Float?
+  couponRate     Float    @default(0)
+  compounding    String   @default("ANNUAL") // ANNUAL, SEMI_ANNUAL, QUARTERLY, MONTHLY, SIMPLE, AT_MATURITY
+  issueDate      DateTime
+  maturityDate   DateTime
+  taxTag         String?
+  isActive       Boolean  @default(true)
+  notes          String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([ownerId])
+  @@index([accountId])
+  @@index([maturityDate])
+}
+
+model OptionContract {
+  id               String    @id @default(uuid())
+  ownerId          String
+  owner            Owner     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  accountId        String?
+  account          Account?  @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  underlyingSymbol String
+  optionType       String    // CALL, PUT
+  side             String    // SHORT, LONG
+  strikePrice      Float
+  expiryDate       DateTime
+  contracts        Int
+  multiplier       Int       @default(100)
+  openPremium      Float
+  openFees         Float     @default(0)
+  closePremium     Float?
+  closeFees        Float     @default(0)
+  status           String    @default("OPEN") // OPEN, CLOSED, EXPIRED, ROLLED, ASSIGNED
+  openedAt         DateTime
+  closedAt         DateTime?
+  linkedActivityId String?
+  rolledToId       String?
+  currency         String    @default("USD")
+  notes            String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@index([ownerId])
+  @@index([accountId])
+  @@index([underlyingSymbol])
+  @@index([status, expiryDate])
+}
+
+model ApiKey {
+  id              String    @id @default(uuid())
+  name            String
+  tokenHash       String    @unique
+  tokenPrefix     String
+  tokenLastFour   String
+  scope           String    @default("READ") // READ, WRITE
+  allowedOwnerIds Json?
+  createdByUserId String?
+  createdByUser   User?     @relation(fields: [createdByUserId], references: [id], onDelete: SetNull)
+  lastUsedAt      DateTime?
+  expiresAt       DateTime?
+  revokedAt       DateTime?
+  createdAt       DateTime  @default(now())
+
+  @@index([createdByUserId])
+  @@index([revokedAt])
+}
+
+model SentinelChannel {
+  id              String             @id @default(uuid())
+  name            String
+  channelType     String             // NTFY, TELEGRAM, DISCORD, SLACK, SMTP
+  isEnabled       Boolean            @default(true)
+  encryptedConfig String
+  configIv        String
+  configAuthTag   String
+  lastTestAt      DateTime?
+  lastTestStatus  String?
+  eventLogs       SentinelEventLog[]
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+}
+
+model SentinelRule {
+  id              String    @id @default(uuid())
+  ruleType        String    // DRIFT_BREACH, WASH_CLEARED, CONTRIBUTION_DEADLINE, EX_DIVIDEND, MATURITY, OPTION_EXPIRY, RSU_VEST, WEEKLY_DIGEST
+  isEnabled       Boolean   @default(true)
+  ownerId         String?
+  owner           Owner?    @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  paramsJson      Json
+  lastEvaluatedAt DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([ownerId])
+  @@index([ruleType])
+}
+
+model SentinelEventLog {
+  id           String           @id @default(uuid())
+  ruleType     String
+  channelId    String?
+  channel      SentinelChannel? @relation(fields: [channelId], references: [id], onDelete: SetNull)
+  dedupeKey    String           @unique
+  title        String
+  summary      String
+  status       String           // SENT, FAILED, SKIPPED_DEMO
+  errorMessage String?
+  createdAt    DateTime         @default(now())
+
+  @@index([ruleType, createdAt])
+  @@index([channelId])
+}
+

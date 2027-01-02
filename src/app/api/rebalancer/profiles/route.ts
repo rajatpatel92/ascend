@@ -332,6 +332,7 @@ export async function POST(request: Request) {
             }
 
             const concentrationCapEnabled = Boolean(raw.concentrationCapEnabled);
+            const includeUnvestedEquity = Boolean(raw.includeUnvestedEquity);
             const rawMaxPct = Number(raw.maxSingleStockPercent);
             const maxSingleStockPercent =
                 Number.isFinite(rawMaxPct) && rawMaxPct >= 2 && rawMaxPct <= 50
@@ -348,6 +349,7 @@ export async function POST(request: Request) {
                 ...(candidateTickers ? { candidateTickers } : {}),
                 concentrationCapEnabled,
                 maxSingleStockPercent,
+                includeUnvestedEquity,
                 updatedAt: new Date().toISOString()
             };
         }
