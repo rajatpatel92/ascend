@@ -1016,6 +1016,36 @@
     background: var(--primary-soft);
 }
 
+.assignGrid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.6rem;
+}
+
+.assignTile {
+    padding: 0.65rem 0.75rem;
+    border-radius: 9px;
+    border: 1px solid var(--card-border);
+    background: var(--card-bg);
+    font-variant-numeric: tabular-nums;
+}
+
+.assignTilePrimary {
+    border-color: var(--primary);
+    background: var(--primary-soft);
+}
+
+.symbolLink {
+    color: var(--primary-text);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    font-weight: 600;
+}
+
+.symbolLink:hover {
+    color: var(--primary);
+}
+
 .trancheList {
     display: flex;
     flex-direction: column;
@@ -1118,6 +1148,10 @@
 
     .formSpan2 {
         grid-column: span 1;
+    }
+
+    .assignGrid {
+        grid-template-columns: 1fr;
     }
 }
 

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, type KeyboardEvent } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import EquityCompTab from './EquityCompTab';
 import FixedIncomeTab from './FixedIncomeTab';
+import OptionsWheelTab from './OptionsWheelTab';
 import styles from '../page.module.css';
 
 type InstrumentTabId = 'equity-comp' | 'fixed-income' | 'options';
@@ -158,16 +159,9 @@ export default function InstrumentsHubClient() {
                 role="tabpanel"
                 aria-labelledby="tab-options"
                 hidden={activeTab !== 'options'}
-                tabIndex={activeTab === 'options' ? 0 : undefined}
                 className={styles.tabPanel}
             >
-                <div className={styles.placeholderCard}>
-                    <span className={`${styles.pillBadge} ${styles.badgePrimary}`}>Coming in Wave 3</span>
-                    <h2 className={styles.placeholderTitle}>Equity Options Wheel Overlay</h2>
-                    <p className={styles.placeholderText}>
-                        Covered Call and Cash-Secured Put tracking with DTE/moneyness monitoring, annualized wheel yield, rolls, and CRA IT-479R / IRS Pub. 550 assignment cost-basis folding is arriving shortly.
-                    </p>
-                </div>
+                {activeTab === 'options' && <OptionsWheelTab />}
             </section>
         </div>
     );
