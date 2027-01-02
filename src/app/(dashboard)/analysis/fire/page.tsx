@@ -30,9 +30,13 @@ import {
     sanitizeFireParams,
     type FireProfile,
     type FireProfileStore,
-    type FireSimulationParams
+    type FireSimulationParams,
+    type FireStochasticConfig,
 } from '@/lib/fire-profiles';
+import type { FireSimMode } from '@/lib/fire-montecarlo';
 import FireConfigPanel from './_components/FireConfigPanel';
+import StochasticFireLab from './_components/StochasticFireLab';
+import labStyles from './_components/StochasticFireLab.module.css';
 import styles from './page.module.css';
 
 type PhaseType = 'Accumulation' | 'Retirement';
@@ -117,7 +121,11 @@ export default function FireAnalysisPage() {
     // Tab and table filter states
     const [activeTab, setActiveTab] = useState<ActiveTab>('chart');
     const [phaseFilter, setPhaseFilter] = useState<PhaseFilter>('ALL');
+    const [labMode, setLabMode] = useState<FireSimMode>('monte_carlo');
 
+    const mcModeTabRef = useRef<HTMLButtonElement>(null);
+    const regimeModeTabRef = useRef<HTMLButtonElement>(null);
+    const detModeTabRef = useRef<HTMLButtonElement>(null);
     const chartTabRef = useRef<HTMLButtonElement>(null);
     const tableTabRef = useRef<HTMLButtonElement>(null);
     const editParamsBtnRef = useRef<HTMLButtonElement>(null);
@@ -537,11 +545,47 @@ export default function FireAnalysisPage() {
         }
     };
 
+    const handleLabModeKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+        const order: FireSimMode[] = ['monte_carlo', 'regime', 'deterministic'];
+        const currentIdx = order.indexOf(labMode);
+        let nextMode: FireSimMode | null = null;
+        if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+            nextMode = order[(currentIdx + 1) % order.length];
+        } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+            nextMode = order[(currentIdx - 1 + order.length) % order.length];
+        } else if (e.key === 'Home') {
+            nextMode = order[0];
+        } else if (e.key === 'End') {
+            nextMode = order[order.length - 1];
+        }
+        if (nextMode) {
+            e.preventDefault();
+            setLabMode(nextMode);
+            const targetRef =
+                nextMode === 'monte_carlo'
+                    ? mcModeTabRef
+                    : nextMode === 'regime'
+                      ? regimeModeTabRef
+                      : detModeTabRef;
+            targetRef.current?.focus();
+        }
+    };
+
     const handleChangeParam = useCallback(
         <K extends keyof FireSimulationParams>(key: K, value: FireSimulationParams[K]) => {
             setParams((prev) => ({ ...prev, [key]: value }));
         },
         []
+    );
+
+    const handleChangeStochasticConfig = useCallback(
+        (nextConfig: FireStochasticConfig) => {
+            setParams((prev) => ({
+                ...prev,
+                stochasticConfig: { ...nextConfig, mode: labMode },
+            }));
+        },
+        [labMode]
     );
 
     const activeProfile = useMemo(
@@ -780,6 +824,84 @@ export default function FireAnalysisPage() {
                 </div>
             </CollapsibleBanner>
 
+            <div className={labStyles.modeBarRow} style={{ marginBottom: '1.25rem' }}>
+                <div
+                    role="tablist"
+                    aria-label="FIRE simulation modes"
+                    className={labStyles.tabList}
+                    onKeyDown={handleLabModeKeyDown}
+                >
+                    <button
+                        ref={mcModeTabRef}
+                        id="tab-fire-mode-mc"
+                        type="button"
+                        role="tab"
+                        aria-selected={labMode === 'monte_carlo'}
+                        tabIndex={labMode === 'monte_carlo' ? 0 : -1}
+                        className={labStyles.tabBtn}
+                        onClick={() => setLabMode('monte_carlo')}
+                    >
+                        Monte Carlo (10,000 Paths)
+                    </button>
+                    <button
+                        ref={regimeModeTabRef}
+                        id="tab-fire-mode-regime"
+                        type="button"
+                        role="tab"
+                        aria-selected={labMode === 'regime'}
+                        tabIndex={labMode === 'regime' ? 0 : -1}
+                        className={labStyles.tabBtn}
+                        onClick={() => setLabMode('regime')}
+                    >
+                        Historical Regime Backtest
+                    </button>
+                    <button
+                        ref={detModeTabRef}
+                        id="tab-fire-mode-det"
+                        type="button"
+                        role="tab"
+                        aria-selected={labMode === 'deterministic'}
+                        tabIndex={labMode === 'deterministic' ? 0 : -1}
+                        className={labStyles.tabBtn}
+                        onClick={() => setLabMode('deterministic')}
+                    >
+                        Deterministic (Classic)
+                    </button>
+                </div>
+            </div>
+
+            {labMode !== 'deterministic' && (
+                <div
+                    role="tabpanel"
+                    aria-labelledby={labMode === 'monte_carlo' ? 'tab-fire-mode-mc' : 'tab-fire-mode-regime'}
+                >
+                    <StochasticFireLab
+                        mode={labMode}
+                        monthlyContribution={monthlyContribution}
+                        monthlySpend={currentMonthlyExpense}
+                        retireYear={simulation.fireYear}
+                        inflationRate={inflationRate}
+                        expectedReturn={expectedReturn}
+                        config={params.stochasticConfig}
+                        hasUnsavedChanges={hasUnsavedChanges}
+                        isSavingProfile={isSavingProfile}
+                        onChangeConfig={handleChangeStochasticConfig}
+                        onChangeRetireYear={(year) => {
+                            const monthPart = (fireDate.split('-')[1] || '01').padStart(2, '0');
+                            handleChangeParam('fireDate', `${year}-${monthPart}`);
+                        }}
+                        onChangeMonthlySpend={(spend) => handleChangeParam('currentMonthlyExpense', spend)}
+                        onSaveProfile={handleSaveProfile}
+                    />
+                </div>
+            )}
+
+            <div
+                role="tabpanel"
+                aria-labelledby="tab-fire-mode-det"
+                hidden={labMode !== 'deterministic'}
+            >
+                {labMode === 'deterministic' && (
             <div className={styles.pageGrid}>
                 {/* Collapsible Simulation Parameters & Profile Studio */}
                 <FireConfigPanel
@@ -1263,6 +1385,8 @@ export default function FireAnalysisPage() {
                             )}
                         </div>
                     </section>
+            </div>
+                )}
             </div>
         </div>
     );

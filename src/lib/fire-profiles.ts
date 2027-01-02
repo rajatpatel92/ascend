@@ -1,6 +1,32 @@
 import { SUPPORTED_CURRENCIES } from './currencies.ts';
+import {
+    VALID_DRAWDOWN_ORDERS,
+    VALID_FIRE_GUARDRAILS,
+    VALID_FIRE_JURISDICTIONS,
+    VALID_FIRE_REGIMES,
+    VALID_FIRE_SIM_MODES,
+    type FireGuardrailStrategy,
+    type FireJurisdiction,
+    type FireRegime,
+    type FireSimMode,
+    type LifecycleCashflowEvent,
+    type TaxDrawdownOrder,
+} from './fire-montecarlo.ts';
 
 export type FireCalculationMode = 'FIXED_RATE' | 'FIXED_HORIZON';
+
+export interface FireStochasticConfig {
+    mode: FireSimMode;
+    regime: FireRegime;
+    guardrail: FireGuardrailStrategy;
+    drawdownOrder: TaxDrawdownOrder;
+    jurisdiction: FireJurisdiction;
+    equityPct: number; // 0..100
+    currentAge: number;
+    horizonAge: number;
+    includeRsuWindfalls: boolean;
+    lifecycleCashflows: LifecycleCashflowEvent[];
+}
 
 export interface FireSimulationParams {
     fireDate: string; // YYYY-MM
@@ -11,6 +37,7 @@ export interface FireSimulationParams {
     calculationMode: FireCalculationMode;
     withdrawalRate: number; // Annual %
     withdrawalDuration: number; // Years
+    stochasticConfig?: FireStochasticConfig;
 }
 
 export interface FireProfile {
@@ -71,11 +98,127 @@ export function sanitizeFireDate(value: unknown, referenceDate: Date = new Date(
     return `${year}-${String(month).padStart(2, '0')}`;
 }
 
+export function createDefaultStochasticConfig(referenceDate: Date = new Date()): FireStochasticConfig {
+    const year = referenceDate.getUTCFullYear();
+    return {
+        mode: 'monte_carlo',
+        regime: 'bootstrap',
+        guardrail: 'GUYTON_KLINGER',
+        drawdownOrder: 'TAXABLE_FIRST',
+        jurisdiction: 'CA',
+        equityPct: 75,
+        currentAge: 38,
+        horizonAge: 90,
+        includeRsuWindfalls: false,
+        lifecycleCashflows: [
+            {
+                id: 'default-gov-pension',
+                name: 'Government Pension (CPP/OAS / SS)',
+                startYear: year + 27,
+                annualAmount: 22000,
+                inflationAdjusted: true,
+                enabled: true,
+                source: 'PENSION',
+            },
+        ],
+    };
+}
+
+export function sanitizeLifecycleCashflows(raw: unknown): LifecycleCashflowEvent[] {
+    if (!Array.isArray(raw)) return [];
+    const out: LifecycleCashflowEvent[] = [];
+    const MAX_EVENTS = 40;
+    const limit = Math.min(raw.length, MAX_EVENTS);
+    for (let i = 0; i < limit; i++) {
+        const entry = raw[i];
+        if (!entry || typeof entry !== 'object') continue;
+        const obj = entry as Record<string, unknown>;
+        const id =
+            typeof obj.id === 'string' && obj.id.trim()
+                ? obj.id.trim().slice(0, 64)
+                : `cf-${i + 1}`;
+        const name =
+            typeof obj.name === 'string' && obj.name.trim()
+                ? obj.name.trim().slice(0, 80)
+                : 'Cashflow Event';
+        const startYear = Math.round(clamp(finiteOr(obj.startYear, 2030), 1990, 2150));
+        const endYearRaw =
+            obj.endYear !== undefined && obj.endYear !== null && obj.endYear !== ''
+                ? Math.round(clamp(finiteOr(obj.endYear, startYear), startYear, 2150))
+                : null;
+        const annualAmount = Math.round(clamp(finiteOr(obj.annualAmount, 0), -50_000_000, 50_000_000) * 100) / 100;
+        const rawSource = typeof obj.source === 'string' ? obj.source.trim().toUpperCase() : 'MANUAL';
+        const source =
+            rawSource === 'PENSION' || rawSource === 'RSU_WINDFALL' || rawSource === 'MILESTONE'
+                ? rawSource
+                : 'MANUAL';
+
+        out.push({
+            id,
+            name,
+            startYear,
+            endYear: endYearRaw,
+            annualAmount,
+            inflationAdjusted: obj.inflationAdjusted !== false,
+            enabled: Boolean(obj.enabled),
+            source,
+        });
+    }
+    return out;
+}
+
+export function sanitizeStochasticConfig(
+    raw: Partial<FireStochasticConfig> | null | undefined,
+    referenceDate: Date = new Date()
+): FireStochasticConfig {
+    const def = createDefaultStochasticConfig(referenceDate);
+    if (!raw || typeof raw !== 'object') return def;
+
+    const mode: FireSimMode = (VALID_FIRE_SIM_MODES as readonly string[]).includes(String(raw.mode))
+        ? (raw.mode as FireSimMode)
+        : def.mode;
+    const regime: FireRegime = (VALID_FIRE_REGIMES as readonly string[]).includes(String(raw.regime))
+        ? (raw.regime as FireRegime)
+        : def.regime;
+    const guardrail: FireGuardrailStrategy = (VALID_FIRE_GUARDRAILS as readonly string[]).includes(String(raw.guardrail))
+        ? (raw.guardrail as FireGuardrailStrategy)
+        : def.guardrail;
+    const drawdownOrder: TaxDrawdownOrder = (VALID_DRAWDOWN_ORDERS as readonly string[]).includes(
+        String(raw.drawdownOrder)
+    )
+        ? (raw.drawdownOrder as TaxDrawdownOrder)
+        : def.drawdownOrder;
+    const jurisdiction: FireJurisdiction = (VALID_FIRE_JURISDICTIONS as readonly string[]).includes(
+        String(raw.jurisdiction)
+    )
+        ? (raw.jurisdiction as FireJurisdiction)
+        : def.jurisdiction;
+    const currentAge = Math.round(clamp(finiteOr(raw.currentAge, def.currentAge), 18, 95));
+    const horizonAge = Math.round(clamp(finiteOr(raw.horizonAge, def.horizonAge), currentAge + 1, 105));
+    const equityPct = Math.round(clamp(finiteOr(raw.equityPct, def.equityPct), 0, 100) * 10) / 10;
+    const lifecycleCashflows = Array.isArray(raw.lifecycleCashflows)
+        ? sanitizeLifecycleCashflows(raw.lifecycleCashflows)
+        : def.lifecycleCashflows;
+
+    return {
+        mode,
+        regime,
+        guardrail,
+        drawdownOrder,
+        jurisdiction,
+        equityPct,
+        currentAge,
+        horizonAge,
+        includeRsuWindfalls: Boolean(raw.includeRsuWindfalls),
+        lifecycleCashflows,
+    };
+}
+
 export function sanitizeFireParams(
     raw: Partial<FireSimulationParams> | null | undefined,
     referenceDate: Date = new Date()
 ): FireSimulationParams {
-    return {
+    const base: FireSimulationParams = {
         fireDate: sanitizeFireDate(raw?.fireDate, referenceDate),
         monthlyContribution: Math.max(0, Math.round(finiteOr(raw?.monthlyContribution, 2000) * 100) / 100),
         expectedReturn: clamp(Math.round(finiteOr(raw?.expectedReturn, 7.0) * 100) / 100, -99, 50),
@@ -85,6 +228,10 @@ export function sanitizeFireParams(
         withdrawalRate: clamp(Math.round(finiteOr(raw?.withdrawalRate, 4.0) * 100) / 100, 0.1, 25),
         withdrawalDuration: Math.round(clamp(finiteOr(raw?.withdrawalDuration, 30), 1, 80))
     };
+    if (raw?.stochasticConfig && typeof raw.stochasticConfig === 'object') {
+        base.stochasticConfig = sanitizeStochasticConfig(raw.stochasticConfig, referenceDate);
+    }
+    return base;
 }
 
 export function createDefaultFireProfile(
@@ -168,6 +315,14 @@ export function hasFireProfileChanges(
     const moneyTolerance = sameCurrency ? 0.01 : 1;
     if (Math.abs(expectedContribution - currentParams.monthlyContribution) > moneyTolerance) return true;
     if (Math.abs(expectedExpense - currentParams.currentMonthlyExpense) > moneyTolerance) return true;
+
+    if (Boolean(saved.stochasticConfig) !== Boolean(currentParams.stochasticConfig)) {
+        if (currentParams.stochasticConfig) return true;
+    } else if (saved.stochasticConfig && currentParams.stochasticConfig) {
+        if (JSON.stringify(saved.stochasticConfig) !== JSON.stringify(currentParams.stochasticConfig)) {
+            return true;
+        }
+    }
 
     return false;
 }

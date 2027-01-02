@@ -108,3 +108,41 @@ test('hasFireProfileChanges compares values accurately across matching and conve
         true
     );
 });
+
+test('sanitizeFireParams preserves legacy profiles without stochasticConfig and sanitizes valid stochasticConfig', () => {
+    const legacy = sanitizeFireParams({
+        fireDate: '2036-01',
+        monthlyContribution: 1500,
+        expectedReturn: 6.5,
+        inflationRate: 2.5,
+        currentMonthlyExpense: 4000,
+        calculationMode: 'FIXED_RATE',
+        withdrawalRate: 4.0,
+        withdrawalDuration: 30,
+    });
+    assert.equal(legacy.stochasticConfig, undefined);
+
+    const modern = sanitizeFireParams({
+        ...legacy,
+        stochasticConfig: {
+            mode: 'monte_carlo',
+            regime: '2000',
+            guardrail: 'GUYTON_KLINGER',
+            drawdownOrder: 'RRSP_MELTDOWN',
+            jurisdiction: 'CA',
+            equityPct: 140, // clamped to 100
+            currentAge: 40,
+            horizonAge: 92,
+            includeRsuWindfalls: true,
+            lifecycleCashflows: [
+                { id: 'cpp', name: 'CPP', startYear: 2052, annualAmount: 18000, enabled: true, source: 'PENSION' },
+            ],
+        },
+    });
+    assert.ok(modern.stochasticConfig);
+    assert.equal(modern.stochasticConfig?.equityPct, 100);
+    assert.equal(modern.stochasticConfig?.regime, '2000');
+    assert.equal(modern.stochasticConfig?.drawdownOrder, 'RRSP_MELTDOWN');
+    assert.equal(modern.stochasticConfig?.lifecycleCashflows.length, 1);
+});
+
