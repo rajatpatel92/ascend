@@ -5,7 +5,8 @@ export type SettingsSectionId =
     | 'accounts'
     | 'tax'
     | 'users'
-    | 'data';
+    | 'data'
+    | 'sentinel';
 
 export type SettingsGroupId = 'workspace' | 'portfolio' | 'admin';
 
@@ -87,6 +88,15 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
         name: 'Data & Integrations',
         description: 'Market sync, direct-issuer coverage, IBKR Flex auto-sync, and master types',
         href: '/settings/data',
+        group: 'admin',
+        groupLabel: 'Administration',
+        minRole: 'ADMIN',
+    },
+    {
+        id: 'sentinel',
+        name: 'Alerts & MCP',
+        description: 'Self-hosted Sentinel notifications, alert rules, weekly digests, and scoped ascend-mcp API keys',
+        href: '/settings/sentinel',
         group: 'admin',
         groupLabel: 'Administration',
         minRole: 'ADMIN',

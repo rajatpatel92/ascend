@@ -48,6 +48,7 @@ import {
     MdStorage,
     MdSavings,
     MdLayers,
+    MdNotificationsActive,
 } from 'react-icons/md';
 
 interface NavItem {
@@ -113,6 +114,7 @@ const SETTINGS_ICON_MAP: Record<SettingsSectionId, React.ReactNode> = {
     tax: <MdSavings size={19} />,
     users: <MdGroup size={19} />,
     data: <MdStorage size={19} />,
+    sentinel: <MdNotificationsActive size={19} />,
 };
 
 function getInitials(displayName: string): string {

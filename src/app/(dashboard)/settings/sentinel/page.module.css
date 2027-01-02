@@ -1,0 +1,673 @@
+.stack {
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+    min-width: 0;
+    color: var(--text-primary);
+}
+
+.tabBarRow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem 1rem;
+    border-bottom: 1px solid var(--card-border);
+}
+
+.tabList {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    overflow-x: auto;
+    max-width: 100%;
+    scrollbar-width: none;
+}
+
+.tabList::-webkit-scrollbar {
+    display: none;
+}
+
+.tabBtn {
+    position: relative;
+    flex: none;
+    white-space: nowrap;
+    padding: 0.65rem 1rem;
+    border: none;
+    background: transparent;
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: 0.84rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: color var(--motion-fast, 140ms) ease;
+}
+
+.tabBtn:hover {
+    color: var(--text-primary);
+}
+
+.tabBtn[aria-selected='true'] {
+    color: var(--primary-text);
+}
+
+.tabBtn[aria-selected='true']::after {
+    content: '';
+    position: absolute;
+    inset: auto 0 0;
+    border-block-end: 3px solid var(--primary);
+}
+
+.tabBtn:focus-visible,
+.primaryBtn:focus-visible,
+.secondaryBtn:focus-visible,
+.dangerBtn:focus-visible,
+.input:focus-visible,
+.select:focus-visible,
+.pillBtn:focus-visible,
+.toolItem:focus-visible,
+.tableScroll:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+}
+
+.card {
+    background: var(--card-bg);
+    border: 1px solid var(--card-border);
+    border-radius: var(--radius-card, 14px);
+    padding: 1.15rem 1.25rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.9rem;
+    min-width: 0;
+}
+
+.cardHeader {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem 1rem;
+    padding-bottom: 0.75rem;
+    border-bottom: 1px solid var(--card-border);
+}
+
+.cardTitle {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 700;
+    color: var(--text-primary);
+}
+
+.cardSub {
+    margin: 0.2rem 0 0;
+    font-size: 0.78rem;
+    color: var(--text-secondary);
+    line-height: 1.45;
+}
+
+.noticeCard {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem 1rem;
+    padding: 0.9rem 1.1rem;
+    border-radius: var(--radius-card, 14px);
+    border: 1px solid var(--card-border);
+    background: var(--card-bg);
+    font-size: 0.8rem;
+}
+
+.channelsGrid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.9rem;
+}
+
+.channelCard {
+    background: var(--card-bg);
+    border: 1px solid var(--card-border);
+    border-radius: var(--radius-card, 14px);
+    padding: 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    min-width: 0;
+}
+
+.channelTop {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.6rem;
+}
+
+.channelName {
+    font-size: 0.88rem;
+    font-weight: 700;
+    color: var(--text-primary);
+}
+
+.channelMeta {
+    font-size: 0.74rem;
+    color: var(--text-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    margin-top: 0.18rem;
+}
+
+.channelFooter {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    padding-top: 0.65rem;
+    border-top: 1px solid var(--card-border);
+}
+
+.rulesGrid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.75rem;
+}
+
+.ruleCard {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    padding: 0.75rem 0.9rem;
+    border-radius: 10px;
+    border: 1px solid var(--card-border);
+    background: var(--background);
+    font-size: 0.8rem;
+}
+
+.ruleToggleLabel {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    font-weight: 600;
+    cursor: pointer;
+    min-width: 0;
+    flex: 1 1 180px;
+}
+
+.checkbox {
+    width: 1rem;
+    height: 1rem;
+    accent-color: var(--primary);
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+.ruleParamGroup {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-size: 0.74rem;
+    color: var(--text-secondary);
+}
+
+.miniInput {
+    width: 4.5rem;
+    min-height: 30px;
+    padding: 0.2rem 0.45rem;
+    border-radius: 7px;
+    border: 1px solid var(--card-border);
+    background: var(--input-bg);
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 0.76rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.splitGrid {
+    display: grid;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+    gap: 1rem;
+    align-items: start;
+}
+
+.digestPreview {
+    padding: 0.9rem 1rem;
+    border-radius: 10px;
+    border: 1px solid var(--card-border);
+    background: var(--background);
+    font-size: 0.8rem;
+    line-height: 1.6;
+    white-space: pre-wrap;
+    font-variant-numeric: tabular-nums;
+    margin: 0;
+    color: var(--text-primary);
+}
+
+.tableCard {
+    background: var(--card-bg);
+    border: 1px solid var(--card-border);
+    border-radius: var(--radius-card, 14px);
+    overflow: hidden;
+}
+
+.tableHeader {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem 1rem;
+    padding: 1rem 1.25rem;
+    border-bottom: 1px solid var(--card-border);
+}
+
+.tableScroll {
+    width: 100%;
+    overflow-x: auto;
+}
+
+.table {
+    width: 100%;
+    border-collapse: collapse;
+    min-width: 560px;
+    font-size: 0.8rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.table thead {
+    background: var(--background);
+}
+
+.table th {
+    text-align: left;
+    font-size: 0.69rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-secondary);
+    padding: 0.6rem 0.9rem;
+    border-bottom: 1px solid var(--card-border);
+    white-space: nowrap;
+}
+
+.table td {
+    padding: 0.72rem 0.9rem;
+    border-bottom: 1px solid var(--card-border);
+    vertical-align: middle;
+}
+
+.table tbody tr:last-child td {
+    border-bottom: none;
+}
+
+.numRight {
+    text-align: right !important;
+}
+
+/* MCP Tools Master-Detail */
+.toolsList {
+    display: flex;
+    flex-direction: column;
+}
+
+.toolItem {
+    width: 100%;
+    text-align: left;
+    border: none;
+    border-bottom: 1px solid var(--card-border);
+    background: transparent;
+    padding: 0.75rem 1rem;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 0.8rem;
+}
+
+.toolItem:last-child {
+    border-bottom: none;
+}
+
+.toolItem:hover {
+    background: var(--hover-bg);
+}
+
+.toolItemActive {
+    background: var(--primary-soft);
+    color: var(--primary-text);
+}
+
+.codeBlock {
+    padding: 0.85rem 1rem;
+    border-radius: 10px;
+    border: 1px solid var(--card-border);
+    background: var(--background);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.76rem;
+    line-height: 1.55;
+    overflow-x: auto;
+    margin: 0;
+    color: var(--text-primary);
+}
+
+.pillGroup {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 0.2rem;
+    padding: 0.2rem;
+    border-radius: 9px;
+    border: 1px solid var(--card-border);
+    background: var(--background);
+}
+
+.pillBtn {
+    min-height: 30px;
+    padding: 0.25rem 0.65rem;
+    border-radius: 6px;
+    border: none;
+    background: transparent;
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: 0.75rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.pillBtnActive {
+    background: var(--card-bg);
+    color: var(--text-primary);
+    box-shadow: 0 1px 2px color-mix(in oklab, var(--foreground) 12%, transparent);
+}
+
+.primaryBtn,
+.secondaryBtn,
+.dangerBtn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.35rem;
+    min-height: 34px;
+    padding: 0.4rem 0.85rem;
+    border-radius: 8px;
+    font: inherit;
+    font-size: 0.78rem;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.primaryBtn {
+    border: 1px solid var(--primary);
+    background: var(--primary);
+    color: var(--on-primary);
+}
+
+.primaryBtn:hover:not(:disabled) {
+    background: var(--primary-hover);
+}
+
+.secondaryBtn {
+    border: 1px solid var(--card-border);
+    background: var(--background);
+    color: var(--text-primary);
+}
+
+.secondaryBtn:hover:not(:disabled) {
+    border-color: var(--primary);
+    background: var(--hover-bg);
+}
+
+.dangerBtn {
+    border: 1px solid color-mix(in oklab, var(--danger) 40%, transparent);
+    background: color-mix(in oklab, var(--danger) 10%, transparent);
+    color: var(--danger);
+}
+
+.dangerBtn:hover:not(:disabled) {
+    border-color: var(--danger);
+    background: color-mix(in oklab, var(--danger) 18%, transparent);
+}
+
+.compactBtn {
+    min-height: 29px;
+    padding: 0.22rem 0.6rem;
+    font-size: 0.73rem;
+}
+
+.primaryBtn:disabled,
+.secondaryBtn:disabled,
+.dangerBtn:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+
+.badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.14rem 0.52rem;
+    border-radius: 999px;
+    font-size: 0.68rem;
+    font-weight: 700;
+    white-space: nowrap;
+    border: 1px solid var(--card-border);
+    background: var(--background);
+    color: var(--text-secondary);
+}
+
+.badgeSuccess {
+    border-color: color-mix(in oklab, var(--success) 35%, transparent);
+    background: color-mix(in oklab, var(--success) 13%, transparent);
+    color: var(--success);
+}
+
+.badgeWarning {
+    border-color: color-mix(in oklab, var(--warning) 40%, transparent);
+    background: color-mix(in oklab, var(--warning) 14%, transparent);
+    color: var(--warning);
+}
+
+.badgeDanger {
+    border-color: color-mix(in oklab, var(--danger) 40%, transparent);
+    background: color-mix(in oklab, var(--danger) 14%, transparent);
+    color: var(--danger);
+}
+
+.badgePrimary {
+    border-color: var(--primary-border);
+    background: var(--primary-soft);
+    color: var(--primary-text);
+}
+
+.banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    padding: 0.7rem 0.95rem;
+    border-radius: 10px;
+    font-size: 0.8rem;
+    border: 1px solid var(--card-border);
+    background: var(--card-bg);
+}
+
+.bannerError {
+    border-color: color-mix(in oklab, var(--danger) 42%, transparent);
+    background: color-mix(in oklab, var(--danger) 9%, transparent);
+}
+
+.bannerSuccess {
+    border-color: color-mix(in oklab, var(--success) 40%, transparent);
+    background: color-mix(in oklab, var(--success) 9%, transparent);
+}
+
+.bannerWarning {
+    border-color: color-mix(in oklab, var(--warning) 42%, transparent);
+    background: color-mix(in oklab, var(--warning) 10%, transparent);
+}
+
+.fieldGroup {
+    display: flex;
+    flex-direction: column;
+    gap: 0.28rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+}
+
+.input,
+.select {
+    min-height: 36px;
+    padding: 0.4rem 0.7rem;
+    border-radius: 8px;
+    border: 1px solid var(--card-border);
+    background: var(--input-bg);
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 0.8rem;
+}
+
+.inlineCode {
+    padding: 0.08rem 0.35rem;
+    border-radius: 5px;
+    border: 1px solid var(--card-border);
+    background: var(--background);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.74rem;
+}
+
+.tokenBox {
+    padding: 0.85rem;
+    border-radius: 10px;
+    border: 1px solid color-mix(in oklab, var(--warning) 45%, transparent);
+    background: color-mix(in oklab, var(--warning) 10%, transparent);
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    font-size: 0.78rem;
+}
+
+.tokenValue {
+    display: block;
+    padding: 0.5rem 0.65rem;
+    border-radius: 7px;
+    border: 1px solid var(--card-border);
+    background: var(--card-bg);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.75rem;
+    word-break: break-all;
+}
+
+.ownerChecklist {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+.ownerChip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.35rem 0.65rem;
+    border-radius: 8px;
+    border: 1px solid var(--card-border);
+    background: var(--background);
+    font-size: 0.76rem;
+    cursor: pointer;
+}
+
+/* Native Dialog */
+.dialog {
+    padding: 0;
+    margin: auto;
+    border-radius: 16px;
+    border: 1px solid var(--card-border);
+    background: var(--card-bg);
+    color: var(--text-primary);
+    width: min(92vw, 520px);
+    max-height: 88vh;
+    overflow-y: auto;
+    box-shadow: 0 24px 64px -16px color-mix(in oklab, var(--foreground) 32%, transparent);
+}
+
+.dialog:modal {
+    overscroll-behavior: contain;
+}
+
+.dialog::backdrop {
+    background: color-mix(in oklab, var(--foreground) 40%, transparent);
+    backdrop-filter: blur(2px);
+    overflow: hidden;
+    overscroll-behavior: contain;
+}
+
+.dialogInner {
+    padding: 1.25rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.95rem;
+}
+
+.dialogHeader {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding-bottom: 0.7rem;
+    border-bottom: 1px solid var(--card-border);
+}
+
+.dialogTitle {
+    margin: 0;
+    font-size: 1.08rem;
+    font-weight: 700;
+}
+
+.dialogSubtitle {
+    margin: 0.18rem 0 0;
+    font-size: 0.76rem;
+    color: var(--text-secondary);
+}
+
+.dialogFooter {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.5rem;
+    padding-top: 0.7rem;
+    border-top: 1px solid var(--card-border);
+}
+
+.emptyState {
+    padding: 2rem 1rem;
+    text-align: center;
+    font-size: 0.84rem;
+    color: var(--text-secondary);
+}
+
+.detailMeta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+@media (max-width: 1180px) {
+    .channelsGrid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .splitGrid {
+        grid-template-columns: 1fr;
+    }
+}
+
+@media (max-width: 720px) {
+    .channelsGrid,
+    .rulesGrid {
+        grid-template-columns: 1fr;
+    }
+}

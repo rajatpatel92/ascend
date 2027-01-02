@@ -10,6 +10,7 @@ import {
     MdCurrencyExchange,
     MdExpandMore,
     MdGroup,
+    MdNotificationsActive,
     MdPalette,
     MdSavings,
     MdStorage,
@@ -38,6 +39,7 @@ const SECTION_ICONS: Record<SettingsSectionId, React.ReactNode> = {
     tax: <MdSavings size={17} aria-hidden="true" />,
     users: <MdGroup size={17} aria-hidden="true" />,
     data: <MdStorage size={17} aria-hidden="true" />,
+    sentinel: <MdNotificationsActive size={17} aria-hidden="true" />,
 };
 
 export default function SettingsLayout({ children }: { children: React.ReactNode }) {

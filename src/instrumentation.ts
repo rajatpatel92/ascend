@@ -101,6 +101,40 @@ export async function register() {
             }
         });
 
+        // 2c. Daily at 08:30: Proactive Portfolio Sentinel alert evaluation (non-demo only)
+        cron.schedule('30 8 * * *', async () => {
+            try {
+                const { prisma } = await import('@/lib/prisma');
+                const { runSentinelEvaluation } = await import('@/lib/sentinel-engine');
+                const res = await runSentinelEvaluation(prisma, {
+                    ruleTypes: [
+                        'DRIFT_BREACH',
+                        'WASH_CLEARED',
+                        'CONTRIBUTION_DEADLINE',
+                        'EX_DIVIDEND',
+                        'MATURITY',
+                        'OPTION_EXPIRY',
+                        'RSU_VEST',
+                    ],
+                });
+                console.log(`[Cron:Sentinel] Evaluated=${res.evaluated} dispatched=${res.dispatched} deduped=${res.skippedDuplicates}`);
+            } catch (e) {
+                console.error('[Cron:Sentinel] Failed daily alert evaluation:', e);
+            }
+        });
+
+        // 2d. Sundays at 09:00: Weekly Executive Digest (non-demo only)
+        cron.schedule('0 9 * * 0', async () => {
+            try {
+                const { prisma } = await import('@/lib/prisma');
+                const { runSentinelEvaluation } = await import('@/lib/sentinel-engine');
+                const res = await runSentinelEvaluation(prisma, { ruleTypes: ['WEEKLY_DIGEST'] });
+                console.log(`[Cron:SentinelDigest] Dispatched=${res.dispatched} deduped=${res.skippedDuplicates}`);
+            } catch (e) {
+                console.error('[Cron:SentinelDigest] Failed weekly digest evaluation:', e);
+            }
+        });
+
         // 3. Startup fast price warm-up (+5s)
         const startupFastTimer = setTimeout(async () => {
             console.log('[Startup] Running initial fast price sync...');
